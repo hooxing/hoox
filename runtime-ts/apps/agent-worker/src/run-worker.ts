@@ -15,8 +15,8 @@ import {
   renderPersonalizedUserTurn,
   renderRequestTimeUserTurn,
 } from "@hoox/pi-adapter";
-import { scanMilestones } from "@hoox/run-contracts/milestone";
 import { describeErrorForLog, modelCallFailureOf } from "@hoox/run-contracts";
+import { scanMilestones } from "@hoox/run-contracts/milestone";
 import { AgentSupervisor, rootAgentThreadId } from "./agent-supervisor.js";
 import type { ConcurrencyBudget } from "./concurrency-budget.js";
 import { DurableOperationLane } from "./durable-operation-lane.js";
@@ -38,6 +38,8 @@ import type {
   ExternalEffectCall,
   ExternalEffectPermit,
   ExternalToolSnapshotError,
+  ModelCallFailure,
+  ModelCallFailurePort,
   OrphanSandboxCleanupPort,
   RecoveryMetricsPort,
   RuntimeMutation,
@@ -45,8 +47,6 @@ import type {
   RuntimeOutboxV1,
   SandboxSessionRef,
   SandboxSessionRegistryPort,
-  ModelCallFailure,
-  ModelCallFailurePort,
   StableWorkerErrorCode,
   ThreadContextAppendCommandV1,
   ThreadContextBodyPersistencePort,
@@ -1935,9 +1935,29 @@ export class RunWorker {
         this.abortAuthorizationFailure(context, effect);
         throw new Error("EXTERNAL_EFFECT_NOT_AUTHORIZED");
       }
+      const permit = result.permit;
       return {
-        permit: result.permit,
+        permit,
         consumedAt: consumed.databaseNow,
+        ...(consumed.captureToolEvidence
+          ? {
+              localGraderCapture: {
+                idempotencyKey: `evc_${digestCanonical(permit.permitId)}`,
+                record: (
+                  evidence: Parameters<
+                    ExecutionPersistencePort["recordEvaluationToolEvidence"]
+                  >[0]["evidence"],
+                ) =>
+                  context.durableLane.run(() =>
+                    this.dependencies.persistence.recordEvaluationToolEvidence({
+                      fence: context.fence,
+                      permit,
+                      evidence,
+                    }),
+                  ),
+              },
+            }
+          : {}),
         consumedAtMonotonicMs,
         maxContinuationDelayMs: Math.max(
           1,

@@ -396,6 +396,11 @@
         "Admin POST /v1/admin/control/external-tools/http-drafts/:draftId/test",
         "Admin POST /v1/admin/control/external-tools/http-drafts/:draftId/publish"
       ]
+    },
+    "runtime-ts/apps/admin-control-api/src/app.test.ts": {
+      "脚本评分材料只接受个人空间凭据，响应禁止缓存": [
+        "Admin GET /v1/admin/control/evaluation-suites/:suiteId/batches/:batchId/cases/:caseId/grader-evidence"
+      ]
     }
   },
   "exceptions": {}

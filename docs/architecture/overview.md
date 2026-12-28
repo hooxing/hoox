@@ -104,12 +104,13 @@ sequenceDiagram
 - **对话干预**：Run 领取后，自动路由可以持久化发给当前轮次的待处理输入。Worker 仅在模型启动后沿现有安全点消费回执，先提交完整的模型与工具结果，再追加用户输入。Run 进入终态时，把未消费的自动输入按提交顺序转入后续任务队列。
 - **Tenant assignment**：新 dispatch 在提交事务内发无载荷通知唤醒 Worker，定时轮询作为兜底。Worker 将在途硬上限、PG 领取批量与租户维护并行度解耦，按恢复优先与租户轮转顺序、以每租户首轮公平预算加空闲额度借用（work-conserving）的方式并行领取不同 Tenant，后台维护并行度默认上限为 4。过期租约与待恢复的中断任务优先于普通新请求被重领；同一用户在该 Tenant 内有等待中的后台试跑时，其排队不足 10 分钟的评测排到试跑之后，空出的名额先给试跑；超过 10 分钟的评测按就绪时间排序，不会被连续试跑饿死；同 Tenant 的占槽事务仍串行复核 Thread 队首和用户额度，短时调度锁不包住模型、Sandbox 或工具执行。
 - **Run 事件流**：SSE 每页重新验证当前凭据和代表关系。Run 状态、最新 Attempt 与事件页在同一租户快照读取，并复核 Thread 归属和成员资格。空闲流由通知驱动，仅按有界抖动间隔兜底补读，事件以持久序号续传。
-- **PostgreSQL 行级安全与最小权限角色**：带 `tenant_id` 的业务表启用 RLS，默认对表所有者也强制执行（`FORCE ROW LEVEL SECURITY`）。评测工具参数证据表 `evaluation_tool_argument_evidence` 仅启用 RLS，表所有者不受行策略约束。Runtime 对该表的读取限于当前租户的租户标识、执行尝试标识和参数字节数，写入须满足评测运行与调用的关联策略。后台通过受限视图读取评测投影、清理过期证据。Migrator、Runtime、Skill Publisher、Admin Control、Worker Coordinator、Team Coordinator、Webhook Dispatcher 与轨迹目录使用独立登录角色。后台跨 Tenant 统计经 Migrator 拥有的受限视图聚合，不放宽 Runtime 隔离。
+- **PostgreSQL 行级安全与最小权限角色**：带 `tenant_id` 的业务表启用 RLS，默认对表所有者也强制执行（`FORCE ROW LEVEL SECURITY`）。评测证据表 `evaluation_tool_argument_evidence` 和 `evaluation_local_grader_evidence` 启用 RLS，表所有者不受行策略约束。Runtime 对这两张表的读取限于当前租户的租户标识、执行尝试标识和证据字节数，写入须满足评测运行与调用的关联策略。后台通过受限视图读取评测投影、清理过期证据。Migrator、Runtime、Skill Publisher、Admin Control、Worker Coordinator、Team Coordinator、Webhook Dispatcher 与轨迹目录使用独立登录角色。后台跨 Tenant 统计经 Migrator 拥有的受限视图聚合，不放宽 Runtime 隔离。
 - **非事务 Blob 补偿**：PostgreSQL 与 S3 不做分布式事务；Blob 经条件写入 staging、PG 生命周期事务分配不可复用的 `incarnationId` 物理键、原子晋升与墓碑 GC 收敛。Webhook 与记忆同步通过同事务 Outbox 异步投递。
 - **身份与会话隔离**：production 使用 API 内嵌 Better Auth（支持自定义 OIDC），用户工作台与 Admin Web 使用各自独立的浏览器会话键，互不影响；公开 API Key 只能访问 `/v1` 白名单公开路由，不能访问后台控制面。
 - **CLI 会话**：控制 API 使用部署配置生成后台授权链接，审批要求管理员浏览器会话。CLI 将审批签发的受限凭据按控制 API origin 保存，可独立于后台 Web 的域名或端口使用。新签发的 CLI 凭据由通过身份和作用域校验的审计记录计算 30 天空闲到期时间。续期沿用原凭据和授权范围，请求仍复核签发者的当前权限，过期或撤销后立即拒绝。[代理路由](../operations/production-readiness.md#cli-登录与代理)
 - **CLI 平台发布委托**：管理员在浏览器中逐项授权 MCP 工具与 Skill 发布。授权绑定原签发者的个人空间，执行时复核实际管理员资格，并使用各领域的写入审计。旧凭据保留原有权限。MCP 凭据通过后台表单写入，已配置凭据的草稿不得向变更后的服务地址转送旧凭据。
 - **评测回复证据**：评分与详情均按 Attempt 的持久事件序号校验完整性，并使用同一规则提取正常结束的最终回复。取证继续受正文审计约束，缺失或截断的证据不能判定文字断言失败。
+- **脚本评分材料**：含 `local_grader` 的用例在消费外部工具许可后，采集同一次 HTTP 或 MCP 调用的业务请求、响应和对账编号。授权请求头不写入材料。材料随评测参数证据到期清理。读取限于有正文权限的个人空间凭据，按结算固定的 Attempt 核对完整性并记录正文访问审计。
 - **评测采样与版本决定**：评测发起在套件版本锁内固定目标 Revision 和所选用例。同一目标的重复采样在一次幂等事务中创建独立批次，逐题通过率以可判定样本为分母。发布与回滚原因随版本切换写入审计，草稿不发布的决定追加至同一审计记录。
 - **Demo 域名边界**：Nginx 按明确的域名名单转发 Host，各域名的浏览器 Cookie 独立。API 使用可信 HTTPS origin 生成当前域名的身份回调和同源对象下载签名。团队邀请邮件使用部署配置的默认公开地址。参见 [Demo 公网入口](../operations/production-readiness.md#demo-公网入口)。
 - **运行配置迁移**：仅平台管理员可[导出、预览与导入](../reference/configuration.md#运行配置迁移)。预览绑定操作人、文件和目标配置。确认后先探测变更路由，再在同一事务中复核预览、映射本地修订、调用原保存与激活流程并记录审计。失败整体回滚。

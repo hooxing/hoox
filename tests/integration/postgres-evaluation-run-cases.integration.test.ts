@@ -1118,6 +1118,199 @@ describe("批量把真实运行加入评测集", () => {
     ).toBeUndefined();
   });
 
+  it("脚本评分只读取已取证尝试的完整 HTTP 材料，并按正文权限审计和清理", async () => {
+    const suite = await repo.independent.createSuite(
+      adminUser,
+      {
+        name: "脚本评分",
+        description: "",
+      },
+      adminTenant,
+    );
+    const inputText = "提交订单";
+    const saved = await repo.independent.updateCases(adminUser, suite.suiteId, {
+      expectedContentVersion: suite.contentVersion,
+      operations: [
+        {
+          op: "add",
+          value: {
+            name: "订单",
+            inputText,
+            attachments: [],
+            assertions: [{ kind: "local_grader" }],
+          },
+        },
+      ],
+    });
+    const launch = await repo.launchBatches(
+      adminUser,
+      suite.suiteId,
+      {
+        expectedContentVersion: saved.contentVersion,
+        maxConcurrency: 1,
+        targets: [{ definitionId, revisionId }],
+      },
+      `launch-local-grader-${suffix}`,
+    );
+    const batch = required(launch.batches[0], "缺少评测批次");
+    const caseId = required(saved.changedCaseIds[0], "缺少用例");
+    const command = new PgEvaluationCommand(runtime);
+    const finalReply = "已提交";
+    let attemptId: string;
+    const driver = new PgEvaluationDriver(
+      control,
+      (request) => command.execute(request),
+      async () => ({ attemptId, finalText: finalReply, toolCalls: [], artifacts: [] }),
+      { globalLimit: 2, leaseMs: 30_000, pollMs: 60_000 },
+    );
+    const lease = required(await driver.claim(), "缺少评测租约");
+    expect(lease.batchId).toBe(batch.batchId);
+    expect(await command.execute(lease)).toBe("active");
+    const run = runId(lease.plannedRunId);
+    const workspace = required(
+      (
+        await query<{ workspace_id: string }>(
+          "SELECT workspace_id FROM run_dispatch_outbox WHERE run_id=$1",
+          [run],
+        )
+      )[0],
+      "缺少投递工作区",
+    ).workspace_id;
+    const persistence = new PgExecutionPersistence(runtime);
+    const claim = await persistence.claim({
+      scope: {
+        tenantId: adminTenant,
+        runId: run,
+        rootRunId: run,
+        threadId: threadId(run),
+        workspaceId: workspaceId(workspace),
+      },
+      workerId: "local-grader-worker",
+      leaseDurationMs: 30_000,
+    });
+    assert.ok(claim.outcome === "claimed");
+    attemptId = claim.snapshot.attempt.attemptId;
+    const permit = {
+      scope: claim.fence.scope,
+      permitId: "permit-grader-test",
+      callId: "call-grader-test",
+      toolName: "http__order",
+      toolVersionId: "version-grader-test",
+      effect: "tool_execution",
+      argsDigest: sha256Digest("a".repeat(64)),
+      runClaimToken: claim.fence.runClaim.token,
+      runClaimEpoch: claim.fence.runClaim.epoch,
+      workspaceRootRunId: run,
+      workspaceLeaseEpoch: claim.fence.workspaceLease.epoch,
+      attemptVersion: 0,
+      issuedAt: claim.databaseNow,
+      expiresAt: claim.fence.runClaim.expiresAt,
+    } as const;
+    // 已消费的工具许可由 Worker 集成测试覆盖，这里构造持久事实以验证实际读写角色。
+    await query(
+      `INSERT INTO external_effect_permits(tenant_id,attempt_id,permit_id,effect,call_id,tool_name,
+        args_digest,attempt_version,run_claim_token,run_claim_epoch,workspace_root_run_id,workspace_lease_epoch,
+        tool_version_id,issued_at,expires_at,consumed_at)
+      VALUES($1,$2,$3,'tool_execution',$4,$5,$6,0,$7,$8,$9,$10,$11,$12,$13,$12)`,
+      [
+        adminTenant,
+        attemptId,
+        permit.permitId,
+        permit.callId,
+        permit.toolName,
+        permit.argsDigest,
+        permit.runClaimToken,
+        permit.runClaimEpoch,
+        run,
+        permit.workspaceLeaseEpoch,
+        permit.toolVersionId,
+        permit.issuedAt,
+        permit.expiresAt,
+      ],
+    );
+    const toolCall = {
+      tool: permit.toolName,
+      idempotencyKey: "example-order-key",
+      request: { method: "POST", path: "/orders?type=online", body: '{"term":24}' },
+      response: null,
+    };
+    await persistence.recordEvaluationToolEvidence({
+      fence: claim.fence,
+      permit,
+      evidence: toolCall,
+    });
+    await expect(
+      withTenantTransaction(runtime, { tenantId: adminTenant }, (client) =>
+        client.query("SELECT evidence_json FROM evaluation_local_grader_evidence"),
+      ),
+    ).rejects.toMatchObject({ code: "42501" });
+    await query(
+      `INSERT INTO run_events(tenant_id,attempt_id,sequence,schema_version,kind,occurred_at,payload)
+       SELECT $1,$2,$4::bigint+ord-1,1,'agent_event',clock_timestamp(),event
+       FROM jsonb_array_elements($3::jsonb) WITH ORDINALITY AS e(event,ord)`,
+      [
+        adminTenant,
+        attemptId,
+        JSON.stringify([
+          { type: "message.delta", delta: finalReply },
+          { type: "message.completed", stopReason: "stop" },
+        ]),
+        claim.snapshot.attempt.nextEventSequence,
+      ],
+    );
+    await query(
+      "UPDATE execution_attempts SET next_event_sequence=next_event_sequence+2 WHERE attempt_id=$1",
+      [attemptId],
+    );
+    await query("UPDATE runs SET status='succeeded' WHERE tenant_id=$1 AND id=$2", [
+      adminTenant,
+      run,
+    ]);
+    await driver.process(lease);
+
+    const params = { suiteId: suite.suiteId, batchId: batch.batchId, caseId };
+    const cli = { workspaceId: adminTenant, tokenId: await createToken(["evaluations:read"]) };
+    await expect(repo.getBatchCase(adminUser, params)).resolves.toMatchObject({
+      outcome: "unknown",
+      assertions: [{ outcome: "unknown", reasonCode: "local_grader_pending" }],
+    });
+    await expect(repo.getLocalGraderEvidence(adminUser, params, cli)).resolves.toEqual({
+      name: "订单",
+      input: inputText,
+      finalReply,
+      toolCalls: [toolCall],
+    });
+    await expect(
+      repo.getLocalGraderEvidence(adminUser, params, {
+        ...cli,
+        workspaceId: customerTenant,
+      }),
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+    expect(
+      await query(
+        `SELECT actor_user_id,tenant_id,run_id,attempt_id FROM admin_run_content_access_audits
+       WHERE query_summary->>'evidenceCategory'='local_grader' AND query_summary->>'caseId'=$1`,
+        [caseId],
+      ),
+    ).toEqual([
+      { actor_user_id: adminUser, tenant_id: adminTenant, run_id: run, attempt_id: attemptId },
+    ]);
+
+    await query(
+      "UPDATE evaluation_local_grader_evidence SET expires_at=now() WHERE attempt_id=$1",
+      [attemptId],
+    );
+    await expect(repo.getLocalGraderEvidence(adminUser, params, cli)).rejects.toMatchObject({
+      code: "CONFLICT",
+    });
+    await driver.tick();
+    expect(
+      await query("SELECT call_id FROM evaluation_local_grader_evidence WHERE attempt_id=$1", [
+        attemptId,
+      ]),
+    ).toEqual([]);
+  });
+
   async function createToken(delegatedScopes: readonly string[]) {
     const id = randomUUID();
     await query(

@@ -151,6 +151,7 @@ const verifyOnlyMigrations = new Map<number, string>([
   [120, "aliyun_sandbox_provider"],
   [121, "thread_create_reconciliation"],
   [122, "http_tool_no_auth"],
+  [123, "evaluation_local_grader_evidence"],
 ]);
 
 export type RuntimeAccessPath = "verify" | "bootstrap";

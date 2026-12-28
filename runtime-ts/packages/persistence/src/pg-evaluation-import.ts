@@ -7,7 +7,7 @@ import {
   evaluationFieldError,
   judgementHasIssue,
   priorTurnsUnavailableMessage,
-  validateEvaluationPatterns,
+  validateEvaluationAssertions,
 } from "@hoox/admin-control";
 import {
   type EvaluationAssertion,
@@ -1066,7 +1066,7 @@ export async function importCaseFromRealRun(
     const firstPhase = await withTransaction(pool, async (client) => {
       await requireActiveEvaluationAdmin(client, actorUserId);
       const { valid } = await lookup(client, false);
-      if (valid && input.assertions) validateEvaluationPatterns(input.assertions, "/assertions");
+      if (valid && input.assertions) validateEvaluationAssertions(input.assertions, "/assertions");
       if (!valid)
         return {
           valid: false as const,

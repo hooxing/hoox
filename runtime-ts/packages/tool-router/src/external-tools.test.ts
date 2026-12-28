@@ -6,6 +6,7 @@ import { ExternalDeliveryUnknown } from "./external-tool-failure.js";
 import {
   checkHttpToolTarget,
   createExternalToolAgentTool,
+  type ExternalToolExecutionPorts,
   runHttpToolTrial,
   validateExternalHttpsTarget,
   validateExternalToolArguments,
@@ -1021,6 +1022,67 @@ describe("外部工具参数摘要和 Playground Mock 黄金输出", () => {
       toolVersionId: toolVersion.toolVersionId,
       argsDigest: "7cde69e51fb8a93e2e4806b1020ba58737e7bd943677c78815b21c6748233708",
     });
+  });
+
+  it("仅在启用脚本评分采集时透传对账编号与取证回调，并在未发出或失败时记录相应状态", async () => {
+    const invoke = vi.fn<ExternalToolExecutionPorts["transport"]["invoke"]>(async (input) => {
+      input.captureEvidence?.({
+        tool: input.tool.modelToolName,
+        idempotencyKey: input.idempotencyKey,
+        request: { method: "POST", path: "/items", body: '{"value":"ok"}' },
+        response: { status: 200, body: "ok" },
+      });
+      return { body: new TextEncoder().encode("ok"), contentType: "text/plain" };
+    });
+    const plain = createExternalToolAgentTool(toolVersion, {
+      ...ports,
+      transport: { invoke },
+    });
+    await plain.execute("call-normal", { value: "ok" });
+    expect(invoke.mock.calls[0]?.[0]).toMatchObject({ idempotencyKey: "call-normal" });
+    expect(invoke.mock.calls[0]?.[0]?.captureEvidence).toBeUndefined();
+
+    const record = vi.fn(async () => undefined);
+    const localGraderPorts: ExternalToolExecutionPorts = {
+      ...ports,
+      runOrigin: "evaluation",
+      authorizeAndConsume: async () => ({
+        permit: { toolVersionId: toolVersion.toolVersionId },
+        localGraderCapture: { idempotencyKey: "evc_stable_key", record },
+      }),
+      transport: { invoke },
+    };
+    await createExternalToolAgentTool(toolVersion, localGraderPorts).execute("call-eval", {
+      value: "ok",
+    });
+    expect(invoke).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        idempotencyKey: "evc_stable_key",
+        captureEvidence: expect.any(Function),
+      }),
+    );
+    expect(record).toHaveBeenLastCalledWith({
+      tool: toolVersion.modelToolName,
+      idempotencyKey: "evc_stable_key",
+      request: { method: "POST", path: "/items", body: '{"value":"ok"}' },
+      response: { status: 200, body: "ok" },
+    });
+
+    invoke.mockRejectedValueOnce(
+      new ExternalToolTransportError("not_sent", "EXTERNAL_TOOL_REJECTED"),
+    );
+    await createExternalToolAgentTool(toolVersion, localGraderPorts).execute("call-not-sent", {
+      value: "ok",
+    });
+    expect(record).toHaveBeenLastCalledWith(null);
+
+    invoke.mockRejectedValueOnce(new Error("EXTERNAL_TOOL_RESULT_UNKNOWN"));
+    await expect(
+      createExternalToolAgentTool(toolVersion, localGraderPorts).execute("call-unknown", {
+        value: "ok",
+      }),
+    ).rejects.toThrow("EXTERNAL_TOOL_RESULT_UNKNOWN");
+    expect(record).toHaveBeenLastCalledWith("incomplete");
   });
 
   function mockTool(value: unknown) {

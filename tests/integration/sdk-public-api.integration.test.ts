@@ -377,6 +377,7 @@ describe("SDK 与本地公开 API / PostgreSQL", () => {
     expect(rows).toContainEqual({ name: "threads", active: true, forced: true });
     expect(rows.filter((table) => !table.active)).toEqual([]);
     expect(rows.filter((table) => !table.forced).map((table) => table.name)).toEqual([
+      "evaluation_local_grader_evidence",
       "evaluation_tool_argument_evidence",
     ]);
   });

@@ -64,6 +64,7 @@ export interface EvaluationAssertionResult {
     | "evidence_limit"
     | "regex_invalid"
     | EvaluationReviewReasonCode
+    | "local_grader_pending"
     | "run_not_succeeded";
 }
 
@@ -283,6 +284,15 @@ export async function evaluateCase(input: {
     }
     if (assertion.kind === "tool_called_args") {
       assertionResults.push(evaluateArguments(assertion, input.evidence));
+      continue;
+    }
+    if (assertion.kind === "local_grader") {
+      assertionResults.push({
+        passed: false,
+        outcome: "unknown",
+        reason: "等待脚本评分",
+        reasonCode: "local_grader_pending",
+      });
       continue;
     }
     if (input.evidence.unavailable || input.signal?.aborted) {

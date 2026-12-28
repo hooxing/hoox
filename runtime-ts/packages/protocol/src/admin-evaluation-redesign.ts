@@ -52,6 +52,7 @@ export const EvaluationToolCalledArgsAssertionSchema = Type.Object(
 export const EvaluationRedesignAssertionSchema = Type.Union([
   ...EvaluationAssertionSchema.anyOf,
   EvaluationToolCalledArgsAssertionSchema,
+  Type.Object({ kind: Type.Literal("local_grader") }, strict),
 ]);
 export type EvaluationRedesignAssertion = Static<typeof EvaluationRedesignAssertionSchema>;
 const Assertions = Type.Array(EvaluationRedesignAssertionSchema, { maxItems: 64 });
@@ -814,6 +815,7 @@ const AssertionSummary = Type.Object(
         "review_deadline",
         "review_evidence_too_large",
         "review_unavailable",
+        "local_grader_pending",
         "run_not_succeeded",
         "case_cancelled",
       ),
@@ -1020,6 +1022,33 @@ const CaseExportHeaders = Type.Object({
   "x-evaluation-content-version": Type.String({ pattern: "^[1-9][0-9]{0,15}$" }),
   "x-evaluation-next-cursor": Type.Optional(Cursor),
 });
+const LocalGraderToolCall = Type.Object(
+  {
+    tool: Type.String(),
+    idempotencyKey: Type.String({ minLength: 1 }),
+    request: Type.Union([
+      Type.Object({ method: Type.String(), path: Type.String(), body: Type.String() }, strict),
+      Type.Object({ arguments: Type.Record(Type.String(), Type.Unknown()) }, strict),
+    ]),
+    response: nullable(
+      Type.Object(
+        { status: Type.Integer({ minimum: 100, maximum: 599 }), body: Type.String() },
+        strict,
+      ),
+    ),
+  },
+  strict,
+);
+const LocalGraderEvidence = Type.Object(
+  {
+    name: Type.String(),
+    input: Type.String(),
+    finalReply: Type.String(),
+    toolCalls: Type.Array(LocalGraderToolCall),
+  },
+  strict,
+);
+
 const response = <T extends TSchema>(schema: T) => successEnvelopeSchema(schema);
 const suites = "/v1/admin/control/evaluation-suites";
 const suite = `${suites}/:suiteId`;
@@ -1219,6 +1248,13 @@ export const evaluationRedesignRoutes = {
     params: BatchCasePath,
     status: 200,
     response: response(EvaluationBatchCaseSchema),
+  },
+  getLocalGraderEvidence: {
+    method: "GET",
+    path: `${batchCase}/grader-evidence`,
+    params: BatchCasePath,
+    status: 200,
+    response: response(LocalGraderEvidence),
   },
   getCaseTrajectory: {
     method: "GET",

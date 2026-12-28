@@ -1682,6 +1682,8 @@ export async function activeTablePolicy(
   const policy = new Map(runtimeTablePolicy);
   if (await tableExists(client, schema, "user_display_preferences"))
     policy.set("user_display_preferences", new Set(["SELECT", "INSERT"]));
+  if (await tableExists(client, schema, "evaluation_local_grader_evidence"))
+    policy.set("evaluation_local_grader_evidence", new Set(["INSERT"]));
   if (await tableExists(client, schema, "run_model_call_failures"))
     policy.set("run_model_call_failures", new Set(["INSERT"]));
   if (await tableExists(client, schema, "run_trajectory_inline_bodies"))
@@ -2905,6 +2907,7 @@ async function activeTeamCoordinatorTablePolicy(
   policy.delete("thread_attachment_uploads");
   policy.delete("sandbox_resource_volumes");
   policy.delete("evaluation_tool_argument_evidence");
+  policy.delete("evaluation_local_grader_evidence");
   for (const table of localAccountTables) policy.set(table, new Set());
   if (policy.has("scheduler_retention_heartbeats"))
     policy.set("scheduler_retention_heartbeats", new Set());
@@ -3698,6 +3701,7 @@ async function assertAdminControlBoundary(
     "admin_cli_user_app_runs",
     "admin_user_app_run_origins",
     "admin_evaluation_settlement_attempt",
+    "admin_evaluation_local_grader_evidence",
     "admin_run_artifacts",
     "admin_run_archived_threads",
     "admin_run_model_call_failures",
@@ -4139,6 +4143,7 @@ async function assertActiveRuntimeWhitelist(
   for (const [table, allowedColumns] of [
     ["skill_namespace_publishers", ["user_id", "revoked_at"]],
     ["evaluation_tool_argument_evidence", ["tenant_id", "attempt_id", "argument_bytes"]],
+    ["evaluation_local_grader_evidence", ["tenant_id", "attempt_id", "evidence_bytes"]],
   ] as const) {
     if (!tablePolicy.has(table)) continue;
     const selectedColumns = await client.query<{
@@ -4237,6 +4242,10 @@ async function assertActiveRuntimeWhitelist(
       `Runtime 公开视图权限偏离白名单：${invalidPublicViews.rows.map(({ name }) => name).join(",")}`,
     );
   }
+  if (tablePolicy.has("evaluation_local_grader_evidence"))
+    await assertFeatureViewPrivileges(client, context, "runtime_evaluation_local_grader_runs", [
+      context.runtimeRole,
+    ]);
   if (await tableExists(client, context.schema, registrationDefaultView))
     await assertFeatureViewPrivileges(client, context, registrationDefaultView, [
       context.runtimeRole,
@@ -5136,6 +5145,7 @@ async function grantAdminControlAccess(
     "admin_run_archived_threads",
     "admin_run_model_call_failures",
     "admin_run_trajectory_content",
+    "admin_evaluation_local_grader_evidence",
     registrationDefaultView,
   ])
     if (await tableExists(client, context.schema, view))
@@ -5404,6 +5414,10 @@ async function grantAdminControlAccess(
         ${schema}.admin_evaluation_cell_events,${schema}.admin_evaluation_argument_review,${schema}.admin_evaluation_selected_run_usage TO ${control};
         GRANT SELECT,DELETE ON TABLE ${schema}.expired_evaluation_argument_evidence TO ${control}`);
     }
+    if (await tableExists(client, context.schema, "expired_evaluation_local_grader_evidence"))
+      await client.query(
+        `GRANT SELECT,DELETE ON ${schema}.expired_evaluation_local_grader_evidence TO ${control}`,
+      );
     if (await hasEvaluationCellArtifacts(client, context.schema)) {
       await client.query(
         `GRANT SELECT ON TABLE ${schema}.admin_evaluation_cell_artifacts TO ${control}`,
@@ -6064,6 +6078,11 @@ export async function bootstrapRuntimeAccessOnClient(
          ON TABLE ${schema}.user_personalization_settings TO ${role}`,
     );
   }
+  if (await tableExists(client, context.schema, "evaluation_local_grader_evidence"))
+    await client.query(`GRANT SELECT ON ${schema}.runtime_evaluation_local_grader_runs TO ${role};
+      GRANT INSERT,SELECT(tenant_id,attempt_id,evidence_bytes) ON ${schema}.evaluation_local_grader_evidence TO ${role};
+      ALTER POLICY local_grader_runtime_budget ON ${schema}.evaluation_local_grader_evidence TO ${role};
+      ALTER POLICY local_grader_runtime_write ON ${schema}.evaluation_local_grader_evidence TO ${role}`);
   if (await tableExists(client, context.schema, "run_model_call_failures"))
     await client.query(`GRANT INSERT ON TABLE ${schema}.run_model_call_failures TO ${role}`);
   if (await tableExists(client, context.schema, "run_trajectory_inline_bodies"))

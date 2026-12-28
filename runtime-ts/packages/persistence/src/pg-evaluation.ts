@@ -4,7 +4,7 @@ import {
   type CliRunAccess,
   EvaluationRedesignError,
   evaluationFieldError,
-  validateEvaluationPatterns,
+  validateEvaluationAssertions,
 } from "@hoox/admin-control";
 import { digestCanonical } from "@hoox/domain";
 import type {
@@ -482,7 +482,7 @@ export class PgEvaluationRepository {
       if ((suite.reviewerModel === undefined) !== (suite.reviewerRubric === undefined))
         throw new PersistenceError("CONSTRAINT_VIOLATION", "评审模型与评分标准必须同时配置");
       for (const [index, testCase] of suite.cases.entries()) {
-        validateEvaluationPatterns(testCase.assertions, `/cases/${index}/assertions`);
+        validateEvaluationAssertions(testCase.assertions, `/cases/${index}/assertions`);
       }
       const reviewerModel =
         suite.reviewerModel === undefined
@@ -1376,6 +1376,14 @@ export class PgEvaluationRepository {
       return summary.metrics;
     };
     return new PgEvaluationDetails(this.pool).detail(actor, params, metrics, cli);
+  }
+
+  getLocalGraderEvidence(
+    actor: string,
+    params: EvaluationRedesignRequest<"getLocalGraderEvidence">["params"],
+    cli: CliCaseAccess,
+  ) {
+    return new PgEvaluationDetails(this.pool).localGraderEvidence(actor, params, cli);
   }
 
   getCaseTrajectory(

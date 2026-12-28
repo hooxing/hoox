@@ -16,6 +16,37 @@ import {
 const target = { definitionId: "agent_demo", revisionId: "rev_demo" };
 
 describe("评测改版接口契约", () => {
+  it("脚本评分断言只接受 kind，材料区分 HTTP 和 MCP 调用", () => {
+    expect(Value.Check(EvaluationRedesignAssertionSchema, { kind: "local_grader" })).toBe(true);
+    expect(
+      Value.Check(EvaluationRedesignAssertionSchema, { kind: "local_grader", script: "check" }),
+    ).toBe(false);
+    const response = {
+      version: "v1",
+      requestId: "request",
+      data: {
+        name: "检查订单",
+        input: "提交订单",
+        finalReply: "已提交",
+        toolCalls: [
+          {
+            tool: "http__order",
+            idempotencyKey: "order-1",
+            request: { method: "POST", path: "/orders?type=online", body: "{}" },
+            response: { status: 201, body: "{}" },
+          },
+          {
+            tool: "mcp__lookup",
+            idempotencyKey: "lookup-1",
+            request: { arguments: { order: 1 } },
+            response: null,
+          },
+        ],
+      },
+    };
+    expect(Value.Check(routes.getLocalGraderEvidence.response, response)).toBe(true);
+  });
+
   it("生产根入口不导出评测夹具", () => {
     expect(protocol).not.toHaveProperty("evaluationRedesignFixtures");
   });

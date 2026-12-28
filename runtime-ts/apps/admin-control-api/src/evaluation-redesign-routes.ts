@@ -47,6 +47,7 @@ export type IndependentEvaluationAdminPort = Pick<
   | "getMatrix"
   | "getBatchCase"
   | "getCaseTrajectory"
+  | "getLocalGraderEvidence"
   | "cancelIndependentBatch"
 > & {
   independent: Pick<
@@ -168,7 +169,10 @@ export function registerEvaluationRedesignRoutes(
         error instanceof GenerationConflictError ||
         (code === "INVALID_REQUEST" && error instanceof AgentDefinitionValidationError)
           ? error.message
-          : defaultMessage;
+          : code === "CONFLICT" &&
+              request.routeOptions.url === evaluationRedesignRoutes.getLocalGraderEvidence.path
+            ? "脚本评分材料不完整或不可用"
+            : defaultMessage;
       request.log.warn({ requestId: request.id, status, code }, "评测重设计请求失败");
       const fields =
         error instanceof EvaluationRedesignError || error instanceof GenerationConflictError
@@ -209,7 +213,10 @@ export function registerEvaluationRedesignRoutes(
         url: definition.path,
         config: {
           evaluationPrivateResponse:
-            download || key === "getBatchCase" || key === "getCaseTrajectory",
+            download ||
+            key === "getBatchCase" ||
+            key === "getCaseTrajectory" ||
+            key === "getLocalGraderEvidence",
         },
         ...(uploadRepo
           ? {
@@ -414,6 +421,11 @@ export function registerEvaluationRedesignRoutes(
     route("getBatchCase", (actor, { params }, _reply, request) =>
       repo.getBatchCase(actor, params, cliCaseAccess(request)),
     );
+    route("getLocalGraderEvidence", (actor, { params }, _reply, request) => {
+      const access = cliCaseAccess(request);
+      if (access === undefined) throw new EvaluationRedesignError("FORBIDDEN");
+      return repo.getLocalGraderEvidence(actor, params, access);
+    });
     route("getCaseTrajectory", (actor, { params, query }, _reply, request) =>
       repo.getCaseTrajectory(actor, params, query, cliCaseAccess(request)),
     );

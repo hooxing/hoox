@@ -8,6 +8,7 @@ import {
   evaluationReviewerPrompt,
   reviewerPriorTurns,
 } from "./evaluation.js";
+import { validateEvaluationAssertions } from "./evaluation-case-file.js";
 
 const evidence = {
   finalText: "订单已完成",
@@ -22,6 +23,35 @@ const reviewerModel = {
 } as const;
 
 describe("评测确定性断言", () => {
+  it("每题最多一条脚本评分断言，未收到判定的用例保持未知", async () => {
+    const local = { kind: "local_grader" as const };
+    expect(() => validateEvaluationAssertions([local, local], "/assertions")).toThrow();
+    for (const unavailable of [false, true]) {
+      await expect(
+        evaluateCase({
+          testCase: {
+            id: "case",
+            name: "订单",
+            inputText: "",
+            attachments: [],
+            assertions: [local, { kind: "tool_called", toolName: "lookup", requireSuccess: true }],
+          },
+          evidence: {
+            ...evidence,
+            unavailable,
+            toolCalls: [{ toolName: "lookup", status: "succeeded" }],
+          },
+        }),
+      ).resolves.toMatchObject({
+        outcome: "unknown",
+        assertionResults: [
+          { reasonCode: "local_grader_pending", reason: "等待脚本评分" },
+          { passed: !unavailable },
+        ],
+      });
+    }
+  });
+
   it.each([
     [[], "failed", "passed"],
     [["failed"], "failed", "passed"],

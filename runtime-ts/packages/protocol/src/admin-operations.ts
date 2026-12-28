@@ -7,16 +7,16 @@ import {
 } from "./admin-control.js";
 import {
   EvaluationBatchLaunchSchema,
-  evaluationRedesignRoutes,
   EvaluationImportCasesSchema,
+  evaluationRedesignRoutes,
 } from "./admin-evaluation-redesign.js";
-import { evaluationCaseInputErrors } from "./evaluation-case-input.js";
 import {
   AdminExternalToolGenerationSchema,
   AdminUpdateMcpDraftSchema,
   CliCreateMcpDraftSchema,
 } from "./admin-external-tool.js";
 import { adminRunScreeningPath } from "./admin-run-screening.js";
+import { evaluationCaseInputErrors } from "./evaluation-case-input.js";
 import {
   CreateSkillSubmissionRequestSchema,
   PublishSkillSubmissionRequestSchema,
@@ -148,6 +148,7 @@ export const adminOperations = {
   cancelEvaluationBatch: evaluation("cancelBatch", "evaluations:run"),
   getEvaluationMatrix: evaluation("getMatrix", "evaluations:read"),
   getEvaluationBatchCase: evaluation("getBatchCase", "evaluations:read"),
+  getEvaluationLocalGraderEvidence: evaluation("getLocalGraderEvidence", "evaluations:read"),
   getEvaluationCaseTrajectory: evaluation("getCaseTrajectory", "evaluations:read"),
   listRuns: operation("POST", `${control}/runs`, "run:content"),
   getRun: operation("GET", run, "run:content"),

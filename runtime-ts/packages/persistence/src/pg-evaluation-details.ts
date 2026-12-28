@@ -10,6 +10,12 @@ import {
   setCliRunAccess,
 } from "./cli-user-app-run-scope.js";
 import {
+  completeEvaluationEventRange,
+  evaluationFinalReply,
+  evidenceAttemptFor,
+  evidenceBasisOf,
+} from "./evaluation-final-reply.js";
+import {
   evaluationAuditSources,
   recordEvaluationContentAudit,
   resolveActiveEvaluationContentAccess,
@@ -19,17 +25,12 @@ import {
   evaluationPage,
   requireEvaluationRole,
 } from "./pg-evaluation-suites.js";
-import {
-  completeEvaluationEventRange,
-  evaluationFinalReply,
-  evidenceAttemptFor,
-  evidenceBasisOf,
-} from "./evaluation-final-reply.js";
 import { type Pool, type PoolClient, withTransaction } from "./postgres.js";
 
 type Path = EvaluationRedesignRequest<"getBatchCase">["params"];
 type Detail = EvaluationData<"getBatchCase">;
 type Trajectory = EvaluationData<"getCaseTrajectory">;
+type GraderEvidence = EvaluationData<"getLocalGraderEvidence">;
 type Content = Extract<Detail, { contentAccess: true }>["content"];
 type Assertion = Detail["assertions"][number];
 type Case = {
@@ -135,6 +136,7 @@ async function auditCell(
   p: Path,
   row: Case,
   attemptId?: string,
+  evidenceCategory?: "local_grader",
 ) {
   if (!row.actor_content_access || !(await resolveActiveEvaluationContentAccess(client, actor)))
     return;
@@ -144,7 +146,8 @@ async function auditCell(
     `INSERT INTO admin_run_content_access_audits
     (audit_id,actor_user_id,tenant_id,run_id,attempt_id,query_summary,returned_run_count)
     VALUES($1,$2,$3,$4,$5,jsonb_build_object('reason','评测结果详情','suiteId',$6::text,
-      'evaluationRunId',$7::text,'caseId',$8::text),1)`,
+      'evaluationRunId',$7::text,'caseId',$8::text) ||
+      CASE WHEN $9::text IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('evidenceCategory',$9::text) END,1)`,
     [
       audit,
       actor,
@@ -154,6 +157,7 @@ async function auditCell(
       p.suiteId,
       p.batchId,
       p.caseId,
+      evidenceCategory ?? null,
     ],
   );
   await client.query(
@@ -236,8 +240,9 @@ async function readAuditedAttempt<T>(
   cell: Case,
   attempt: Attempt | undefined,
   read: () => Promise<T>,
+  evidenceCategory?: "local_grader",
 ) {
-  await auditCell(client, actor, p, cell, attempt?.attempt_id);
+  await auditCell(client, actor, p, cell, attempt?.attempt_id, evidenceCategory);
   await client.query("SELECT set_config('app.evaluation_cell_attempt',$1,true)", [
     attempt?.attempt_id ?? "",
   ]);
@@ -301,6 +306,7 @@ async function attemptEvents(client: PoolClient, attempt: Attempt) {
 }
 
 function missingReason(kind: string) {
+  if (kind === "local_grader") return "local_grader_pending";
   return kind === "model_score" ? "review_unavailable" : "evidence_unavailable";
 }
 
@@ -495,6 +501,67 @@ export class PgEvaluationDetails {
         : { imported: false as const, name: cell.case_name };
       return { ...summary, ...heading, contentAccess: false };
     });
+  }
+
+  async localGraderEvidence(actor: string, p: Path, cli: CliCaseAccess): Promise<GraderEvidence> {
+    const evidence = await withTransaction(this.pool, async (client) => {
+      const cell = await bindCell(client, actor, p, cli);
+      if (cell.tenant_id !== cli.workspaceId) throw new EvaluationRedesignError("NOT_FOUND");
+      if (!cell.actor_content_access) throw new EvaluationRedesignError("FORBIDDEN");
+      if (!cell.assertion_kinds.includes("local_grader"))
+        throw new EvaluationRedesignError("NOT_FOUND");
+      const {
+        rows: [attempt],
+      } = await client.query<Attempt>(
+        `SELECT a.* FROM admin_evaluation_cell_attempts a
+         JOIN admin_evaluation_cell c ON true
+         JOIN agent_evaluation_results r ON
+           (r.suite_id,r.evaluation_run_id,r.case_id,r.tenant_id,r.run_id)=
+           (c.suite_id,c.evaluation_run_id,c.case_id,c.tenant_id,c.run_id)
+         WHERE a.attempt_id=r.evidence_attempt_id`,
+      );
+      if (!attempt?.has_events) return undefined;
+      const { data, allowed } = await readAuditedAttempt(
+        client,
+        actor,
+        p,
+        cell,
+        attempt,
+        async () => {
+          const {
+            rows: [snapshot],
+          } = await client.query<{ case_name: string; input_text: string }>(
+            "SELECT case_name,input_text FROM admin_evaluation_cell_snapshot",
+          );
+          if (!snapshot) return undefined;
+          const { finalReply } = await attemptEvents(client, attempt);
+          if (finalReply === undefined) return undefined;
+          const { rows } = await client.query<{ evidence_json: string | null }>(
+            `SELECT evidence_json FROM admin_evaluation_local_grader_evidence
+             ORDER BY consumed_at,permit_id LIMIT 129`,
+          );
+          if (rows.length > 128 || rows.some((row) => row.evidence_json === null)) return undefined;
+          const toolCalls: GraderEvidence["toolCalls"] = [];
+          for (const row of rows) {
+            if (row.evidence_json === null || row.evidence_json === "null") continue;
+            toolCalls.push(JSON.parse(row.evidence_json) as GraderEvidence["toolCalls"][number]);
+          }
+          const material = {
+            name: snapshot.case_name,
+            input: snapshot.input_text,
+            finalReply,
+            toolCalls,
+          };
+          return Buffer.byteLength(JSON.stringify(material)) <= 131072 ? material : undefined;
+        },
+        "local_grader",
+      );
+      if (!allowed || !(await cliMayReadCell(client, cell, cli)))
+        throw new EvaluationRedesignError("FORBIDDEN");
+      return data;
+    });
+    if (evidence === undefined) throw new EvaluationRedesignError("CONFLICT");
+    return evidence;
   }
 
   trajectory(

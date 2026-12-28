@@ -5,7 +5,7 @@ import {
   EvaluationRedesignError,
   parseEvaluationCaseFile,
   renderEvaluationCaseFile,
-  validateEvaluationPatterns,
+  validateEvaluationAssertions,
 } from "@hoox/admin-control";
 import { digestCanonical } from "@hoox/domain";
 import {
@@ -576,7 +576,10 @@ export class PgIndependentEvaluationSuites {
       for (const [index, op] of input.operations.entries()) {
         if (op.op === "add") {
           assertEvaluationArguments(op.value);
-          validateEvaluationPatterns(op.value.assertions, `/operations/${index}/value/assertions`);
+          validateEvaluationAssertions(
+            op.value.assertions,
+            `/operations/${index}/value/assertions`,
+          );
           changedCaseIds.push(...(await insertCases(client, suiteId, [op.value])));
           continue;
         }
@@ -597,7 +600,7 @@ export class PgIndependentEvaluationSuites {
           const { name, inputText, assertions, attachments } = op.changes;
           if (assertions) {
             assertEvaluationArguments({ assertions });
-            validateEvaluationPatterns(assertions, `/operations/${index}/changes/assertions`);
+            validateEvaluationAssertions(assertions, `/operations/${index}/changes/assertions`);
           }
           let normalized: EvaluationCase["attachments"] | undefined;
           if (attachments) {

@@ -21,7 +21,7 @@ import type {
 } from "@hoox/domain";
 import type { RunSkillSnapshot } from "@hoox/skill";
 import type { WorkspaceManifest } from "@hoox/workspace";
-import type { ExternalToolSnapshotError } from "./external-tool.js";
+import type { ExternalToolEvidence, ExternalToolSnapshotError } from "./external-tool.js";
 import type { ModelCallFailure } from "./model-call-failure.js";
 import type { ControlledRolloutProjection } from "./rollout-projection.js";
 import type { RunAgentSnapshot, RunAgentStopCode } from "./run-agent-snapshot.js";
@@ -444,6 +444,11 @@ export interface EffectInvocationRegistration {
 export interface ConsumedExternalEffectAuthorization {
   readonly permit: ExternalEffectPermit;
   readonly consumedAt: IsoTimestamp;
+  /** null 表示传输未提交请求；incomplete 表示已提交但材料有缺口。 */
+  readonly localGraderCapture?: {
+    readonly idempotencyKey: string;
+    readonly record: (value: ExternalToolEvidence | "incomplete" | null) => Promise<void>;
+  };
   /** 只用于限制 DB consume 返回后的本地 continuation 延迟，不代替 DB expiresAt。 */
   readonly consumedAtMonotonicMs: number;
   readonly maxContinuationDelayMs: number;
@@ -855,7 +860,11 @@ export interface ExecutionPersistencePort {
     readonly expectedAttemptVersion: number;
     readonly permit: ExternalEffectPermit;
   }): Promise<
-    | { readonly outcome: "consumed"; readonly databaseNow: IsoTimestamp }
+    | {
+        readonly outcome: "consumed";
+        readonly databaseNow: IsoTimestamp;
+        readonly captureToolEvidence?: true;
+      }
     | {
         readonly outcome:
           | "already_consumed"
@@ -871,6 +880,11 @@ export interface ExecutionPersistencePort {
           | "scope_mismatch";
       }
   >;
+  recordEvaluationToolEvidence(input: {
+    readonly fence: ExecutionFence;
+    readonly permit: ExternalEffectPermit;
+    readonly evidence: ExternalToolEvidence | "incomplete" | null;
+  }): Promise<void>;
   readPendingThreadSteers(input: { readonly fence: ExecutionFence }): Promise<
     | {
         readonly outcome: "pending";

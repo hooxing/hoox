@@ -10,7 +10,7 @@ import type { TLSSocket } from "node:tls";
 import { type HttpToolSpec, httpToolModelSchema, normalizeExternalToolSchema } from "@hoox/domain";
 import { type ExternalToolTransport, ExternalToolTransportError } from "@hoox/run-contracts";
 import { verifyHttpToolSignature } from "@hoox/sdk/verify";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   createHttpExternalToolTransport,
   deriveHttpToolSigningKey,
@@ -273,7 +273,8 @@ describe("HTTP Transport（真实 HTTPS）", () => {
       await expect(
         transport().invoke({ ...input, arguments: { id: "..", active: false } }),
       ).rejects.toMatchObject({ disposition: "not_sent" });
-      const response = await transport().invoke(input);
+      const captureEvidence = vi.fn();
+      const response = await transport().invoke({ ...input, captureEvidence });
       expect(fixture.requests).toHaveLength(1);
       const received = fixture.requests[0];
       if (!received) throw new Error("缺少请求");
@@ -284,6 +285,13 @@ describe("HTTP Transport（真实 HTTPS）", () => {
           "scope=a%2Bb",
       );
       expect(received.body.toString()).toBe(method === "GET" ? "" : '{"active":false}');
+      expect(captureEvidence).toHaveBeenCalledWith({
+        tool: tool.modelToolName,
+        idempotencyKey: received.req.headers["x-hoox-idempotency-key"],
+        request: { method, path: received.req.url, body: received.body.toString() },
+        response: { status: 200, body: '{"ok":true}' },
+      });
+      expect(received.req.headers["idempotency-key"]).toBeUndefined();
       expect(
         verifyHttpToolSignature({
           key: deriveHttpToolSigningKey(credential, tool.toolVersionId),
@@ -315,17 +323,29 @@ describe("HTTP Transport（真实 HTTPS）", () => {
         auth,
         resultPaths: [],
       };
-      const response = await createHttpExternalToolTransport({ ca: cert }).invoke(
-        invocation(fixture.port, {
-          method: "POST",
-          tool: { ...tool, endpoint, httpSpec: spec, httpMethod: "POST", resultPolicy: "content" },
-        }),
-      );
-      const headers = fixture.requests[0]?.req.headers ?? {};
+      const baseInvocation = invocation(fixture.port, {
+        method: "POST",
+        tool: { ...tool, endpoint, httpSpec: spec, httpMethod: "POST", resultPolicy: "content" },
+      });
+      await createHttpExternalToolTransport({ ca: cert }).invoke(baseInvocation);
+      expect(fixture.requests[0]?.req.headers["idempotency-key"]).toBeUndefined();
+      const captureEvidence = vi.fn();
+      const response = await createHttpExternalToolTransport({ ca: cert }).invoke({
+        ...baseInvocation,
+        captureEvidence,
+      });
+      const headers = fixture.requests[1]?.req.headers ?? {};
       const value = auth.kind === "bearer" ? "Bearer " + credential : credential;
       expect(headers[auth.kind === "bearer" ? "authorization" : "x-api-key"] === value).toBe(true);
       expect(response.authMaterial?.includes(value)).toBe(true);
       expect(Object.keys(headers).some((name) => name.startsWith("x-hoox-"))).toBe(false);
+      expect(headers["idempotency-key"]).toBe("call-key");
+      expect(captureEvidence).toHaveBeenCalledWith({
+        tool: tool.modelToolName,
+        idempotencyKey: headers["idempotency-key"],
+        request: { method: "POST", path: "/items", body: '{"q":"hello world"}' },
+        response: { status: 200, body: '{"ok":true}' },
+      });
     },
   );
 
@@ -365,7 +385,15 @@ describe("HTTP Transport（真实 HTTPS）", () => {
     await expect(transport().invoke({ ...input, credential })).rejects.toMatchObject({
       disposition: "not_sent",
     });
-    expect(fixture.requests).toHaveLength(1);
+    const captureEvidence = vi.fn();
+    await transport().invoke({ ...input, captureEvidence });
+    expect(fixture.requests[1]?.req.headers["idempotency-key"]).toBe("call-key");
+    expect(captureEvidence).toHaveBeenCalledWith(
+      expect.objectContaining({
+        response: { status: 422, body: '{"reason":"最多16天"}' },
+      }),
+    );
+    expect(fixture.requests).toHaveLength(2);
   });
   it("TLS 握手没有完成时区分时限和连接失败", async () => {
     const sockets = new Set<Socket>();
@@ -531,12 +559,21 @@ describe("HTTP Transport（真实 HTTPS）", () => {
     });
     expectUnknown(await failureOf(transport().invoke(invocation(binary.port))));
     const failing = await startServer(json(503, { error: "busy" }));
-    expectUnknown(await failureOf(transport().invoke(invocation(failing.port))));
+    const captureEvidence = vi.fn();
+    expectUnknown(
+      await failureOf(transport().invoke(invocation(failing.port, { captureEvidence }))),
+    );
+    expect(captureEvidence).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        response: { status: 503, body: '{"error":"busy"}' },
+      }),
+    );
     const large = await startServer((_req, res) => {
       res.writeHead(200, { "content-type": "text/plain" });
       res.end("x".repeat(500));
     });
-    expectUnknown(await failureOf(transport().invoke(invocation(large.port))));
+    expectUnknown(await failureOf(transport().invoke(invocation(large.port, { captureEvidence }))));
+    expect(captureEvidence).toHaveBeenLastCalledWith("incomplete");
   });
 
   it("2xx 正文中途断开时立即以 UNKNOWN 结算一次", async () => {
@@ -584,11 +621,15 @@ describe("HTTP Transport（真实 HTTPS）", () => {
 
   it("写出后超时、慢速正文与取消均按 UNKNOWN 结算", async () => {
     const silent = await startServer(() => {});
+    const captureEvidence = vi.fn();
     expectUnknown(
       await failureOf(
-        transport().invoke(invocation(silent.port, { deadlineAt: Date.now() + 300 })),
+        transport().invoke(
+          invocation(silent.port, { deadlineAt: Date.now() + 300, captureEvidence }),
+        ),
       ),
     );
+    expect(captureEvidence).toHaveBeenCalledWith(expect.objectContaining({ response: null }));
     const slow = await startServer((_req, res) => {
       res.writeHead(200, { "content-type": "text/plain" });
       const timer = setInterval(() => res.write("x"), 20);

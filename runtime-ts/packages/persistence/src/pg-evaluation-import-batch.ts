@@ -9,7 +9,7 @@ import {
   evaluationReplayLimitations,
   hasUnfilledPlaceholder,
   suggestedHistoryTurns,
-  validateEvaluationPatterns,
+  validateEvaluationAssertions,
 } from "@hoox/admin-control";
 import type {
   EvaluationCaseDraft,
@@ -248,7 +248,7 @@ async function importRunCase(
   if (hasUnfilledPlaceholder(assertions)) return failed(item, "placeholder_unfilled");
   try {
     assertEvaluationArguments({ assertions });
-    validateEvaluationPatterns(assertions, "/assertions");
+    validateEvaluationAssertions(assertions, "/assertions");
   } catch (error) {
     return importFailure(item, error);
   }

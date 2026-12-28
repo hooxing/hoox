@@ -14,8 +14,10 @@ import {
 } from "@hoox/domain";
 import type { AdminHttpTrialResult } from "@hoox/protocol";
 import {
+  type ConsumedExternalEffectAuthorization,
   type ExternalEffectPermit,
   type ExternalToolCallContext,
+  type ExternalToolEvidence,
   type ExternalToolTransport,
   ExternalToolTransportError,
   type ValidatedExternalTarget,
@@ -243,7 +245,11 @@ export interface ExternalToolExecutionPorts {
     readonly toolName: string;
     readonly argsDigest: Sha256Digest;
     readonly toolVersionId: string;
-  }) => Promise<{ readonly permit: Pick<ExternalEffectPermit, "toolVersionId"> }>;
+  }) => Promise<
+    Pick<ConsumedExternalEffectAuthorization, "localGraderCapture"> & {
+      readonly permit: Pick<ExternalEffectPermit, "toolVersionId">;
+    }
+  >;
   readonly transport: ExternalToolTransport;
   readonly getCallContext: (callId: string) => ExternalToolCallContext;
   readonly recordReceipt: (input: {
@@ -382,8 +388,9 @@ export function createExternalToolAgentTool(
         );
       }
       // 发包许可由 Worker 在此一次性领取。消费失败由 Worker 分类，不能变成可继续的模型结果。
+      let consumed: Awaited<ReturnType<ExternalToolExecutionPorts["authorizeAndConsume"]>>;
       try {
-        const consumed = await ports.authorizeAndConsume({
+        consumed = await ports.authorizeAndConsume({
           ...(ports.runOrigin === "evaluation" ? { evaluationArguments: args } : {}),
           callId,
           toolName: tool.modelToolName,
@@ -397,7 +404,36 @@ export function createExternalToolAgentTool(
         throw error;
       }
       try {
-        const response = await ports.transport.invoke(invocation);
+        const capture = consumed.localGraderCapture;
+        let response: Awaited<ReturnType<ExternalToolTransport["invoke"]>>;
+        if (capture === undefined) {
+          response = await ports.transport.invoke(invocation);
+        } else {
+          let evidence: ExternalToolEvidence | "incomplete" | null | undefined;
+          try {
+            response = await ports.transport.invoke({
+              ...invocation,
+              idempotencyKey: capture.idempotencyKey,
+              captureEvidence: (value) => {
+                evidence = value;
+              },
+            });
+          } catch (error) {
+            if (!knownExternalFailure(tool, error)) resultUnknown = true;
+            if (
+              evidence === undefined &&
+              error instanceof ExternalToolTransportError &&
+              error.disposition === "not_sent"
+            )
+              evidence = null;
+            throw error;
+          } finally {
+            // 写入缺失由读取端对照已消费许可识别，工具成败仍按实际传输结算。
+            await capture
+              .record(evidence === undefined ? "incomplete" : evidence)
+              .catch(() => undefined);
+          }
+        }
         if (response.body.byteLength > tool.maxResponseBytes)
           throw new ExternalDeliveryUnknown("EXTERNAL_TOOL_RESPONSE_LIMIT");
         const result = projectExternalToolResult(

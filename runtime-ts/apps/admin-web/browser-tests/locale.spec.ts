@@ -856,6 +856,7 @@ for (const locale of ["zh-CN", "en"] as const) {
     data[suitePath] = {
       ...(data[suitePath] as object),
       name: zh ? "贷款回归" : "Loan regression",
+      description: zh ? "核对测试贷款的金额和期数。" : "Verify the amount and term of test loans.",
       caseCount: 3,
     };
     const batch = {
@@ -949,12 +950,17 @@ for (const locale of ["zh-CN", "en"] as const) {
       };
     }
     await page.goto("/admin/evaluations/suite_locale");
-    await expect(page.getByRole("row", { name: new RegExp(cases[0].name, "u") })).toBeVisible();
+    const cellPattern = zh ? /^查看 /u : /^View result details for /u;
+    await expect(
+      page
+        .getByRole("row", { name: new RegExp(cases[0].name, "u") })
+        .getByRole("button", { name: cellPattern }),
+    ).toHaveAccessibleName(/Updated the incident/u);
     await capture(page, info, "script-grader-matrix", false, locale);
     for (const { key, name, label, reason, score } of cases) {
       await page
         .getByRole("row", { name: new RegExp(name, "u") })
-        .getByRole("button", { name: zh ? /^查看 /u : /^View result details for /u })
+        .getByRole("button", { name: cellPattern })
         .click();
       const dialog = page.getByRole("dialog");
       const assertion = dialog.locator(".eval-assertion-card");

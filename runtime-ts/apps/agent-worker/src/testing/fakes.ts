@@ -17,8 +17,8 @@ import {
   tenantId,
   threadId,
   transitionRun,
-  userId,
   type UserTurnRequestTime,
+  userId,
   type Workspace,
   type WorkspaceRevisionId,
   workspaceId,
@@ -475,6 +475,9 @@ export class FakeExecutionPersistence implements ExecutionPersistencePort {
     await this.beforePermitIssueReturn?.(input);
     return { outcome: "authorized", permit };
   }
+
+  readonly recordEvaluationToolEvidence: ExecutionPersistencePort["recordEvaluationToolEvidence"] =
+    async () => {};
 
   async consumeExternalEffectPermit(
     input: Parameters<ExecutionPersistencePort["consumeExternalEffectPermit"]>[0],

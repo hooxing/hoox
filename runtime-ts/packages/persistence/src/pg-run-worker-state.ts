@@ -2208,12 +2208,24 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
             if (!storedPermitMatches(permitRow, row, input)) {
               return { outcome: "conflict" } as const;
             }
+            const captureToolEvidence =
+              externalTool &&
+              row?.run_origin === "evaluation" &&
+              (
+                await client.query(
+                  "SELECT 1 FROM runtime_evaluation_local_grader_runs WHERE tenant_id=$1 AND run_id=$2",
+                  [input.fence.scope.tenantId, input.fence.scope.runId],
+                )
+              ).rowCount === 1
+                ? { captureToolEvidence: true as const }
+                : {};
             if (permitRow.consumed_at !== null) {
               if (commitOutcomeUnknown && runFeatureGateRejects(featureGate, row))
                 return { outcome: "feature_disabled" } as const;
               return {
                 outcome: "already_consumed",
                 databaseNow: dbTimestamp(permitRow.consumed_at),
+                ...captureToolEvidence,
               } as const;
             }
             if (runFeatureGateRejects(featureGate, row))
@@ -2245,7 +2257,7 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
                 retentionDays: this.options.evaluationArgumentRetentionDays ?? 30,
               });
             }
-            return { outcome: "consumed", databaseNow } as const;
+            return { outcome: "consumed", databaseNow, ...captureToolEvidence } as const;
           },
           input.permit.toolVersionId === undefined ? { isolationLevel: "SERIALIZABLE" } : {},
         );
@@ -2253,7 +2265,7 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
           // 只有本次调用已经遇到 COMMIT 响应未知时，读回 consumed 才能证明第一次提交成功。
           // 独立的第二次调用仍返回 already_consumed，防止重复放行外部副作用。
           return commitOutcomeUnknown
-            ? { outcome: "consumed", databaseNow: result.databaseNow }
+            ? { ...result, outcome: "consumed" }
             : { outcome: "already_consumed" };
         }
         return result;
@@ -2292,6 +2304,45 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
         await delay(retryDelay);
       }
     }
+  }
+
+  async recordEvaluationToolEvidence(
+    input: Parameters<ExecutionPersistencePort["recordEvaluationToolEvidence"]>[0],
+  ): Promise<void> {
+    const { fence, permit, evidence } = input;
+    const json = evidence === "incomplete" ? null : JSON.stringify(evidence);
+    await withTenantTransaction(this.pool, { tenantId: fence.scope.tenantId }, async (client) => {
+      const row = await this.lockFenceState(client, fence.scope);
+      if (
+        row?.run_origin !== "evaluation" ||
+        (await this.validateLockedFence(client, row, fence)) !== "active"
+      )
+        return;
+      await client.query(
+        `WITH budget AS (
+          SELECT count(*) AS calls,coalesce(sum(evidence_bytes),0) AS bytes
+          FROM evaluation_local_grader_evidence
+          WHERE tenant_id=$1 AND attempt_id=$2
+        ) INSERT INTO evaluation_local_grader_evidence
+          (tenant_id,attempt_id,call_id,evidence_json,expires_at)
+        SELECT permit.tenant_id,permit.attempt_id,permit.call_id,
+          CASE WHEN budget.bytes+octet_length($5::text)<=131072 THEN $5 END,
+          clock_timestamp()+$6*interval '1 day'
+        FROM external_effect_permits permit CROSS JOIN budget
+        WHERE permit.tenant_id=$1 AND permit.attempt_id=$2 AND permit.permit_id=$3
+          AND permit.call_id=$4 AND permit.effect='tool_execution' AND permit.consumed_at IS NOT NULL
+          AND permit.tool_version_id IS NOT NULL AND budget.calls<128
+        ON CONFLICT DO NOTHING`,
+        [
+          fence.scope.tenantId,
+          row.attempt_id,
+          permit.permitId,
+          permit.callId,
+          json,
+          this.options.evaluationArgumentRetentionDays ?? 30,
+        ],
+      );
+    });
   }
 
   async mutate(command: RuntimeMutation): Promise<RuntimeMutationResult> {

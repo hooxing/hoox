@@ -624,13 +624,19 @@ export class PgEvaluationDriver {
         this.pool,
         performance.now() + ARGUMENT_RETENTION_TIMEOUT_MS,
         async (sql) => {
-          await sql.query(`WITH expired AS (
-            SELECT tenant_id,attempt_id,call_id FROM expired_evaluation_argument_evidence
-            ORDER BY expires_at LIMIT 1000
-          ) DELETE FROM expired_evaluation_argument_evidence e USING expired x
-            WHERE (e.tenant_id,e.attempt_id,e.call_id)=(x.tenant_id,x.attempt_id,x.call_id)`);
+          for (const view of [
+            "expired_evaluation_argument_evidence",
+            "expired_evaluation_local_grader_evidence",
+          ]) {
+            await sql.query(`WITH expired AS (
+              SELECT tenant_id,attempt_id,call_id FROM ${view}
+              ORDER BY expires_at LIMIT 1000
+            ) DELETE FROM ${view} e USING expired x
+              WHERE (e.tenant_id,e.attempt_id,e.call_id)=(x.tenant_id,x.attempt_id,x.call_id)`);
+          }
           const remaining = await sql.query<{ backlog: boolean }>(
-            "SELECT EXISTS (SELECT 1 FROM expired_evaluation_argument_evidence) AS backlog",
+            `SELECT EXISTS (SELECT 1 FROM expired_evaluation_argument_evidence)
+              OR EXISTS (SELECT 1 FROM expired_evaluation_local_grader_evidence) AS backlog`,
           );
           return remaining.rows[0]?.backlog === true;
         },

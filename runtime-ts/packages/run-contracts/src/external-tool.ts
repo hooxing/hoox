@@ -48,6 +48,15 @@ export interface ExternalToolCallContext {
   readonly runId: string;
 }
 
+export interface ExternalToolEvidence {
+  readonly tool: string;
+  readonly idempotencyKey: string;
+  readonly request:
+    | { readonly method: string; readonly path: string; readonly body: string }
+    | { readonly arguments: Readonly<Record<string, unknown>> };
+  readonly response: { readonly status: number; readonly body: string } | null;
+}
+
 /** 由 MCP/HTTP 传输实现；不得重试，未分类异常交回恢复协议。 */
 export interface ExternalToolTransport {
   invoke(input: {
@@ -57,6 +66,7 @@ export interface ExternalToolTransport {
     readonly callContext: ExternalToolCallContext;
     readonly credential?: string;
     readonly idempotencyKey: string;
+    readonly captureEvidence?: (value: ExternalToolEvidence | "incomplete") => void;
     /** HTTP 工具版本绑定的方法；HTTP Transport 在缺失时必须以 `not_sent` 拒绝，不得默认 POST。 */
     readonly method?: HttpToolMethod;
     readonly timeoutMs: number;

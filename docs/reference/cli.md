@@ -222,8 +222,11 @@ hoox user-screening results <tenantId> <batchId> --json
 | `tool_called_args` | `toolName`、`expectedArgs`（对象） |
 | `artifact_exists` | 可选 `name`、`type` |
 | `model_score` | `minimumScore`（0–1） |
+| `local_grader` | 无，每题最多一条 |
 
 `negate: true` 取反。
+
+含 `local_grader` 的用例可以照常发起。Agent 成功结束后，脚本评分断言显示「等待脚本评分」，结果为无法判定。使用个人空间凭据和正文读取权限访问 `GET /v1/admin/control/evaluation-suites/{suiteId}/batches/{batchId}/cases/{caseId}/grader-evidence` 可读取题名、题目输入、最终回复和 HTTP／MCP 工具调用材料。没有收到工具回应时 `response` 为 `null`。材料超过 128 KiB、过期或存在缺口时返回 HTTP 409。
 
 `text_regex` 支持分组、转义和多个量词，按 RE2 语义匹配。反向引用和环视等不受支持的写法会在保存时指出字段路径。历史用例中的无效写法评分为 `unknown`，原因是 `regex_invalid`。最终回复证据缺失或截断时，文字断言评分为 `unknown`。
 

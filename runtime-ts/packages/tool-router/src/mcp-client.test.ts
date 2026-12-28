@@ -1,13 +1,13 @@
-import { createServer, type Server } from "node:http";
 import { once } from "node:events";
-import { afterEach, describe, expect, it } from "vitest";
+import { createServer, type Server } from "node:http";
 import { ExternalToolTransportError, type ValidatedExternalTarget } from "@hoox/run-contracts";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  type McpExchange,
   McpExternalToolTransport,
   McpStreamableHttpClient,
   probeMcpEndpoint,
   probeMcpServerReport,
-  type McpExchange,
 } from "./mcp-client.js";
 
 const servers: Server[] = [];
@@ -15,6 +15,7 @@ async function fakeMcp(
   handler: (
     request: Record<string, unknown>,
     authorization: string | undefined,
+    idempotencyKey: string | undefined,
   ) => {
     status?: number;
     headers?: Record<string, string>;
@@ -27,7 +28,11 @@ async function fakeMcp(
     const chunks: Buffer[] = [];
     for await (const chunk of request) chunks.push(Buffer.from(chunk));
     const rpc = JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>;
-    const result = handler(rpc, request.headers.authorization);
+    const result = handler(
+      rpc,
+      request.headers.authorization,
+      String(request.headers["idempotency-key"] ?? "") || undefined,
+    );
     if (result.delayMs) await new Promise((resolve) => setTimeout(resolve, result.delayMs));
     response.writeHead(result.status ?? 200, {
       "content-type": "application/json",
@@ -66,6 +71,7 @@ async function fakeMcp(
           method: "POST",
           headers: {
             "content-type": "application/json",
+            ...(input.idempotencyKey ? { "idempotency-key": input.idempotencyKey } : {}),
             ...(input.credential ? { authorization: `Bearer ${input.credential}` } : {}),
           },
         },
@@ -91,6 +97,7 @@ async function fakeMcp(
     });
   return { target, exchange };
 }
+
 import { request as httpRequest } from "node:http";
 
 afterEach(async () => {
@@ -104,12 +111,15 @@ afterEach(async () => {
 
 describe("MCP Streamable HTTP transport", () => {
   it("按不可变原始名称调用并只通过 Authorization 头发送凭据", async () => {
-    const seen: { name?: unknown; authorization?: string | undefined } = {};
-    const { target, exchange } = await fakeMcp((rpc, authorization) => {
+    const seen: { name?: unknown; authorization?: string | undefined; key?: string | undefined } =
+      {};
+    const captureEvidence = vi.fn();
+    const { target, exchange } = await fakeMcp((rpc, authorization, key) => {
+      seen.key = key;
       seen.authorization = authorization;
       seen.name = (rpc.params as Record<string, unknown>).name;
       return {
-        body: { jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text: "done" }] } },
+        raw: '{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"done"}],"id":12345678901234567890}}',
       };
     });
     const transport = new McpExternalToolTransport(exchange);
@@ -130,7 +140,8 @@ describe("MCP Streamable HTTP transport", () => {
         credentialRef: "cred",
       },
       target,
-      arguments: {},
+      arguments: { term: 24 },
+      captureEvidence,
       credential: "secret-token",
       idempotencyKey: "call-1",
       callContext: { tenantId: "tenant-test", threadId: "thread-test", runId: "run-test" },
@@ -142,6 +153,15 @@ describe("MCP Streamable HTTP transport", () => {
     expect(seen.name).toBe("_lookup");
     expect(seen.authorization).toBe("Bearer secret-token");
     expect(new TextDecoder().decode(result.body)).toBe("done");
+    expect(captureEvidence).toHaveBeenCalledWith({
+      tool: "mcp__srv__lookup",
+      idempotencyKey: seen.key,
+      request: { arguments: { term: 24 } },
+      response: {
+        status: 200,
+        body: '{"content":[{"type":"text","text":"done"}],"id":12345678901234567890}',
+      },
+    });
     const toolFailure = new McpExternalToolTransport(async () => ({
       status: 200,
       contentType: "application/json",
@@ -149,7 +169,7 @@ describe("MCP Streamable HTTP transport", () => {
         JSON.stringify({
           jsonrpc: "2.0",
           id: 1,
-          result: { isError: true, content: [{ type: "text", text: "secret-token" }] },
+          error: { code: -32000, message: "secret-token" },
         }),
       ),
     }));
@@ -172,6 +192,7 @@ describe("MCP Streamable HTTP transport", () => {
         },
         target,
         arguments: {},
+        captureEvidence,
         credential: "secret-token",
         idempotencyKey: "call-1",
         callContext: { tenantId: "tenant-test", threadId: "thread-test", runId: "run-test" },
@@ -185,6 +206,11 @@ describe("MCP Streamable HTTP transport", () => {
     expect((error as ExternalToolTransportError).disposition).toBe("responded_failure");
     expect((error as ExternalToolTransportError).safeCode).toBe("EXTERNAL_TOOL_REJECTED");
     expect((error as Error).message).not.toContain("secret-token");
+    expect(captureEvidence).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        response: { status: 200, body: '{"code":-32000,"message":"secret-token"}' },
+      }),
+    );
   });
 
   it("探测执行 initialize 与 tools/list，并拒绝不支持的 Schema", async () => {

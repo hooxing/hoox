@@ -36,6 +36,7 @@ const resultUnknown = () => new Error("EXTERNAL_TOOL_RESULT_UNKNOWN");
 
 export interface McpExchangeInput {
   readonly readRejection?: boolean;
+  readonly observeEvidence?: (state: "submitted" | "responded") => void;
   readonly target: ValidatedExternalTarget;
   readonly body: Uint8Array;
   readonly credential?: string;
@@ -64,6 +65,7 @@ export const exchangeMcpHttp: McpExchange = (input) =>
     let secured = false;
     let req: ReturnType<typeof httpsRequest> | undefined;
     let res: IncomingMessage | undefined;
+    let statusFailure: Error | undefined;
     const interrupted = (
       code: "EXTERNAL_TOOL_TIMEOUT" | "EXTERNAL_TOOL_UNAVAILABLE" = "EXTERNAL_TOOL_UNAVAILABLE",
     ) => (secured ? new ExternalDeliveryUnknown(code) : notSent(code));
@@ -80,7 +82,7 @@ export const exchangeMcpHttp: McpExchange = (input) =>
       clearTimeout(timer);
       input.signal?.removeEventListener("abort", onAbort);
       if ("error" in outcome) {
-        const error = responseReadFailure(outcome.error, res?.statusCode);
+        const error = responseReadFailure(statusFailure ?? outcome.error, res?.statusCode);
         res?.destroy();
         req?.destroy();
         reject(error);
@@ -136,18 +138,20 @@ export const exchangeMcpHttp: McpExchange = (input) =>
     req.on("close", () => {
       if (!res) settle({ error: interrupted() });
     });
+    input.observeEvidence?.("submitted");
     req.end(Buffer.from(input.body));
 
     function onResponse(response: IncomingMessage) {
       res = response;
+      input.observeEvidence?.("responded");
       response.on("error", () => settle({ error: interrupted() }));
       response.on("close", () => {
         if (!response.complete) settle({ error: interrupted() });
       });
       const status = response.statusCode ?? 0;
-      const failure = responseStatusFailure(status, input.readRejection);
-      if (failure) {
-        settle({ error: failure });
+      statusFailure = responseStatusFailure(status, input.readRejection);
+      if (statusFailure && input.observeEvidence === undefined) {
+        settle({ error: statusFailure });
         return;
       }
       if (Number(response.headers["content-length"]) > input.maxResponseBytes) {
@@ -182,7 +186,7 @@ export const exchangeMcpHttp: McpExchange = (input) =>
     }
   });
 
-function decodeRpc(body: Uint8Array, contentType: string, expectedId: number): RpcEnvelope {
+function rpcPayload(body: Uint8Array, contentType: string): string {
   const text = new TextDecoder("utf-8", { fatal: true }).decode(body);
   let payload = text;
   if (contentType === "text/event-stream") {
@@ -194,13 +198,31 @@ function decodeRpc(body: Uint8Array, contentType: string, expectedId: number): R
       .filter(Boolean);
     payload = data.at(-1) ?? "";
   }
-  const value: unknown = JSON.parse(payload);
+  return payload;
+}
+
+function decodeRpc(body: Uint8Array, contentType: string, expectedId: number): RpcEnvelope {
+  const value: unknown = JSON.parse(rpcPayload(body, contentType));
   if (value === null || typeof value !== "object" || Array.isArray(value)) throw respondedFailure();
   const envelope = value as RpcEnvelope;
   if (envelope.jsonrpc !== "2.0" || envelope.id !== expectedId) throw respondedFailure();
   if (envelope.error !== undefined) throw respondedFailure();
   if (!Object.hasOwn(envelope, "result")) throw respondedFailure();
   return envelope;
+}
+
+function mcpEvidenceBody(body: Uint8Array, contentType: string): string | undefined {
+  // 保留任意精度的远端数字，避免大整数对账号被 JavaScript Number 舍入。
+  const json = JSON as typeof JSON & { rawJSON(text: string): unknown };
+  const envelope = JSON.parse(
+    rpcPayload(body, contentType),
+    (_key: string, value: unknown, context?: { source?: string }) =>
+      typeof value === "number" && context?.source !== undefined
+        ? json.rawJSON(context.source)
+        : value,
+  ) as RpcEnvelope | null;
+  if (envelope?.jsonrpc !== "2.0" || Number(JSON.stringify(envelope.id)) !== 1) return undefined;
+  return JSON.stringify(envelope.error ?? envelope.result);
 }
 
 function jsonRpcBody(id: number, method: string, params: unknown): Uint8Array {
@@ -407,6 +429,22 @@ export class McpExternalToolTransport implements ExternalToolTransport {
     } catch {
       throw notSent("EXTERNAL_TOOL_REJECTED");
     }
+    const capture = input.captureEvidence;
+    const captureResponse = (response: { status: number; body: string } | null) => {
+      capture?.({
+        tool: input.tool.modelToolName,
+        idempotencyKey: input.idempotencyKey,
+        request: {
+          arguments: (
+            JSON.parse(new TextDecoder().decode(body)) as {
+              params: { arguments: Record<string, unknown> };
+            }
+          ).params.arguments,
+        },
+        response,
+      });
+    };
+    let evidenceState: "submitted" | "responded" | undefined;
     let response: Awaited<ReturnType<McpExchange>>;
     try {
       response = await this.exchange({
@@ -420,13 +458,36 @@ export class McpExternalToolTransport implements ExternalToolTransport {
         idempotencyKey: input.idempotencyKey,
         callContext: input.callContext,
         readRejection: input.tool.resultPolicy === "content",
+        ...(capture === undefined
+          ? {}
+          : {
+              observeEvidence: (state) => {
+                evidenceState = state;
+              },
+            }),
       });
     } catch (error) {
+      if (capture) {
+        if (evidenceState === "responded") capture("incomplete");
+        else if (evidenceState === "submitted") captureResponse(null);
+      }
       if (error instanceof ExternalToolTransportError || error instanceof ExternalDeliveryUnknown)
         throw error;
       throw resultUnknown();
     }
     const contentType = response.contentType.split(";", 1)[0]?.trim().toLowerCase() ?? "";
+    if (capture) {
+      try {
+        const captured =
+          response.body.byteLength <= input.maxResponseBytes
+            ? mcpEvidenceBody(response.body, contentType)
+            : undefined;
+        if (captured === undefined) capture("incomplete");
+        else captureResponse({ status: response.status, body: captured });
+      } catch {
+        capture("incomplete");
+      }
+    }
     if (response.status >= 300 && response.status < 500) {
       if (
         response.status >= 400 &&

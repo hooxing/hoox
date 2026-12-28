@@ -268,7 +268,36 @@ export function createHttpExternalToolTransport(
         authMaterial = [signature, timestamp];
         if (spec) authMaterial.push(SIGNATURE_PREFIX + signature, ...identities);
       }
+      const capture = input.captureEvidence;
+      if (capture && headers["x-hoox-idempotency-key"] === undefined)
+        headers["idempotency-key"] = input.idempotencyKey;
       const response = await send({
+        ...(capture === undefined
+          ? {}
+          : {
+              captureResponse: (response) => {
+                const request = { method, path, body: body.toString("utf8") };
+                try {
+                  capture(
+                    response === "incomplete"
+                      ? response
+                      : {
+                          tool: input.tool.modelToolName,
+                          idempotencyKey: input.idempotencyKey,
+                          request,
+                          response: response && {
+                            status: response.status,
+                            body: new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
+                              response.body,
+                            ),
+                          },
+                        },
+                  );
+                } catch {
+                  capture("incomplete");
+                }
+              },
+            }),
         readRejection: input.tool.resultPolicy === "content",
         target: input.target,
         method,
@@ -289,6 +318,9 @@ type Outcome = { readonly error: Error } | { readonly ok: ExternalToolTransportR
 
 function send(input: {
   readonly readRejection: boolean;
+  readonly captureResponse?: (
+    response: { status: number; body: Buffer } | "incomplete" | null,
+  ) => void;
   readonly target: ValidatedExternalTarget;
   readonly method: HttpToolMethod;
   readonly path: string;
@@ -301,6 +333,9 @@ function send(input: {
 }): Promise<ExternalToolTransportResponse> {
   return new Promise((resolve, reject) => {
     let settled = false;
+    let submitted = false;
+    let statusFailure: Error | undefined;
+    let capturedResponse: { status: number; body: Buffer } | undefined;
     // 写出边界：TLS 握手完成前请求字节只在本地缓冲，此前的失败可证明未送达；
     // 握手完成后任何中断、超时或取消都可能已被对端处理，只能按 UNKNOWN 结算。
     let secured = false;
@@ -320,8 +355,9 @@ function send(input: {
       settled = true;
       clearTimeout(timer);
       input.signal?.removeEventListener("abort", onAbort);
+      if (submitted) input.captureResponse?.(capturedResponse ?? (res ? "incomplete" : null));
       if ("error" in outcome) {
-        const error = responseReadFailure(outcome.error, res?.statusCode);
+        const error = responseReadFailure(statusFailure ?? outcome.error, res?.statusCode);
         res?.destroy();
         req?.destroy();
         reject(error);
@@ -362,6 +398,7 @@ function send(input: {
     req.on("close", () => {
       if (!res) settle({ error: interrupted() });
     });
+    submitted = true;
     req.end(input.body);
 
     function onResponse(response: IncomingMessage) {
@@ -371,9 +408,9 @@ function send(input: {
       response.on("close", () => {
         if (!response.complete) settle({ error: interrupted() });
       });
-      const failure = responseStatusFailure(status, input.readRejection);
-      if (failure) {
-        settle({ error: failure });
+      statusFailure = responseStatusFailure(status, input.readRejection);
+      if (statusFailure && input.captureResponse === undefined) {
+        settle({ error: statusFailure });
         return;
       }
       if (Number(response.headers["content-length"]) > input.maxResponseBytes) {
@@ -394,6 +431,11 @@ function send(input: {
           return;
         }
         const body = Buffer.concat(chunks);
+        if (input.captureResponse) capturedResponse = { status, body };
+        if (statusFailure) {
+          settle({ error: statusFailure });
+          return;
+        }
         if (status >= 400 && status < 500) {
           const contentType = mediaType(response.headers["content-type"]);
           settle(

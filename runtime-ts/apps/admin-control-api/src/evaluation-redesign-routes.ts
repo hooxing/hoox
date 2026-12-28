@@ -169,7 +169,10 @@ export function registerEvaluationRedesignRoutes(
         error instanceof GenerationConflictError ||
         (code === "INVALID_REQUEST" && error instanceof AgentDefinitionValidationError)
           ? error.message
-          : defaultMessage;
+          : code === "CONFLICT" &&
+              request.routeOptions.url === evaluationRedesignRoutes.getLocalGraderEvidence.path
+            ? "脚本评分材料不完整或不可用"
+            : defaultMessage;
       request.log.warn({ requestId: request.id, status, code }, "评测重设计请求失败");
       const fields =
         error instanceof EvaluationRedesignError || error instanceof GenerationConflictError

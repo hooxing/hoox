@@ -599,22 +599,20 @@ export function EvaluationCasesPanel({
                         )
                       }
                     />
-                    {!assertion.negate && (
-                      <Checkbox
-                        checked={assertion.requireSuccess ?? false}
-                        onChange={(event) =>
-                          onChange(
-                            assertions.map((entry, entryIdx) =>
-                              entryIdx === idx
-                                ? { ...assertion, requireSuccess: event.target.checked }
-                                : entry,
-                            ),
-                          )
-                        }
-                      >
-                        {t("requireToolSuccess")}
-                      </Checkbox>
-                    )}
+                    <Checkbox
+                      checked={assertion.requireSuccess ?? false}
+                      onChange={(event) =>
+                        onChange(
+                          assertions.map((entry, entryIdx) =>
+                            entryIdx === idx
+                              ? { ...assertion, requireSuccess: event.target.checked }
+                              : entry,
+                          ),
+                        )
+                      }
+                    >
+                      {t(assertion.negate ? "countOnlySuccessfulToolCalls" : "requireToolSuccess")}
+                    </Checkbox>
                   </div>
                 )}
                 {assertion.kind === "tool_called_args" && (

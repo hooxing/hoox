@@ -399,7 +399,7 @@ export class PgEvaluationDriver {
                 }
                 if (reviewed.score === undefined || !reviewed.reason)
                   throw new Error(reviewed.reasonCode ?? "review_format_invalid");
-                return { score: reviewed.score, passed: false, reason: reviewed.reason };
+                return { score: reviewed.score, reason: reviewed.reason };
               },
             }
           : undefined;

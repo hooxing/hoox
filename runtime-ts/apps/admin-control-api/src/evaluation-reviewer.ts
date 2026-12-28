@@ -62,7 +62,7 @@ export function prepareEvaluationReviewer(input: EvaluationReviewerInput) {
     toolCalls: input.evidence.toolCalls,
     artifacts: input.evidence.artifacts,
   });
-  if (Buffer.byteLength(userTurn, "utf8") > 48 * 1024) throw new Error("review_evidence_too_large");
+  if (Buffer.byteLength(userTurn, "utf8") > 56 * 1024) throw new Error("review_evidence_too_large");
   if (input.signal.aborted) throw new Error("review_deadline");
 
   const protocol = resolveModelProtocol(input.configuration, model);

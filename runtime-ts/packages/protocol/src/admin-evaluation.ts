@@ -34,11 +34,6 @@ export const EvaluationReviewerModelOptionsSchema = Type.Object(
 );
 export type EvaluationReviewerModelOptions = Static<typeof EvaluationReviewerModelOptionsSchema>;
 
-const toolCalledAssertion = {
-  kind: Type.Literal("tool_called"),
-  toolName: Type.String({ minLength: 1, maxLength: 128 }),
-};
-
 export const EvaluationAssertionSchema = Type.Union([
   Type.Object(
     {
@@ -58,17 +53,10 @@ export const EvaluationAssertionSchema = Type.Union([
   ),
   Type.Object(
     {
-      ...toolCalledAssertion,
-      negate: Type.Optional(Type.Literal(false)),
+      kind: Type.Literal("tool_called"),
+      toolName: Type.String({ minLength: 1, maxLength: 128 }),
+      negate: Type.Optional(Type.Boolean()),
       requireSuccess: Type.Optional(Type.Boolean()),
-    },
-    strict,
-  ),
-  Type.Object(
-    {
-      ...toolCalledAssertion,
-      negate: Type.Literal(true),
-      requireSuccess: Type.Optional(Type.Literal(false)),
     },
     strict,
   ),

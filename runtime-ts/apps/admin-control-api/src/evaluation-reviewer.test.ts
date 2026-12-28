@@ -60,6 +60,46 @@ function response(options: {
   );
 }
 
+function readEvidence(events: readonly Record<string, unknown>[]) {
+  const pool = {
+    connect: async () => ({
+      release: vi.fn(),
+      query: async (sql: string) => {
+        if (sql.includes("SELECT latest_attempt_id"))
+          return { rows: [{ latest_attempt_id: "att" }] };
+        if (sql.includes("octet_length"))
+          return {
+            rows: [
+              {
+                bytes: String(Buffer.byteLength(JSON.stringify(events))),
+                count: events.length,
+                first: "0",
+                last: String(events.length - 1),
+                next: String(events.length),
+              },
+            ],
+          };
+        if (sql.includes("FROM admin_run_event_content"))
+          return {
+            rows: events.map((payload, sequence) => ({
+              attempt_id: "att",
+              kind: "agent_event",
+              sequence: String(sequence),
+              occurred_at: new Date(0),
+              payload,
+            })),
+          };
+        return { rows: [] };
+      },
+    }),
+  } as unknown as Pool;
+  return new PgAdminRunExplorerRepository(pool).evaluationEvidence(
+    "admin_fixture",
+    "tenant_fixture",
+    "run_fixture",
+  );
+}
+
 afterEach(() => vi.unstubAllGlobals());
 
 describe("Admin Control 模型评审调用", () => {
@@ -76,40 +116,7 @@ describe("Admin Control 模型评审调用", () => {
       { type: "message.delta", delta: "回答" },
       { type: "message.completed", stopReason: "stop" },
     ];
-    const pool = {
-      connect: async () => ({
-        release: vi.fn(),
-        query: async (sql: string) => ({
-          rows: (() => {
-            if (sql.includes("SELECT latest_attempt_id")) return [{ latest_attempt_id: "att" }];
-            if (sql.includes("octet_length"))
-              return [
-                {
-                  bytes: "1024",
-                  count: events.length,
-                  first: "0",
-                  last: `${events.length - 1}`,
-                  next: `${events.length}`,
-                },
-              ];
-            if (sql.includes("FROM admin_run_event_content"))
-              return events.map((payload, sequence) => ({
-                attempt_id: "att",
-                kind: "agent_event",
-                sequence: String(sequence),
-                occurred_at: new Date(0),
-                payload,
-              }));
-            return [];
-          })(),
-        }),
-      }),
-    } as unknown as Pool;
-    const evidence = await new PgAdminRunExplorerRepository(pool).evaluationEvidence(
-      "admin_fixture",
-      "tenant_fixture",
-      "run_fixture",
-    );
+    const evidence = await readEvidence(events);
     const fetch = vi.fn(
       async (_input: Parameters<typeof globalThis.fetch>[0], _init?: RequestInit) => response({}),
     );
@@ -280,6 +287,49 @@ describe("Admin Control 模型评审调用", () => {
       caseInput: "问题",
     });
     expect(JSON.stringify(turn)).not.toContain("run_prior");
+  });
+
+  it("工具成败不挤掉旧用例中的长回复或评审前文", async () => {
+    const finalText = "中".repeat(10_666);
+    const evidence = await readEvidence([
+      ...Array.from({ length: 50 }, (_, index) => {
+        const callId = String(index);
+        return [
+          { type: "tool.started", name: "lookup", callId },
+          { type: "tool.completed", callId, isError: false },
+        ];
+      }).flat(),
+      { type: "message.delta", delta: finalText },
+      { type: "message.completed", stopReason: "stop" },
+    ]);
+    expect(evidence.finalText).toBe(finalText);
+    expect(evidence.toolCalls).toHaveLength(50);
+
+    const fetch = vi.fn<typeof globalThis.fetch>(async () => response({}));
+    vi.stubGlobal("fetch", fetch);
+    const userText = "中".repeat(5_333);
+    await expect(
+      callEvaluationReviewer({
+        ...input,
+        evidence,
+        priorTurns: [
+          {
+            runId: "run_prior",
+            createdAt: "2026-12-01T00:00:00.000Z",
+            userText,
+            attachmentNames: [],
+          },
+        ],
+      }),
+    ).resolves.toMatchObject({ score: 0.8 });
+    const request = JSON.parse(String(fetch.mock.calls[0]?.[1]?.body)) as {
+      messages: { role: string; content: string }[];
+    };
+    expect(JSON.parse(request.messages[1]?.content ?? "{}")).toMatchObject({
+      priorTurns: [{ user: userText }],
+      finalReply: finalText,
+      toolCalls: evidence.toolCalls,
+    });
   });
 
   it("按 JSON 序列化后的 UTF-8 总字节数限制证据", async () => {

@@ -124,7 +124,7 @@ describe("评测改版接口契约", () => {
     ).toBe(false);
   });
 
-  it("工具调用断言接受可选的成功要求，但不能要求既成功又不调用", () => {
+  it("工具调用断言允许独立设置成功要求和取反", () => {
     const tool = { kind: "tool_called", toolName: "refund" };
     const check = TypeCompiler.Compile(EvaluationRedesignAssertionSchema);
     for (const fields of [
@@ -132,10 +132,10 @@ describe("评测改版接口契约", () => {
       { negate: true },
       { requireSuccess: false },
       { requireSuccess: true },
+      { negate: true, requireSuccess: true },
     ])
       expect(check.Check({ ...tool, ...fields })).toBe(true);
     expect(check.Check({ ...tool, requireSuccess: "true" })).toBe(false);
-    expect(check.Check({ ...tool, negate: true, requireSuccess: true })).toBe(false);
   });
 
   it("工具参数断言拒绝空对象、额外属性与保留键", () => {

@@ -155,16 +155,18 @@ export async function evaluateAssertion(
     case "tool_called": {
       const calls = evidence.toolCalls.filter((call) => call.toolName === assertion.toolName);
       if (assertion.requireSuccess) {
-        if (calls.some((call) => call.status === "succeeded"))
-          return { passed: true, reason: "工具调用成功" };
-        if (calls.some((call) => call.status === "unknown"))
+        const succeeded = calls.some((call) => call.status === "succeeded");
+        if (!succeeded && calls.some((call) => call.status === "unknown"))
           return {
             passed: false,
             outcome: "unknown",
             reason: "工具调用结果未记录",
             reasonCode: "evidence_unavailable",
           };
-        return { passed: false, reason: "没有成功的工具调用" };
+        return {
+          passed: assertion.negate ? !succeeded : succeeded,
+          reason: succeeded ? "工具调用成功" : "没有成功的工具调用",
+        };
       }
       passed = calls.length > 0;
       if (assertion.negate) passed = !passed;

@@ -724,7 +724,12 @@ describe("缺少授权与复用结果说明", () => {
 });
 
 describe("eval save-cases 输入", () => {
-  it("原样发送工具调用断言的成功要求", async () => {
+  it.each([
+    { requireSuccess: true },
+    { negate: true },
+    { negate: true, requireSuccess: false },
+    { negate: true, requireSuccess: true },
+  ])("原样发送工具调用断言 %j", async (options) => {
     const file = join(directory, "cases.json");
     const body = {
       expectedContentVersion: 1,
@@ -734,7 +739,7 @@ describe("eval save-cases 输入", () => {
           value: {
             name: "查询订单",
             inputText: "请查询订单",
-            assertions: [{ kind: "tool_called", toolName: "lookup", requireSuccess: true }],
+            assertions: [{ kind: "tool_called", toolName: "lookup", ...options }],
           },
         },
       ],

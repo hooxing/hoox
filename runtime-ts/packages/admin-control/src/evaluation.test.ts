@@ -23,35 +23,44 @@ const reviewerModel = {
 
 describe("评测确定性断言", () => {
   it.each([
-    [[], "failed"],
-    [["failed"], "failed"],
-    [["failed", "unknown"], "unknown"],
-    [["failed", "unknown", "succeeded"], "passed"],
-  ] as const)("要求成功时根据匹配的调用 %j 判为 %s", async (statuses, outcome) => {
-    const assertion = { kind: "tool_called", toolName: "lookup" } as const;
-    const facts = {
-      ...evidence,
-      toolCalls: [
-        { toolName: "other", status: "succeeded" as const },
-        ...statuses.map((status) => ({ toolName: "lookup", status })),
-      ],
-    };
-    await expect(evaluateAssertion(assertion, facts)).resolves.toMatchObject({
-      passed: statuses.length > 0,
-    });
-    await expect(
-      evaluateCase({
-        testCase: {
-          id: "case",
-          name: "工具调用",
-          inputText: "",
-          attachments: [],
-          assertions: [{ ...assertion, requireSuccess: true }],
-        },
-        evidence: facts,
-      }),
-    ).resolves.toMatchObject({ outcome, assertionResults: [{ passed: outcome === "passed" }] });
-  });
+    [[], "failed", "passed"],
+    [["failed"], "failed", "passed"],
+    [["failed", "unknown"], "unknown", "unknown"],
+    [["failed", "unknown", "succeeded"], "passed", "failed"],
+  ] as const)(
+    "要求成功时根据匹配的调用 %j 判为 %s（取反为 %s）",
+    async (statuses, outcome, negatedOutcome) => {
+      const assertion = { kind: "tool_called", toolName: "lookup" } as const;
+      const facts = {
+        ...evidence,
+        toolCalls: [
+          { toolName: "other", status: "succeeded" as const },
+          ...statuses.map((status) => ({ toolName: "lookup", status })),
+        ],
+      };
+      await expect(evaluateAssertion(assertion, facts)).resolves.toMatchObject({
+        passed: statuses.length > 0,
+      });
+      for (const negate of [false, true]) {
+        const expected = negate ? negatedOutcome : outcome;
+        await expect(
+          evaluateCase({
+            testCase: {
+              id: "case",
+              name: "工具调用",
+              inputText: "",
+              attachments: [],
+              assertions: [{ ...assertion, requireSuccess: true, negate }],
+            },
+            evidence: facts,
+          }),
+        ).resolves.toMatchObject({
+          outcome: expected,
+          assertionResults: [{ passed: expected === "passed" }],
+        });
+      }
+    },
+  );
   it("在单次调用上比较指定键；不拼接调用、不把缺失和超限判成失败", async () => {
     const args = {
       kind: "tool_called_args" as const,

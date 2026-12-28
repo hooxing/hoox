@@ -31,7 +31,12 @@ JOIN admin_run_content_access_audits audit
   ON audit.audit_id=current_setting('app.evaluation_cell_audit',true)
   AND audit.attempt_id=current_setting('app.evaluation_cell_attempt',true)
   AND audit.query_summary->>'evidenceCategory'='local_grader'
-JOIN external_effect_permits permit ON permit.tenant_id=cell.tenant_id AND permit.attempt_id=audit.attempt_id
+JOIN execution_attempts attempt ON (attempt.tenant_id,attempt.run_id,attempt.attempt_id)=
+  (cell.tenant_id,cell.run_id,audit.attempt_id)
+JOIN agent_evaluation_results result ON
+  (result.suite_id,result.evaluation_run_id,result.case_id,result.tenant_id,result.run_id,result.evidence_attempt_id)=
+  (cell.suite_id,cell.evaluation_run_id,cell.case_id,cell.tenant_id,cell.run_id,attempt.attempt_id)
+JOIN external_effect_permits permit ON (permit.tenant_id,permit.attempt_id)=(attempt.tenant_id,attempt.attempt_id)
   AND permit.effect='tool_execution' AND permit.tool_version_id IS NOT NULL AND permit.consumed_at IS NOT NULL
 LEFT JOIN evaluation_local_grader_evidence evidence
   ON (evidence.tenant_id,evidence.attempt_id,evidence.call_id)=(permit.tenant_id,permit.attempt_id,permit.call_id)

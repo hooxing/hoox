@@ -2617,6 +2617,76 @@ describe("仅提供独立评测路由", () => {
     }
   });
 
+  it("脚本评分材料只接受个人空间凭据，响应禁止缓存", async () => {
+    const independentEvaluations = evaluationFixture();
+    const base = fixture();
+    const data = {
+      name: "查订单",
+      input: "查询订单",
+      finalReply: "已找到",
+      toolCalls: [
+        {
+          tool: "mcp__orders__lookup",
+          idempotencyKey: "test-call-key",
+          request: { arguments: { order: { ref: "order-test" } } },
+          response: null,
+        },
+      ],
+    };
+    independentEvaluations.getLocalGraderEvidence.mockResolvedValue(data);
+    const app = createAdminControlApiApp({
+      independentEvaluations,
+      auth: {
+        resolve: async ({ authorization }) => ({
+          userId: userId("user_admin"),
+          ...(authorization === "Bearer hoox_at_grader_placeholder"
+            ? {
+                adminAccessToken: {
+                  id: "token_grader",
+                  workspaceId: "tenant_grader",
+                  scopes: ["agent-config:read"],
+                  delegatedScopes: ["evaluations:read"],
+                  auditId: "audit_test",
+                  route: "GET /grader-evidence",
+                },
+              }
+            : {}),
+        }),
+      },
+      control: base.control,
+      controlAccess: { resolveRole: async () => "admin" },
+      accessTokens: {
+        finishUse: async () => true,
+        allowsWorkflowObjects: async () => true,
+      } as never,
+      identity: base.identity,
+      modelCatalog: { listProviders: () => [], findModels: () => [] },
+      skills: { publications: base.publications },
+      readiness: { async probe() {} },
+    });
+    const url = `${suite}/batches/batch_1/cases/case_1/grader-evidence`;
+    try {
+      const denied = await app.inject({ url, headers: { authorization: "Bearer admin" } });
+      expect(denied.statusCode).toBe(403);
+      expect(independentEvaluations.getLocalGraderEvidence).not.toHaveBeenCalled();
+      const response = await app.inject({
+        url,
+        headers: { authorization: "Bearer hoox_at_grader_placeholder" },
+      });
+      expect(response.statusCode).toBe(200);
+      expect(response.headers["cache-control"]).toBe("private, no-store");
+      expect(response.json().data).toEqual(data);
+      expect(independentEvaluations.getLocalGraderEvidence).toHaveBeenCalledWith(
+        "user_admin",
+        { suiteId: "suite_1", batchId: "batch_1", caseId: "case_1" },
+        { workspaceId: "tenant_grader", tokenId: "token_grader" },
+      );
+    } finally {
+      await app.close();
+      await base.app.close();
+    }
+  });
+
   it("个人空间凭据可预览和发起限量筛查，拒绝跨空间并给出范围字段原因", async () => {
     const base = fixture();
     const tenantId = "tenant_workflow";

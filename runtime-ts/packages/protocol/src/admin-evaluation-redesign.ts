@@ -719,6 +719,14 @@ const BatchCancel = Type.Object(
 );
 
 const CaseOutcome = literals("queued", "running", "passed", "failed", "unknown", "cancelled");
+export const LocalGraderVerdictSchema = Type.Object(
+  {
+    passed: Type.Boolean(),
+    score: Type.Optional(Rate),
+    reason: Type.String({ minLength: 1, maxLength: 2000, pattern: "^(?![\\s\\S]*\\u0000)[\\s\\S]*\\S[\\s\\S]*$" }),
+  },
+  strict,
+);
 const CellOutcome = Type.Union([CaseOutcome, Type.Literal("not_in_batch")]);
 const MatrixQuery = Type.Object(
   {
@@ -1263,6 +1271,19 @@ export const evaluationRedesignRoutes = {
     query: TrajectoryQuery,
     status: 200,
     response: response(TrajectoryPage),
+  },
+  submitLocalGraderVerdict: {
+    method: "POST",
+    path: `${batchCase}/local-grader-verdict`,
+    params: BatchCasePath,
+    body: LocalGraderVerdictSchema,
+    status: 200,
+    response: response(
+      Type.Object(
+        { outcome: literals("passed", "failed", "unknown"), score: Type.Optional(Rate) },
+        strict,
+      ),
+    ),
   },
   publishRevision: {
     method: "POST",

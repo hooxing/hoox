@@ -50,6 +50,9 @@ export default defineConfig({
       "@hoox/tool-router/cli-browser": fileURLToPath(
         new URL("./runtime-ts/packages/tool-router/src/cli-browser.ts", import.meta.url),
       ),
+      "@hoox/tool-router/cli-grader": fileURLToPath(
+        new URL("./runtime-ts/packages/tool-router/src/cli-grader.ts", import.meta.url),
+      ),
       "@hoox/tool-router": fileURLToPath(
         new URL("./runtime-ts/packages/tool-router/src/index.ts", import.meta.url),
       ),

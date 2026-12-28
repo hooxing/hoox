@@ -33,6 +33,10 @@
       "types": "./src/cli-browser.ts",
       "default": "./dist/cli-browser.js"
     },
+    "./cli-grader": {
+      "types": "./src/cli-grader.ts",
+      "default": "./dist/cli-grader.js"
+    },
     ".": {
       "types": "./src/index.ts",
       "default": "./dist/index.js"

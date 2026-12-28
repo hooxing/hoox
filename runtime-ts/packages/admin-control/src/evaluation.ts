@@ -265,7 +265,6 @@ export async function evaluateCase(input: {
     assertionIndex: number;
     usage: NonNullable<Awaited<ReturnType<EvaluationReviewerPort["score"]>>["usage"]>;
   }[] = [];
-  const scores: number[] = [];
   for (const [assertionIndex, assertion] of input.testCase.assertions.entries()) {
     if (
       (assertion.kind === "tool_called_args" ||
@@ -343,7 +342,6 @@ export async function evaluateCase(input: {
       ) {
         throw new Error("review_format_invalid");
       }
-      scores.push(score.score);
       if (score.usage) reviewUsages.push({ assertionIndex, usage: score.usage });
       assertionResults.push({
         passed: score.score >= assertion.minimumScore,
@@ -360,6 +358,18 @@ export async function evaluateCase(input: {
       });
     }
   }
+  return {
+    ...summarizeEvaluationAssertions(assertionResults),
+    ...(reviewUsages.length === 0 ? {} : { reviewUsages }),
+  };
+}
+
+export function summarizeEvaluationAssertions(
+  assertionResults: readonly EvaluationAssertionResult[],
+): EvaluationCaseResult {
+  const scores = assertionResults.flatMap((result) =>
+    result.score === undefined ? [] : [result.score],
+  );
   const failed = assertionResults.some((result) => !result.passed && result.outcome !== "unknown");
   const unknown = assertionResults.some((result) => result.outcome === "unknown");
   const outcome = failed ? "failed" : unknown ? "unknown" : "passed";
@@ -370,7 +380,6 @@ export async function evaluateCase(input: {
     ...(scores.length === 0
       ? {}
       : { score: scores.reduce((sum, value) => sum + value, 0) / scores.length }),
-    ...(reviewUsages.length === 0 ? {} : { reviewUsages }),
     reason: reason || (outcome === "passed" ? "无断言" : "断言未通过"),
   };
 }

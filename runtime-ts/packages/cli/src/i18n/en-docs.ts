@@ -24,7 +24,8 @@ const assertionFields = [
   "  tool_called_args: toolName, expectedArgs (object)",
   "  artifact_exists: optional name, type",
   "  model_score: minimumScore (0–1); optional rubric, a grading rubric for this assertion only. Without it, the suite's reviewer.rubric is used",
-  "negate: true inverts the result. " + reviewerConfig,
+  "  local_grader: no additional fields, at most one per case; run the script with hoox eval run",
+  `negate: true inverts the result. ${reviewerConfig}`,
 ].join("\n");
 
 const examples: (typeof zhDocs)["examples"] = {

@@ -266,7 +266,7 @@ hoox eval run SUITE --agent AGENT --json -- node ./evals/check-loan.mjs
 
 每题启动一个本地进程，通过标准输入传一份 UTF-8 JSON，到 EOF 结束。字段为 `name`、`input`、`finalReply` 和 `toolCalls`。每条调用含 `tool`、`idempotencyKey`、`request` 和 `response`。HTTP 请求含 `method`、`path`、`body`，MCP 请求含 `arguments`。响应有 `status` 和正文 `body`，未收到回应时为 `null`。调用编号可用于查测试记录。材料缺失或不可读时跳过本地评分。
 
-在项目里创建 `evals/check-loan.mjs`。`findLoanByKey` 使用项目现有的测试库客户端按调用编号查询。确认无记录时返回空，查询失败或结果尚未确定时抛错。
+在项目里创建 `evals/check-loan.mjs`，把 `create_loan` 替换成 Revision 实际绑定的工具名。`findLoanByKey` 使用项目现有的测试库客户端按调用编号查询。确认无记录时返回空，查询失败或结果尚未确定时抛错。
 
 ```js
 import { readFileSync } from "node:fs";

@@ -83,7 +83,8 @@ const assertionFields = [
   "  tool_called_args：toolName、expectedArgs（对象）",
   "  artifact_exists：可选 name、type",
   "  model_score：minimumScore（0–1）；可选 rubric，只用于这条断言的评分标准，省略时用评测集的 reviewer.rubric",
-  "negate: true 取反。" + reviewerConfig,
+  "  local_grader：无额外字段，每题最多一条；用 hoox eval run 执行脚本",
+  `negate: true 取反。${reviewerConfig}`,
 ].join("\n");
 
 const commandDocs: Record<CommandName, CommandDoc> = {

@@ -1434,16 +1434,18 @@ export class PgEvaluationRepository {
       const { outcome, score, reason, assertionResults } = summarizeEvaluationAssertions(
         result.assertion_results,
       );
-      await client.query(
+      const updated = await client.query(
         `UPDATE agent_evaluation_results SET outcome=$3,score=$4,reason=$5,assertion_results=$6
          WHERE evaluation_run_id=$1 AND case_id=$2`,
         [batchId, caseId, outcome, score ?? null, reason, JSON.stringify(assertionResults)],
       );
-      await client.query(
+      if (updated.rowCount !== 1) throw new EvaluationRedesignError("CONFLICT");
+      const job = await client.query(
         `UPDATE agent_evaluation_case_jobs SET status=$3,updated_at=clock_timestamp()
          WHERE evaluation_run_id=$1 AND case_id=$2`,
         [batchId, caseId, outcome === "passed" ? "completed" : outcome],
       );
+      if (job.rowCount !== 1) throw new EvaluationRedesignError("CONFLICT");
       await client.query(
         `INSERT INTO agent_evaluation_script_verdicts
            (evaluation_run_id,case_id,attempt_id,assertion_index,actor_user_id,passed,score,reason)
@@ -1459,7 +1461,8 @@ export class PgEvaluationRepository {
           verdict.reason.trim(),
         ],
       );
-      await refreshEvaluationBatch(client, batchId);
+      if (!(await refreshEvaluationBatch(client, batchId)))
+        throw new EvaluationRedesignError("CONFLICT");
       return { outcome, ...(score === undefined ? {} : { score }) };
     });
   }
@@ -1556,8 +1559,8 @@ function evaluationPassRate(passed: number, failed: number): number | null {
   return judged === 0 ? null : passed / judged;
 }
 
-export async function refreshEvaluationBatch(client: PoolClient, runId: string): Promise<void> {
-  await client.query(
+export async function refreshEvaluationBatch(client: PoolClient, runId: string): Promise<boolean> {
+  const result = await client.query(
     `UPDATE agent_evaluation_runs b SET passed_cases=s.passed,failed_cases=s.failed,unknown_cases=s.unknown,
        status=CASE WHEN s.active=0 THEN CASE WHEN b.cancel_requested_at IS NOT NULL THEN 'cancelled' ELSE 'completed' END ELSE b.status END,
        finished_at=CASE WHEN s.active=0 THEN COALESCE(b.finished_at,clock_timestamp()) ELSE b.finished_at END,
@@ -1568,4 +1571,5 @@ export async function refreshEvaluationBatch(client: PoolClient, runId: string):
        FROM agent_evaluation_case_jobs WHERE evaluation_run_id=$1) s WHERE b.id=$1`,
     [runId],
   );
+  return result.rowCount === 1;
 }

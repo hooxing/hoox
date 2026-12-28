@@ -5,9 +5,9 @@ const suite = "/v1/admin/control/evaluation-suites/suite_loans";
 const batch = `${suite}/batches/batch_loans`;
 const receipt = (data: unknown) => Response.json({ version: "v1", requestId: "req_test", data });
 const cases = [
+  { id: "case_retry", name: "查询失败", termMonths: 24 },
   { id: "case_exact", name: "24 期", termMonths: 24 },
   { id: "case_wrong", name: "12 期", termMonths: 12 },
-  { id: "case_retry", name: "查询失败", termMonths: 24 },
 ];
 const grader = `
   const { name, toolCalls } = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
@@ -120,9 +120,9 @@ describe("eval run 本地脚本评分", () => {
       JSON.stringify({ stdout: stdout.mock.calls.at(-1), stderr: stderr.mock.calls.at(-1) }),
     ).toBe(0);
     expect(JSON.parse(stdout.mock.calls[0]?.[0]).data.items).toMatchObject([
+      { outcome: "unknown", scriptOutcome: "unknown", scriptError: "exit" },
       { outcome: "passed", scriptVerdict: { passed: true, score: 1, reason: "贷款记录一致" } },
       { outcome: "failed", scriptVerdict: { passed: false, score: 0, reason: "期数不符" } },
-      { outcome: "unknown", scriptOutcome: "unknown", scriptError: "exit" },
     ]);
     expect(stderr).toHaveBeenCalledWith("测试贷款表暂时不可用\n");
     expect(saved.has("case_retry")).toBe(false);
@@ -152,7 +152,7 @@ describe("eval run 本地脚本评分", () => {
       JSON.parse(stdout.mock.calls[0]?.[0]).data.items.map(
         (item: { outcome: string }) => item.outcome,
       ),
-    ).toEqual(["passed", "failed", "passed"]);
+    ).toEqual(["passed", "passed", "failed"]);
     expect(saved.get("case_retry")?.passed).toBe(true);
     expect(
       fetcher.mock.calls.filter(([, init]) => init?.method === "POST").map(([url]) => String(url)),

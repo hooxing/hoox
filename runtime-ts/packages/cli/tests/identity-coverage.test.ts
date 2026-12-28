@@ -193,6 +193,8 @@ function commandArguments() {
     .filter((line) => line.startsWith("  hoox "))
     .map((line) => {
       const [, group = "", action = ""] = line.trim().split(" ");
+      if (group === "eval" && action === "run")
+        return [group, action, "suite_example", "--batch", "batch_example", "--", "grader"];
       return [
         group,
         action,

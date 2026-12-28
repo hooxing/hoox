@@ -913,7 +913,13 @@ for (const locale of ["zh-CN", "en"] as const) {
     };
     for (const { key, name, reason, score } of cases) {
       const fixture = evaluationRedesignFixtures.detailVisible.data;
-      data[`${suitePath}/batches/${batch.batchId}/cases/case_${key}`] = {
+      const detailPath = `${suitePath}/batches/${batch.batchId}/cases/case_${key}`;
+      data[`${detailPath}/trajectory`] = {
+        contentAccess: true,
+        evidenceStatus: "not_recorded",
+        events: [],
+      };
+      data[detailPath] = {
         ...fixture,
         suiteId: batch.suiteId,
         batchId: batch.batchId,
@@ -948,7 +954,7 @@ for (const locale of ["zh-CN", "en"] as const) {
     for (const { key, name, label, reason, score } of cases) {
       await page
         .getByRole("row", { name: new RegExp(name, "u") })
-        .getByRole("button")
+        .getByRole("button", { name: zh ? /^查看 /u : /^View result details for /u })
         .click();
       const dialog = page.getByRole("dialog");
       const assertion = dialog.locator(".eval-assertion-card");

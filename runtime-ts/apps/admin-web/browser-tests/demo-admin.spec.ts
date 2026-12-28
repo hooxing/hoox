@@ -412,10 +412,10 @@ test("版本原因与重复采样使用示例数据", async ({ page }) => {
   await expect(content).toContainText("发布原因：月度对照图和 Word 交付通过复核");
 
   await page.goto(`${base}/evaluations/report-checks?lang=zh-CN`);
-  await expect(content).toContainText("采样通过率 33.3% · 已判定 3/3 次");
+  await expect(content).toContainText("通过 1 · 失败 2 · 无法判定 0");
   await page.getByText("历史批次 (4)").click();
   await button(page, "比较重复采样").click();
-  await expect(content.getByText("采样通过率 100.0% · 已判定 3/3 次").first()).toBeVisible();
+  await expect(content.getByText("通过 3 · 失败 0 · 无法判定 0").first()).toBeVisible();
   await expectIsolated(page);
   expect(observed).toEqual({ requests: [], errors: [] });
 });

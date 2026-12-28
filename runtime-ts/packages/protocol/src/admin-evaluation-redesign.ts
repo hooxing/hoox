@@ -739,9 +739,7 @@ const MatrixCell = Type.Object(
     outcome: CellOutcome,
     score: Type.Optional(Rate),
     change: literals("unchanged", "changed", "improved", "regressed"),
-    changeReason: Type.Optional(
-      literals("status_change", "score_drop", "score_gain", "coverage_change"),
-    ),
+    changeReason: Type.Optional(literals("status_change", "coverage_change", "passed_to_unknown")),
     canOpenDetail: Type.Boolean(),
   },
   strict,
@@ -766,7 +764,9 @@ export const EvaluationMatrixSchema = Type.Object(
       Type.Object(
         {
           ...EvaluationBatchSummarySchema.properties,
+          comparedCases: nullable(Count),
           passRateDelta: nullable(Type.Number({ minimum: -1, maximum: 1 })),
+          passedToUnknownCases: Count,
           suiteVersionDiffers: Type.Boolean(),
           reviewerConfigDiffers: Type.Boolean(),
         },

@@ -16,18 +16,15 @@ export const evaluationMatrixRowsSql = `WITH snapshots AS MATERIALIZED (
   SELECT s.*,
   CASE
     WHEN s.batch_id=$3 THEN 'unchanged'
-    WHEN b.outcome='passed' AND s.outcome IN ('failed','unknown') THEN 'regressed'
-    WHEN s.outcome='passed' AND b.outcome IN ('failed','unknown') THEN 'improved'
-    WHEN s.outcome='passed' AND b.outcome='passed' AND b.score-s.score>0.15 THEN 'regressed'
-    WHEN s.outcome='passed' AND b.outcome='passed' AND s.score-b.score>0.15 THEN 'improved'
+    WHEN b.outcome='passed' AND s.outcome='failed' THEN 'regressed'
+    WHEN b.outcome='failed' AND s.outcome='passed' THEN 'improved'
     WHEN s.outcome IS DISTINCT FROM b.outcome THEN 'changed'
     ELSE 'unchanged'
   END AS change,
   CASE
     WHEN b.case_id IS NULL THEN 'coverage_change'
+    WHEN b.outcome='passed' AND s.outcome='unknown' THEN 'passed_to_unknown'
     WHEN s.outcome IS DISTINCT FROM b.outcome THEN 'status_change'
-    WHEN s.outcome='passed' AND b.outcome='passed' AND b.score-s.score>0.15 THEN 'score_drop'
-    WHEN s.outcome='passed' AND b.outcome='passed' AND s.score-b.score>0.15 THEN 'score_gain'
   END AS reason
   FROM snapshots s LEFT JOIN snapshots b ON b.case_id=s.case_id AND b.batch_id=$3
 ), page AS (
@@ -93,6 +90,34 @@ export async function readEvaluationMatrixRows(
     })),
     ...(nextCursor ? { nextCursor } : {}),
   };
+}
+
+export async function readEvaluationMatrixComparisons(
+  client: PoolClient,
+  suiteId: string,
+  ids: string[],
+  baselineId: string,
+) {
+  const { rows } = await client.query<{
+    batch_id: string;
+    compared_cases: number;
+    passed_difference: number;
+    passed_to_unknown_cases: number;
+  }>(
+    `SELECT candidate.batch_id,
+       count(*) FILTER (WHERE baseline.outcome IN ('passed','failed')
+         AND candidate.outcome IN ('passed','failed'))::int AS compared_cases,
+       (count(*) FILTER (WHERE baseline.outcome='failed' AND candidate.outcome='passed')
+        - count(*) FILTER (WHERE baseline.outcome='passed' AND candidate.outcome='failed'))::int AS passed_difference,
+       count(*) FILTER (WHERE baseline.outcome='passed' AND candidate.outcome='unknown')::int AS passed_to_unknown_cases
+     FROM admin_evaluation_matrix_cells candidate
+     JOIN admin_evaluation_matrix_cells baseline ON baseline.suite_id=candidate.suite_id
+       AND baseline.case_id=candidate.case_id AND baseline.batch_id=$3
+     WHERE candidate.suite_id=$1 AND candidate.batch_id=ANY($2) AND candidate.batch_id<>$3
+     GROUP BY candidate.batch_id`,
+    [suiteId, ids, baselineId],
+  );
+  return new Map(rows.map((row) => [row.batch_id, row]));
 }
 
 export async function readEvaluationSampleRates(

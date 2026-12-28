@@ -231,11 +231,13 @@ hoox user-screening results <tenantId> <batchId> --json
 
 `hoox eval start <suiteId> --input launch.json --json` 原样输出后台回执中的批次 ID。`data.batchIds` 顺序与 `data.batches` 一致。单批次还提供 `data.batchId`，可直接传给 `hoox eval status <suiteId> <batchId> --wait`。超时仍输出最后一次状态及 `waitTimedOut: true`，退出码为 `6`。
 
-批次状态 `completed` 表示所有用例已结算。评审失败、超时或证据不足可产生终态 `unknown`，用 `eval case` 查看原因。`passRate` 等于通过数除以通过数与失败数之和，没有可判定用例时为 `null`。多目标运行应逐个等待回执里的批次，再按同一组批次 ID 比较。
+批次状态 `completed` 表示所有用例已结算。新结算的用例有任一断言明确失败就判为 `failed`；其余用例有无法判定的断言时记为 `unknown`。用 `eval case` 查看各条原因，已有结算保留其原始结果。`passRate` 等于通过数除以通过数与失败数之和，没有可判定用例时为 `null`。多目标运行应逐个等待回执里的批次，再按同一组批次 ID 比较。
 
 启动前会预览并向标准错误输出计划运行总数。请求的 `repeats` 默认是 1，每题最多运行 5 次，每次请求最多计划 6000 次运行。`maxConcurrency` 应用于每个批次。用 `hoox eval cases <suiteId>` 查用例 ID，把新增题目放进 `caseIds`，再在 `targets` 中指定仍可运行的旧 Revision，即可补跑。省略 `caseIds` 时使用该套件当前版本的全部题目。
 
-用 `hoox eval batches <suiteId> --query limit=20 --json` 查历史批次，并用回执中的 `nextCursor` 续页。用 `hoox eval results <suiteId> --query batchIds=batch_first,batch_second` 比较指定的历史批次。重复采样可用 `--query sampleGroupId=<id>` 读取同一版本的完整采样组。每题的 `sampleRates` 以可判定次数为分母，另外返回无法判定、取消和等待的次数。
+用 `hoox eval batches <suiteId> --query limit=20 --json` 查历史批次，并用回执中的 `nextCursor` 续页。用 `hoox eval results <suiteId> --query batchIds=batch_first,batch_second` 比较指定的历史批次。各列的 `passRateDelta` 按两边都判为通过或失败的相同用例计算，`comparedCases` 是参与比较的用例数，与分页和筛选无关。没有共同可判定用例时差值为 `null`。题集版本或评审配置不同时，两项均为 `null`。`passedToUnknownCases` 单独记录基线通过、该批次无法判定的用例数。
+
+重复采样可用 `--query sampleGroupId=<id>` 读取同一版本的完整采样组。每题的 `sampleRates` 返回通过、失败、无法判定、取消和等待的次数，通过率以可判定次数为分母。
 
 `hoox agent publish` 和 `hoox agent rollback` 的 JSON 可填写 `reason`。`hoox agent decline <definitionId> <revisionId> --input decision.json` 用 `expectedGeneration` 和 `reason` 记录不发布，回执的 `outcome` 为 `not_published`。在 `agent revisions` 中，该决定见 `publicationDecision`，草稿状态仍为 `draft`。`isCurrent` 标记当前线上版本。
 
@@ -249,6 +251,40 @@ hoox user-screening results <tenantId> <batchId> --json
 export HOOX_URL=https://control.example.invalid
 hoox validate agent.yaml --remote --token-file /path/to/hoox-access-token
 ```
+
+### 在 CI 中比较 Agent 版本
+
+保存 Agent 草稿后，先在后台预检，核对评测集版本和要比较的两个 Revision。将基线放在 `launch.json` 的 `targets` 第一项，候选放在第二项。
+
+```json
+{
+  "expectedContentVersion": 7,
+  "targets": [
+    { "definitionId": "agent_example", "revisionId": "rev_baseline" },
+    { "definitionId": "agent_example", "revisionId": "rev_candidate" }
+  ],
+  "maxConcurrency": 4
+}
+```
+
+在 CI 中配置 `HOOX_URL`、具备评测权限的 `HOOX_TOKEN` 和评测集 ID `SUITE`，并安装 `jq`。为这次发起设置 `EVAL_KEY`，重试同一次发起时复用原值。
+
+```sh
+set -eu
+hoox eval start "$SUITE" --input launch.json --idempotency-key "$EVAL_KEY" --json > eval-launch.json
+base=$(jq -er '.data.batchIds[0]' eval-launch.json)
+candidate=$(jq -er '.data.batchIds[1]' eval-launch.json)
+
+for batch in "$base" "$candidate"; do
+  hoox eval status "$SUITE" "$batch" --wait --json > "eval-$batch.json"
+done
+
+hoox eval results "$SUITE" --query "batchIds=$base,$candidate" \
+  --query "baselineBatchId=$base" --json > eval-comparison.json
+jq '.data.columns[] | {batchId, status, failedCases, unknownCases, comparedCases, passRateDelta}' eval-comparison.json
+```
+
+**等待成功退出 0 不等于题目通过。** `--wait` 读到批次终态时退出 0，终态可能是失败或取消。等待超时会退出 6，可以用原批次 ID 继续查询。根据批次状态、失败数、无法判定数和比较结果，由调用方决定 CI 是否通过。
 
 ## 命令
 

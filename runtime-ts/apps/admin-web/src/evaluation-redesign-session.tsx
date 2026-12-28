@@ -2,6 +2,7 @@ import { localeOf, type AdminTranslate, zh, useAdminCopy } from "./i18n/copy.js"
 import type {
   EvaluationBatchCase,
   EvaluationBatchSummary,
+  EvaluationMatrix,
   EvaluationRedesignAssertion,
   EvaluationSuiteDetail,
 } from "@hoox/protocol";
@@ -445,18 +446,19 @@ export const outcomeLabels = (
   queued: t("queued"),
   running: t("running"),
   passed: t("passed"),
-  failed: t("failed"),
-  unknown: t("unknown"),
+  failed: t("evaluationOutcomeFailed"),
+  unknown: t("evaluationOutcomeUnknown"),
   cancelled: t("canceled"),
   not_in_batch: t("notIncluded"),
 });
 
 export const changeReasonLabels = (
   t: AdminTranslate = zh,
-): Readonly<Record<"status_change" | "score_drop" | "score_gain" | "coverage_change", string>> => ({
+): Readonly<
+  Record<NonNullable<EvaluationMatrix["rows"][number]["cells"][number]["changeReason"]>, string>
+> => ({
   status_change: t("statusChange"),
-  score_drop: t("scoreDecrease"),
-  score_gain: t("scoreIncrease"),
+  passed_to_unknown: t("evaluationPassedToUnknown"),
   coverage_change: t("coverageChange"),
 });
 

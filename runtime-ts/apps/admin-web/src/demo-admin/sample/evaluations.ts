@@ -12,7 +12,7 @@ export const suite = {
 };
 export const suiteId = primary.suiteId;
 const [latest, previous] = (await evaluationApi.listBatches(suiteId, {})).items;
-// 上一版按每题 3 次运行，用来展示重复采样与逐题通过率。
+// 上一版按每题 3 次运行，用来展示重复采样与逐题结果。
 const sampleGroupId = "report-samples";
 const sampled = { ...previous!, sampleGroupId };
 const repeats = [2, 3].map((run) => ({ ...sampled, batchId: `report-repeat-${run}` }));
@@ -42,12 +42,24 @@ export function matrixFor(query: URLSearchParams) {
   const selected = query.has("sampleGroupId")
     ? [sampled.batchId, ...repeats.map((batch) => batch.batchId)]
     : (query.get("batchIds")?.split(",").map(sourceId) ?? [latest!.batchId, sampled.batchId]);
-  const columns = batches
-    .filter((batch) => selected.includes(batch.batchId))
-    .map((batch) => ({
-      ...matrix.columns.find((column) => column.batchId === detailBatchId(batch.batchId))!,
-      ...batch,
-    }));
+  const selectedBatches = batches.filter((batch) => selected.includes(batch.batchId));
+  const baseline =
+    selectedBatches.find(
+      ({ batchId }) => batchId === sourceId(query.get("baselineBatchId") ?? ""),
+    ) ??
+    selectedBatches.find(({ batchId }) => batchId === matrix.baselineBatchId) ??
+    selectedBatches[0];
+  const columns = selectedBatches.map((batch) => ({
+    ...batch,
+    comparedCases: batch === baseline ? null : matrix.rows.length,
+    passRateDelta:
+      baseline && batch !== baseline
+        ? (batch.passedCases - baseline.passedCases) / matrix.rows.length
+        : null,
+    passedToUnknownCases: 0,
+    suiteVersionDiffers: false,
+    reviewerConfigDiffers: false,
+  }));
   const rows = matrix.rows.map((row) => {
     const cellFor = (batchId: string) => ({
       ...row.cells.find((cell) => cell.batchId === detailBatchId(batchId))!,
@@ -58,7 +70,15 @@ export function matrixFor(query: URLSearchParams) {
     ).length;
     return {
       ...row,
-      cells: columns.map((column) => cellFor(column.batchId)),
+      cells: columns.map(({ batchId }) => {
+        const cell = cellFor(batchId);
+        const changed = baseline && cell.outcome !== cellFor(baseline.batchId).outcome;
+        return {
+          ...cell,
+          change: changed ? (cell.outcome === "passed" ? "improved" : "regressed") : "unchanged",
+          ...(changed ? { changeReason: "status_change" } : {}),
+        };
+      }),
       sampleRates: columns.some((column) => "sampleGroupId" in column)
         ? [
             {
@@ -75,8 +95,7 @@ export function matrixFor(query: URLSearchParams) {
         : [],
     };
   });
-  const baselineBatchId = query.has("sampleGroupId") ? sampled.batchId : matrix.baselineBatchId;
-  return { ...matrix, baselineBatchId, columns, rows };
+  return { ...matrix, baselineBatchId: baseline?.batchId ?? null, columns, rows };
 }
 const assertions = [
   [{ kind: "text_contains", value: "64.9%" }],

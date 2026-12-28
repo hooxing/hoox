@@ -41,7 +41,11 @@ import {
   stageReleasedEvaluationBlobs,
 } from "./pg-evaluation-import.js";
 import { draftRunCases, importRunCases } from "./pg-evaluation-import-batch.js";
-import { readEvaluationMatrixRows, readEvaluationSampleRates } from "./pg-evaluation-matrix.js";
+import {
+  readEvaluationMatrixComparisons,
+  readEvaluationMatrixRows,
+  readEvaluationSampleRates,
+} from "./pg-evaluation-matrix.js";
 import { approvedReviewerModel, reviewerConfiguration } from "./pg-evaluation-reviewer-config.js";
 import {
   type EvaluationData,
@@ -1314,6 +1318,12 @@ export class PgEvaluationRepository {
         "SELECT batch_id,differs FROM admin_evaluation_reviewer_differences",
       );
       const reviewerDiff = new Map(differences.rows.map((row) => [row.batch_id, row.differs]));
+      const comparisons = await readEvaluationMatrixComparisons(
+        client,
+        suiteId,
+        ids,
+        baselineBatchId,
+      );
       await requireEvaluationRole(client, actor);
       return {
         ...page,
@@ -1325,14 +1335,21 @@ export class PgEvaluationRepository {
         columns: ids.map((id) => {
           const batch = columnsById.get(id);
           if (!batch) throw new EvaluationRedesignError("NOT_FOUND");
+          const suiteVersionDiffers = batch.suiteVersion !== baseline.suiteVersion;
+          const reviewerConfigDiffers = reviewerDiff.get(id) ?? false;
+          const comparison = comparisons.get(id);
+          const comparedCases =
+            id === baselineBatchId || suiteVersionDiffers || reviewerConfigDiffers
+              ? null
+              : (comparison?.compared_cases ?? 0);
           return {
             ...batch,
+            comparedCases,
             passRateDelta:
-              batch.passRate === null || baseline.passRate === null
-                ? null
-                : batch.passRate - baseline.passRate,
-            suiteVersionDiffers: batch.suiteVersion !== baseline.suiteVersion,
-            reviewerConfigDiffers: reviewerDiff.get(id) ?? false,
+              comparison && comparedCases ? comparison.passed_difference / comparedCases : null,
+            passedToUnknownCases: comparison?.passed_to_unknown_cases ?? 0,
+            suiteVersionDiffers,
+            reviewerConfigDiffers,
           };
         }),
       };

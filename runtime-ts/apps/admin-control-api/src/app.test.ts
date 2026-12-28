@@ -2391,6 +2391,7 @@ describe("仅提供独立评测路由", () => {
       getMatrix: vi.fn(),
       getBatchCase: vi.fn(),
       getCaseTrajectory: vi.fn(),
+      getLocalGraderEvidence: vi.fn(),
       cancelIndependentBatch: vi.fn(),
     } satisfies NonNullable<AdminControlApiDependencies["independentEvaluations"]>;
     return independentEvaluations;

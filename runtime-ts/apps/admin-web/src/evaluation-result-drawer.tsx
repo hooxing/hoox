@@ -1,7 +1,3 @@
-import { Identifier } from "./identifier.js";
-import { adminNotice, errorNotice, useAdminNotice } from "./i18n/notice.js";
-import { displayError } from "./admin-error-message.js";
-import { localeOf, type AdminTranslate, zh, useAdminCopy } from "./i18n/copy.js";
 import type {
   EvaluationMatrix,
   EvaluationRedesignAssertion,
@@ -10,6 +6,7 @@ import type {
 import { useQuery } from "@tanstack/react-query";
 import { Alert, Button, Drawer, Segmented, Select, Space, Spin, Tag, Typography } from "antd";
 import { useLayoutEffect, useState } from "react";
+import { displayError } from "./admin-error-message.js";
 import type {
   EvaluationActualArtifact,
   EvaluationActualToolCall,
@@ -36,6 +33,9 @@ import {
 } from "./evaluation-redesign-session.js";
 import { RevisionLabel, type RevisionLabelEntry } from "./evaluation-revision-labels.js";
 import { formatTimestamp } from "./format-time.js";
+import { type AdminTranslate, localeOf, useAdminCopy, zh } from "./i18n/copy.js";
+import { adminNotice, errorNotice, useAdminNotice } from "./i18n/notice.js";
+import { Identifier } from "./identifier.js";
 
 type TrajectoryData = EvaluationRedesignResponse<"getCaseTrajectory">["data"];
 type TrajectoryEvent = TrajectoryData["events"][number];
@@ -307,7 +307,8 @@ function FailedAssertionComparison({
     );
   }
 
-  // model_score
+  if (assertion.kind === "local_grader") return null;
+
   return (
     <section className="eval-assertion-comparison" aria-label={t("assertionComparisonDetails")}>
       <div className="eval-diff-row">

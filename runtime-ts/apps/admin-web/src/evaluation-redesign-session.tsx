@@ -1,4 +1,3 @@
-import { localeOf, type AdminTranslate, zh, useAdminCopy } from "./i18n/copy.js";
 import type {
   EvaluationBatchCase,
   EvaluationBatchSummary,
@@ -12,6 +11,7 @@ import { readAdminAccessToken, subscribeAdminSession } from "./admin-session.js"
 import { AdminApiError } from "./api.js";
 import type { EvaluationRedesignApiContract } from "./evaluation-redesign-api.js";
 import { EvaluationRedesignApiError } from "./evaluation-redesign-api.js";
+import { type AdminTranslate, localeOf, useAdminCopy, zh } from "./i18n/copy.js";
 
 export const evaluationRedesignKey = (session: string, ...parts: unknown[]) => [
   "admin-eval-redesign",
@@ -469,6 +469,7 @@ export const assertionKindLabels = (
   tool_called_args: t("assertionToolArgs"),
   artifact_exists: t("assertionArtifact"),
   model_score: t("assertionJudgeScore"),
+  local_grader: t("assertionScriptGrader"),
 });
 
 /** 单条断言的类型名称；取反时必须改用否定说法。 */
@@ -504,6 +505,7 @@ export const assertionReasonCodeLabels = (
     | "review_deadline"
     | "review_evidence_too_large"
     | "review_unavailable"
+    | "local_grader_pending"
     | "run_not_succeeded"
     | "case_cancelled",
     string
@@ -520,6 +522,7 @@ export const assertionReasonCodeLabels = (
   review_deadline: t("reasonJudgeTimeout"),
   review_evidence_too_large: t("reasonJudgeEvidenceOverBudget"),
   review_unavailable: t("reasonJudgeUnavailable"),
+  local_grader_pending: t("reasonScriptGraderPending"),
   run_not_succeeded: t("reasonRunNotSuccessful"),
   case_cancelled: t("canceled"),
 });
@@ -587,6 +590,8 @@ export function summarizeAssertion(
       }`;
     case "model_score":
       return t("modelScoreAtLeast", assertion.minimumScore);
+    case "local_grader":
+      return t("assertionScriptGrader");
   }
 }
 

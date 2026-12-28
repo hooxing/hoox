@@ -38,11 +38,21 @@ export function evaluationFieldError(path: string, code: string, message: string
   return new EvaluationRedesignError("INVALID_REQUEST", undefined, [{ path, code, message }]);
 }
 
-export function validateEvaluationPatterns(
+export function validateEvaluationAssertions(
   assertions: EvaluationPortableCase["assertions"],
   prefix: string,
 ): void {
+  let hasLocalGrader = false;
   for (const [index, assertion] of assertions.entries()) {
+    if (assertion.kind === "local_grader") {
+      if (hasLocalGrader)
+        throw evaluationFieldError(
+          `${prefix}/${index}/kind`,
+          "INVALID_VALUE",
+          "每题最多一条脚本评分断言",
+        );
+      hasLocalGrader = true;
+    }
     if (assertion.kind !== "text_regex") continue;
     try {
       compileEvaluationPattern(assertion.pattern);
@@ -300,7 +310,7 @@ export function parseEvaluationCaseFile(format: EvaluationCaseFileFormat, bytes:
         continue;
       }
       assertEvaluationArguments(value);
-      validateEvaluationPatterns(value.assertions, "/assertions");
+      validateEvaluationAssertions(value.assertions, "/assertions");
       if (Buffer.byteLength(value.name) > 200) {
         issue(line, "name", "INVALID_FIELD");
         continue;

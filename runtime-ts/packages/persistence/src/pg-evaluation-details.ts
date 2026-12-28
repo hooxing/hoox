@@ -10,6 +10,12 @@ import {
   setCliRunAccess,
 } from "./cli-user-app-run-scope.js";
 import {
+  completeEvaluationEventRange,
+  evaluationFinalReply,
+  evidenceAttemptFor,
+  evidenceBasisOf,
+} from "./evaluation-final-reply.js";
+import {
   evaluationAuditSources,
   recordEvaluationContentAudit,
   resolveActiveEvaluationContentAccess,
@@ -19,12 +25,6 @@ import {
   evaluationPage,
   requireEvaluationRole,
 } from "./pg-evaluation-suites.js";
-import {
-  completeEvaluationEventRange,
-  evaluationFinalReply,
-  evidenceAttemptFor,
-  evidenceBasisOf,
-} from "./evaluation-final-reply.js";
 import { type Pool, type PoolClient, withTransaction } from "./postgres.js";
 
 type Path = EvaluationRedesignRequest<"getBatchCase">["params"];
@@ -301,6 +301,7 @@ async function attemptEvents(client: PoolClient, attempt: Attempt) {
 }
 
 function missingReason(kind: string) {
+  if (kind === "local_grader") return "local_grader_pending";
   return kind === "model_score" ? "review_unavailable" : "evidence_unavailable";
 }
 
@@ -494,6 +495,18 @@ export class PgEvaluationDetails {
         ? { imported: true as const, name: redactedName as "[已脱敏导入用例]" }
         : { imported: false as const, name: cell.case_name };
       return { ...summary, ...heading, contentAccess: false };
+    });
+  }
+
+  localGraderEvidence(
+    actor: string,
+    p: Path,
+    cli: CliCaseAccess,
+  ): Promise<EvaluationData<"getLocalGraderEvidence">> {
+    return withTransaction(this.pool, async (client) => {
+      const cell = await bindCell(client, actor, p, cli);
+      if (!cell.actor_content_access) throw new EvaluationRedesignError("FORBIDDEN");
+      throw new EvaluationRedesignError("CONFLICT");
     });
   }
 

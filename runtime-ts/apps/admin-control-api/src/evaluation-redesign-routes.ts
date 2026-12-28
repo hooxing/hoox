@@ -47,6 +47,7 @@ export type IndependentEvaluationAdminPort = Pick<
   | "getMatrix"
   | "getBatchCase"
   | "getCaseTrajectory"
+  | "getLocalGraderEvidence"
   | "cancelIndependentBatch"
 > & {
   independent: Pick<
@@ -209,7 +210,10 @@ export function registerEvaluationRedesignRoutes(
         url: definition.path,
         config: {
           evaluationPrivateResponse:
-            download || key === "getBatchCase" || key === "getCaseTrajectory",
+            download ||
+            key === "getBatchCase" ||
+            key === "getCaseTrajectory" ||
+            key === "getLocalGraderEvidence",
         },
         ...(uploadRepo
           ? {
@@ -414,6 +418,11 @@ export function registerEvaluationRedesignRoutes(
     route("getBatchCase", (actor, { params }, _reply, request) =>
       repo.getBatchCase(actor, params, cliCaseAccess(request)),
     );
+    route("getLocalGraderEvidence", (actor, { params }, _reply, request) => {
+      const access = cliCaseAccess(request);
+      if (access === undefined) throw new EvaluationRedesignError("FORBIDDEN");
+      return repo.getLocalGraderEvidence(actor, params, access);
+    });
     route("getCaseTrajectory", (actor, { params, query }, _reply, request) =>
       repo.getCaseTrajectory(actor, params, query, cliCaseAccess(request)),
     );

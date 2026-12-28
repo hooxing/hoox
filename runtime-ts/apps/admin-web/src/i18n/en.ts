@@ -1883,6 +1883,8 @@ export const en = {
   assertionToolNotCalled: "Doesn’t call a specific tool",
   assertionToolArgs: "Tool arguments match",
   assertionArtifact: "Produces an artifact",
+  assertionScriptGrader: "Script grader",
+  reasonScriptGraderPending: "Waiting for script",
   assertionJudgeScore: "Judge model score",
   reasonMissingTools: "The version under test is missing required tools",
   reasonToolArgsMismatch: "Tool call arguments don’t match",

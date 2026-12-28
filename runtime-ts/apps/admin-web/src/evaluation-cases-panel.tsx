@@ -1,6 +1,3 @@
-import { adminNotice, useAdminNotice, errorNotice } from "./i18n/notice.js";
-import { displayError } from "./admin-error-message.js";
-import { type AdminTranslate, zh, useAdminCopy } from "./i18n/copy.js";
 import type {
   EvaluationCasesUpdate,
   EvaluationRedesignAssertion,
@@ -21,10 +18,11 @@ import {
   Space,
   Spin,
   Tag,
-  Typography,
   Tooltip,
+  Typography,
 } from "antd";
 import { Fragment, useEffect, useLayoutEffect, useMemo, useState } from "react";
+import { displayError } from "./admin-error-message.js";
 import type { EvaluationRedesignApiContract } from "./evaluation-redesign-api.js";
 import {
   assertionKindLabel,
@@ -41,6 +39,8 @@ import {
   useProtectedDownloadGuard,
 } from "./evaluation-redesign-session.js";
 import { EvaluationRedesignThreadImportModal } from "./evaluation-redesign-thread-import-modal.js";
+import { type AdminTranslate, useAdminCopy, zh } from "./i18n/copy.js";
+import { adminNotice, errorNotice, useAdminNotice } from "./i18n/notice.js";
 
 type CasesPageData = EvaluationRedesignResponse<"listCases">["data"];
 type VisibleCaseItem = Extract<CasesPageData, { readonly contentAccess: true }>["items"][number];
@@ -130,6 +130,7 @@ function defaultAssertionForKind(
       return { kind, toolName: "" };
     case "tool_called_args":
       return { kind, toolName: "", expectedArgs: { key: "value" } };
+    case "local_grader":
     case "artifact_exists":
       return { kind };
     case "model_score":
@@ -529,13 +530,15 @@ export function EvaluationCasesPanel({
                   value={assertion.kind}
                   options={(
                     Object.keys(assertionKindLabels(t)) as EvaluationRedesignAssertion["kind"][]
-                  ).map((kind) => ({
-                    value: kind,
-                    label:
-                      kind === assertion.kind
-                        ? assertionKindLabel(assertion, t)
-                        : assertionKindLabels(t)[kind],
-                  }))}
+                  )
+                    .filter((kind) => kind !== "local_grader" || kind === assertion.kind)
+                    .map((kind) => ({
+                      value: kind,
+                      label:
+                        kind === assertion.kind
+                          ? assertionKindLabel(assertion, t)
+                          : assertionKindLabels(t)[kind],
+                    }))}
                   onChange={(kind) => {
                     setArgsErrors((prev) => {
                       const next = { ...prev };

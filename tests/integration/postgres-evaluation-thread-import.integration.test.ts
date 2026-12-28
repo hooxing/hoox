@@ -4815,7 +4815,10 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
     );
     expect(await f.evaluations.getBatchCase(admin1UserId, path)).toHaveProperty(
       "content.actualToolCalls",
-      [{ toolName: "run_code" }, { toolName: "lookup" }],
+      [
+        { toolName: "run_code", status: "unknown" },
+        { toolName: "lookup", status: "unknown" },
+      ],
     );
     await f.database((c) =>
       c.query(
@@ -4825,7 +4828,10 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
     );
     expect(await f.evaluations.getBatchCase(admin1UserId, path)).toHaveProperty(
       "content.actualToolCalls",
-      [{ toolName: "run_code" }, { toolName: "lookup" }],
+      [
+        { toolName: "run_code", status: "unknown" },
+        { toolName: "lookup", status: "unknown" },
+      ],
     );
     const expired = await f.evaluations.getCaseTrajectory(admin1UserId, path, {});
     expect(expired.evidenceStatus).toBe("partial");

@@ -30,6 +30,7 @@ export class EvaluationRedesignApiError extends AdminApiError {
 
 export interface EvaluationActualToolCall {
   readonly toolName: string;
+  readonly status?: "succeeded" | "failed" | "unknown" | undefined;
   readonly arguments?: Readonly<Record<string, unknown>> | undefined;
 }
 

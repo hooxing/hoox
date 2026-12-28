@@ -883,7 +883,7 @@ for (const locale of ["zh-CN", "en"] as const) {
       {
         key: "failed",
         name: zh ? "期数写错" : "Wrong term",
-        label: zh ? "未通过" : "Failed",
+        label: zh ? "失败" : "Failed",
         score: 0,
         reason: zh
           ? "贷款记录是 12 期，题目要求 24 期。"
@@ -892,7 +892,7 @@ for (const locale of ["zh-CN", "en"] as const) {
       {
         key: "unknown",
         name: zh ? "测试库暂不可用" : "Test database unavailable",
-        label: zh ? "无法判定" : "Unable to grade",
+        label: zh ? "无法判定" : "Inconclusive",
         score: undefined,
         reason: undefined,
       },
@@ -901,7 +901,14 @@ for (const locale of ["zh-CN", "en"] as const) {
     data[`${suitePath}/matrix`] = {
       baselineBatchId: batch.batchId,
       columns: [
-        { ...batch, passRateDelta: null, suiteVersionDiffers: false, reviewerConfigDiffers: false },
+        {
+          ...batch,
+          comparedCases: null,
+          passRateDelta: null,
+          passedToUnknownCases: 0,
+          suiteVersionDiffers: false,
+          reviewerConfigDiffers: false,
+        },
       ],
       rows: cases.map(({ key, name, score }) => ({
         caseId: `case_${key}`,

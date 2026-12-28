@@ -1892,8 +1892,6 @@ export const en = {
   assertionToolArgs: "Tool arguments match",
   assertionArtifact: "Produces an artifact",
   assertionScriptGrader: "Script grader",
-  evaluationOutcomeFailed: "Failed",
-  evaluationOutcomeUnknown: "Unable to grade",
   reasonScriptGraderPending: "Waiting for script",
   assertionJudgeScore: "Judge model score",
   reasonMissingTools: "The version under test is missing required tools",
@@ -2030,6 +2028,9 @@ export const en = {
   actualComparedText: "Text compared (the final reply of the run used for scoring):",
   copyActualContent: "Copy actual content",
   toolsActuallyCalled: "Tools actually called:",
+  toolCallStatusSucceeded: "{1} (succeeded)",
+  toolCallStatusFailed: "{1} (failed)",
+  toolCallStatusUnknown: "{1} (outcome unknown)",
   noToolsCalledThisRun: "(No tools were called in this run)",
   toolDetailsNotReturned:
     "The API hasn’t returned tool call details yet. Expand the key steps in “Execution trace” below to check the actual tool calls.",

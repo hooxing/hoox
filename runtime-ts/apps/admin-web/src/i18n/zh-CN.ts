@@ -1665,8 +1665,6 @@ export const zhCN = {
   assertionToolArgs: "工具参数匹配",
   assertionArtifact: "产出 Artifact",
   assertionScriptGrader: "脚本评分",
-  evaluationOutcomeFailed: "未通过",
-  evaluationOutcomeUnknown: "无法判定",
   reasonScriptGraderPending: "等待脚本评分",
   assertionJudgeScore: "评审模型评分",
   reasonMissingTools: "被测 Revision 缺少所需工具",
@@ -1794,6 +1792,9 @@ export const zhCN = {
   actualComparedText: "实际比对文本（评分所用执行记录的最终回复）：",
   copyActualContent: "复制实际内容",
   toolsActuallyCalled: "实际调用的工具：",
+  toolCallStatusSucceeded: "{1}（成功）",
+  toolCallStatusFailed: "{1}（失败）",
+  toolCallStatusUnknown: "{1}（结果未知）",
   noToolsCalledThisRun: "（本次运行未调用任何工具）",
   toolDetailsNotReturned:
     "当前接口暂未返回实际工具调用明细，请展开下方「执行轨迹」的关键步骤核对实际工具调用。",

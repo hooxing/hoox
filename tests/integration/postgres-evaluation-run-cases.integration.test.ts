@@ -1131,7 +1131,15 @@ describe("批量把真实运行加入评测集", () => {
     const saved = await repo.independent.updateCases(adminUser, suite.suiteId, {
       expectedContentVersion: suite.contentVersion,
       operations: [
-        { op: "add", value: { name: "订单", inputText, assertions: [{ kind: "local_grader" }] } },
+        {
+          op: "add",
+          value: {
+            name: "订单",
+            inputText,
+            attachments: [],
+            assertions: [{ kind: "local_grader" }],
+          },
+        },
       ],
     });
     const launch = await repo.launchBatches(
@@ -1238,7 +1246,7 @@ describe("批量把真实运行加入评测集", () => {
     ).rejects.toMatchObject({ code: "42501" });
     await query(
       `INSERT INTO run_events(tenant_id,attempt_id,sequence,schema_version,kind,occurred_at,payload)
-       SELECT $1,$2,ord-1,1,'agent_event',clock_timestamp(),event
+       SELECT $1,$2,$4::bigint+ord-1,1,'agent_event',clock_timestamp(),event
        FROM jsonb_array_elements($3::jsonb) WITH ORDINALITY AS e(event,ord)`,
       [
         adminTenant,
@@ -1247,11 +1255,13 @@ describe("批量把真实运行加入评测集", () => {
           { type: "message.delta", delta: finalReply },
           { type: "message.completed", stopReason: "stop" },
         ]),
+        claim.snapshot.attempt.nextEventSequence,
       ],
     );
-    await query("UPDATE execution_attempts SET next_event_sequence=2 WHERE attempt_id=$1", [
-      attemptId,
-    ]);
+    await query(
+      "UPDATE execution_attempts SET next_event_sequence=next_event_sequence+2 WHERE attempt_id=$1",
+      [attemptId],
+    );
     await query("UPDATE runs SET status='succeeded' WHERE tenant_id=$1 AND id=$2", [
       adminTenant,
       run,

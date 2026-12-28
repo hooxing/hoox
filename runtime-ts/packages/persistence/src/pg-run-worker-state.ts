@@ -2311,6 +2311,7 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
   ): Promise<void> {
     const { fence, permit, evidence } = input;
     const json = evidence === "incomplete" ? null : JSON.stringify(evidence);
+    const bounded = json !== null && Buffer.byteLength(json) <= 131072 ? json : null;
     await withTenantTransaction(this.pool, { tenantId: fence.scope.tenantId }, async (client) => {
       const row = await this.lockFenceState(client, fence.scope);
       if (
@@ -2338,7 +2339,7 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
           row.attempt_id,
           permit.permitId,
           permit.callId,
-          json,
+          bounded,
           this.options.evaluationArgumentRetentionDays ?? 30,
         ],
       );

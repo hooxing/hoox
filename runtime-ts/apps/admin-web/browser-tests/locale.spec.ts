@@ -993,13 +993,26 @@ for (const locale of ["zh-CN", "en"] as const) {
       await page.getByRole("button", { name: zh ? "收起历史批次" : "Hide past batches" }).click();
       const comparisons = page.locator(".eval-matrix-col-head");
       await expect(comparisons.nth(1)).toContainText(zh ? "共同比较 4 题" : "Cases compared: 4");
-      await expect(comparisons.nth(1)).toContainText("-25.0pp");
+      await expect(comparisons.nth(1)).toContainText(
+        zh ? "-25.0 个百分点" : "-25.0 percentage points",
+      );
       await expect(comparisons.nth(1)).toContainText(
         zh ? "通过 → 无法判定（1 题）" : "Passed → inconclusive (1)",
       );
       const row = page.getByRole("row").filter({ hasText: caseNames[0] });
       await expect(row).toContainText(
         zh ? "通过 1 · 失败 1 · 无法判定 1" : "Passed 1 · Failed 1 · Inconclusive 1",
+      );
+      await expect(page.locator(".eval-matrix-table tbody")).not.toContainText(
+        zh
+          ? /(?:通过|失败|无法判定|已取消|待判定) 0/
+          : /(?:Passed|Failed|Inconclusive|Canceled|Pending) 0/,
+      );
+      await expect(page.getByRole("row").filter({ hasText: caseNames[3] })).toContainText(
+        zh ? "已取消 1" : "Canceled 1",
+      );
+      await expect(page.getByRole("row").filter({ hasText: caseNames[4] })).toContainText(
+        zh ? "待判定 1" : "Pending 1",
       );
       const lost = row
         .getByRole("cell")

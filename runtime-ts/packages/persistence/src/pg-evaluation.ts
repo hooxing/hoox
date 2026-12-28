@@ -1259,7 +1259,7 @@ export class PgEvaluationRepository {
       throw evaluationFieldError("/sampleGroupId", "INVALID_VALUE", "选择重复采样组或指定批次");
     if (specified && new Set(specified).size !== specified.length)
       throw new EvaluationRedesignError("INVALID_REQUEST");
-    return withTransaction(this.pool, async (client) => {
+    const readMatrix = async (client: PoolClient): Promise<EvaluationData<"getMatrix">> => {
       await requireEvaluationRole(client, actor);
       if (
         !(await client.query("SELECT 1 FROM agent_evaluation_suites WHERE id=$1", [suiteId]))
@@ -1324,7 +1324,6 @@ export class PgEvaluationRepository {
         ids,
         baselineBatchId,
       );
-      await requireEvaluationRole(client, actor);
       return {
         ...page,
         rows: page.rows.map((row) => {
@@ -1353,7 +1352,13 @@ export class PgEvaluationRepository {
           };
         }),
       };
+    };
+    const matrix = await withTransaction(this.pool, readMatrix, {
+      isolationLevel: "REPEATABLE READ",
     });
+    // 返回前仍以当前权限为准，避免读取快照内的旧权限掩盖并发撤权。
+    await withTransaction(this.pool, (client) => requireEvaluationRole(client, actor));
+    return matrix;
   }
 
   getBatchCase(

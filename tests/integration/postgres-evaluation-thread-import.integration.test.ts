@@ -4069,6 +4069,57 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
     };
   }
 
+  it("矩阵明细读取后并发结算，当前响应仍使用同一快照", async () => {
+    const f = await evaluationFixture("matrix-settlement");
+    const suite = await f.suite("并发结算");
+    const baseline = await f.launch(suite, "baseline");
+    const candidate = await f.launch(suite, "candidate");
+    await f.database(async (client) => {
+      await f.complete(client, baseline, ["passed"], 1);
+      await client.query("UPDATE agent_evaluation_runs SET passed_cases=1 WHERE id=$1", [
+        baseline.batchId,
+      ]);
+      await client.query("UPDATE agent_evaluation_runs SET status='running' WHERE id=$1", [
+        candidate.batchId,
+      ]);
+    });
+    const racing = new PgEvaluationRepository(
+      beforeQuery(control, async (sql) => {
+        if (sql !== "SELECT batch_id,differs FROM admin_evaluation_reviewer_differences") return;
+        await f.database(async (client) => {
+          await f.complete(client, candidate, ["failed"], 2);
+          await client.query("UPDATE agent_evaluation_runs SET failed_cases=1 WHERE id=$1", [
+            candidate.batchId,
+          ]);
+        });
+      }),
+    );
+    const query = {
+      batchIds: [baseline.batchId, candidate.batchId].join(","),
+      baselineBatchId: baseline.batchId,
+      change: "regressed" as const,
+    };
+    const before = await racing.getMatrix(operatorUserId, suite.suiteId, query);
+    expect(before.rows).toEqual([]);
+    expect(before.columns[1]).toMatchObject({
+      status: "running",
+      failedCases: 0,
+      passRate: null,
+      comparedCases: 0,
+      passRateDelta: null,
+    });
+
+    const after = await f.evaluations.getMatrix(operatorUserId, suite.suiteId, query);
+    expect(after.rows).toMatchObject([{ cells: [{ outcome: "passed" }, { outcome: "failed" }] }]);
+    expect(after.columns[1]).toMatchObject({
+      status: "completed",
+      failedCases: 1,
+      passRate: 0,
+      comparedCases: 1,
+      passRateDelta: -1,
+    });
+  });
+
   it("矩阵按共同可判题计算通过率差，分页和筛选不改变比较汇总", async () => {
     const f = await evaluationFixture("paired-matrix");
     const suite = await f.suite("同题比较", 6);

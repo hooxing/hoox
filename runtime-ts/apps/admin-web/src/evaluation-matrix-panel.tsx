@@ -557,7 +557,7 @@ export function EvaluationMatrixPanel({
                                       : ""
                                 }`}
                               >
-                                {formatPassRateDelta(col.passRateDelta)}
+                                {formatPassRateDelta(col.passRateDelta, t)}
                               </span>
                             )}
                           </div>
@@ -818,17 +818,21 @@ export function EvaluationMatrixPanel({
                               </div>
                               {sample && (
                                 <div className="eval-redesign-muted-line">
-                                  <div>
-                                    {t(
-                                      "evaluationSampleJudgments",
-                                      sample.passed,
-                                      sample.failed,
-                                      sample.unknown,
-                                    )}
-                                  </div>
-                                  <div>
-                                    {t("evaluationSampleOther", sample.cancelled, sample.pending)}
-                                  </div>
+                                  {t(
+                                    "evaluationSampleCounts",
+                                    (
+                                      [
+                                        ["evaluationSamplePassed", sample.passed],
+                                        ["evaluationSampleFailed", sample.failed],
+                                        ["evaluationSampleUnknown", sample.unknown],
+                                        ["evaluationSampleCancelled", sample.cancelled],
+                                        ["evaluationSamplePending", sample.pending],
+                                      ] as const
+                                    )
+                                      .filter(([, count]) => count > 0)
+                                      .map(([label, count]) => t(label, count))
+                                      .join(" · "),
+                                  )}
                                 </div>
                               )}
                             </button>

@@ -193,8 +193,9 @@ thead .eval-matrix-sticky-col {
   font-weight: var(--weight-semibold);
 }
 
-.eval-matrix-col-head {
+.eval-matrix-table .eval-matrix-col-head {
   min-width: 230px;
+  vertical-align: top;
   padding: var(--space-3);
   background: var(--surface-card);
   text-align: left;

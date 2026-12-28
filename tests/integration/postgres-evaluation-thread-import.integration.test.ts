@@ -4069,7 +4069,143 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
     };
   }
 
-  it("矩阵使用历史快照与选中批次；超过 0.15 才退步，详情失权后不返回正文", async () => {
+  it("矩阵明细读取后并发结算，当前响应仍使用同一快照", async () => {
+    const f = await evaluationFixture("matrix-settlement");
+    const suite = await f.suite("并发结算");
+    const baseline = await f.launch(suite, "baseline");
+    const candidate = await f.launch(suite, "candidate");
+    await f.database(async (client) => {
+      await f.complete(client, baseline, ["passed"], 1);
+      await client.query("UPDATE agent_evaluation_runs SET passed_cases=1 WHERE id=$1", [
+        baseline.batchId,
+      ]);
+      await client.query("UPDATE agent_evaluation_runs SET status='running' WHERE id=$1", [
+        candidate.batchId,
+      ]);
+    });
+    const racing = new PgEvaluationRepository(
+      beforeQuery(control, async (sql) => {
+        if (sql !== "SELECT batch_id,differs FROM admin_evaluation_reviewer_differences") return;
+        await f.database(async (client) => {
+          await f.complete(client, candidate, ["failed"], 2);
+          await client.query("UPDATE agent_evaluation_runs SET failed_cases=1 WHERE id=$1", [
+            candidate.batchId,
+          ]);
+        });
+      }),
+    );
+    const query = {
+      batchIds: [baseline.batchId, candidate.batchId].join(","),
+      baselineBatchId: baseline.batchId,
+      change: "regressed" as const,
+    };
+    const before = await racing.getMatrix(operatorUserId, suite.suiteId, query);
+    expect(before.rows).toEqual([]);
+    expect(before.columns[1]).toMatchObject({
+      status: "running",
+      failedCases: 0,
+      passRate: null,
+      comparedCases: 0,
+      passRateDelta: null,
+    });
+
+    const after = await f.evaluations.getMatrix(operatorUserId, suite.suiteId, query);
+    expect(after.rows).toMatchObject([{ cells: [{ outcome: "passed" }, { outcome: "failed" }] }]);
+    expect(after.columns[1]).toMatchObject({
+      status: "completed",
+      failedCases: 1,
+      passRate: 0,
+      comparedCases: 1,
+      passRateDelta: -1,
+    });
+  });
+
+  it("矩阵按共同可判题计算通过率差，分页和筛选不改变比较汇总", async () => {
+    const f = await evaluationFixture("paired-matrix");
+    const suite = await f.suite("同题比较", 6);
+    const baseline = await f.launch(suite, "baseline");
+    const candidate = await f.launch(suite, "candidate");
+    const noJudgments = await f.launch(suite, "no-judgments");
+    const otherReviewer = await f.launch(suite, "other-reviewer");
+    await f.database(async (client) => {
+      await f.complete(
+        client,
+        baseline,
+        ["passed", "passed", "passed", "passed", "failed", "unknown"],
+        1,
+      );
+      await f.complete(
+        client,
+        candidate,
+        ["passed", "failed", "unknown", "unknown", "failed", "passed"],
+        2,
+      );
+      await f.complete(
+        client,
+        noJudgments,
+        ["unknown", "unknown", "unknown", "unknown", "unknown", "unknown"],
+        3,
+      );
+      await f.complete(
+        client,
+        otherReviewer,
+        ["passed", "passed", "passed", "passed", "passed", "passed"],
+        4,
+      );
+      await client.query(
+        "UPDATE agent_evaluation_case_jobs SET reviewer_model='{}'::jsonb,reviewer_rubric='另一套评审标准' WHERE evaluation_run_id=$1",
+        [otherReviewer.batchId],
+      );
+    });
+    const query = {
+      batchIds: [baseline, candidate, noJudgments, otherReviewer]
+        .map(({ batchId }) => batchId)
+        .join(","),
+      baselineBatchId: baseline.batchId,
+    };
+    const matrix = await f.evaluations.getMatrix(operatorUserId, suite.suiteId, query);
+    expect(matrix.columns).toMatchObject([
+      { comparedCases: null, passRateDelta: null, passedToUnknownCases: 0 },
+      { comparedCases: 3, passRateDelta: -1 / 3, passedToUnknownCases: 2 },
+      { comparedCases: 0, passRateDelta: null, passedToUnknownCases: 4 },
+      {
+        comparedCases: null,
+        passRateDelta: null,
+        suiteVersionDiffers: false,
+        reviewerConfigDiffers: true,
+      },
+    ]);
+    const candidateCells = matrix.rows.flatMap(({ cells }) =>
+      cells.filter(({ batchId }) => batchId === candidate.batchId),
+    );
+    expect(candidateCells.filter(({ change }) => change === "regressed")).toHaveLength(1);
+    expect(candidateCells.filter(({ outcome }) => outcome === "unknown")).toMatchObject([
+      { change: "changed", changeReason: "passed_to_unknown" },
+      { change: "changed", changeReason: "passed_to_unknown" },
+    ]);
+    expect(candidateCells.every(({ change }) => change !== "improved")).toBe(true);
+
+    const page = await f.evaluations.getMatrix(operatorUserId, suite.suiteId, {
+      ...query,
+      limit: 1,
+    });
+    assert.ok(page.nextCursor);
+    const next = await f.evaluations.getMatrix(operatorUserId, suite.suiteId, {
+      ...query,
+      limit: 1,
+      cursor: page.nextCursor,
+    });
+    const regressed = await f.evaluations.getMatrix(operatorUserId, suite.suiteId, {
+      ...query,
+      change: "regressed",
+    });
+    expect(regressed.rows).toHaveLength(1);
+    expect(page.columns).toEqual(matrix.columns);
+    expect(next.columns).toEqual(matrix.columns);
+    expect(regressed.columns).toEqual(matrix.columns);
+  });
+
+  it("矩阵使用历史快照与选中批次，保留原始分，详情失权后不返回正文", async () => {
     const f = await evaluationFixture("matrix");
     const initial = await f.suite("历史矩阵", 3);
     const baseline = await f.launch(initial, "baseline", {
@@ -4102,10 +4238,6 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
         "UPDATE agent_evaluation_results SET score=CASE WHEN case_id=$2 THEN 0.75 ELSE 0.74999 END WHERE evaluation_run_id=$1",
         [candidate.batchId, first.caseId],
       );
-      await client.query(
-        "UPDATE agent_evaluation_case_jobs SET reviewer_model='{}'::jsonb,reviewer_rubric='只用于版本比较的夹具' WHERE evaluation_run_id=$1",
-        [candidate.batchId],
-      );
       const {
         rows: [job],
       } = await client.query<{ run_id: string }>(
@@ -4131,15 +4263,17 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
     const col = matrix.columns.findIndex((c) => c.batchId === candidate.batchId);
     expect(matrix.columns[col]).toMatchObject({
       suiteVersionDiffers: true,
-      reviewerConfigDiffers: true,
+      reviewerConfigDiffers: false,
+      comparedCases: null,
+      passRateDelta: null,
     });
     expect(matrix.rows.find((r) => r.caseId === first.caseId)).toMatchObject({ name: first.name });
     expect(matrix.rows.find((r) => r.caseId === first.caseId)?.cells[col]).toMatchObject({
       change: "unchanged",
     });
     expect(matrix.rows.find((r) => r.caseId === second.caseId)?.cells[col]).toMatchObject({
-      change: "regressed",
-      changeReason: "score_drop",
+      change: "unchanged",
+      score: 0.74999,
     });
     expect(matrix.rows.find((r) => r.caseId === retired.caseId)?.cells[col]).toMatchObject({
       outcome: "not_in_batch",
@@ -4149,7 +4283,7 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
       change: "regressed",
       limit: 1,
     });
-    expect(regressed.rows.map((r) => r.caseId)).toEqual([second.caseId]);
+    expect(regressed.rows).toEqual([]);
     const page = await f.evaluations.getMatrix(operatorUserId, initial.suiteId, { limit: 1 });
     assert.ok(page.nextCursor);
     await expect(
@@ -4828,14 +4962,16 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
         );
         await client.query(
           `INSERT INTO agent_evaluation_results(evaluation_run_id,suite_id,case_id,tenant_id,run_id,outcome,assertion_results,score)
-        SELECT evaluation_run_id,suite_id,case_id,tenant_id,run_id,'passed','[]'::jsonb,
-          CASE WHEN evaluation_run_id=$1 OR case_id<'explain_case_09000' THEN 0.90 ELSE 0.74 END
+        SELECT evaluation_run_id,suite_id,case_id,tenant_id,run_id,
+          CASE WHEN evaluation_run_id=$1 OR case_id<'explain_case_09000' THEN 'passed' ELSE 'failed' END,
+          '[]'::jsonb,0.90
         FROM agent_evaluation_case_jobs WHERE evaluation_run_id=ANY($2)`,
           [ids[0], ids],
         );
         await client.query(
-          `UPDATE agent_evaluation_runs SET total_cases=10000,passed_cases=10000,status='completed',finished_at=now() WHERE id=ANY($1)`,
-          [ids],
+          `UPDATE agent_evaluation_runs SET total_cases=10000,passed_cases=CASE WHEN id=$1 THEN 10000 ELSE 8999 END,
+           failed_cases=CASE WHEN id=$1 THEN 0 ELSE 1001 END,status='completed',finished_at=now() WHERE id=ANY($2)`,
+          [ids[0], ids],
         );
         await client.query(
           `INSERT INTO thread_continuity_metric_observations(tenant_id,observation_id,thread_id,run_id,metric_name,value,unit)

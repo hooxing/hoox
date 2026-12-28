@@ -265,8 +265,6 @@ export async function evaluateCase(input: {
     usage: NonNullable<Awaited<ReturnType<EvaluationReviewerPort["score"]>>["usage"]>;
   }[] = [];
   const scores: number[] = [];
-  let unknown = false;
-  let toolMissing = false;
   for (const [assertionIndex, assertion] of input.testCase.assertions.entries()) {
     if (
       (assertion.kind === "tool_called_args" ||
@@ -281,13 +279,10 @@ export async function evaluateCase(input: {
         reason: "被测版本不具备所需工具",
         reasonCode: "tool_missing",
       });
-      toolMissing = true;
       continue;
     }
     if (assertion.kind === "tool_called_args") {
-      const result = evaluateArguments(assertion, input.evidence);
-      assertionResults.push(result);
-      unknown ||= result.outcome === "unknown";
+      assertionResults.push(evaluateArguments(assertion, input.evidence));
       continue;
     }
     if (input.evidence.unavailable || input.signal?.aborted) {
@@ -297,14 +292,11 @@ export async function evaluateCase(input: {
         reason: "评测证据不可用",
         reasonCode: "evidence_unavailable",
       });
-      unknown = true;
       continue;
     }
     if (assertion.kind !== "model_score") {
       try {
-        const result = await evaluateAssertion(assertion, input.evidence);
-        assertionResults.push(result);
-        unknown ||= result.outcome === "unknown";
+        assertionResults.push(await evaluateAssertion(assertion, input.evidence));
       } catch (error) {
         const invalidPattern = error instanceof EvaluationPatternError;
         assertionResults.push({
@@ -313,7 +305,6 @@ export async function evaluateCase(input: {
           reasonCode: invalidPattern ? "regex_invalid" : "evidence_unavailable",
           reason: invalidPattern ? error.message : "断言取证失败",
         });
-        unknown = true;
       }
       continue;
     }
@@ -325,7 +316,6 @@ export async function evaluateCase(input: {
         reason: REVIEW_REASON_TEXT.review_unavailable,
         reasonCode: "review_unavailable",
       });
-      unknown = true;
       continue;
     }
     try {
@@ -358,18 +348,19 @@ export async function evaluateCase(input: {
         reason: REVIEW_REASON_TEXT[reasonCode],
         reasonCode,
       });
-      unknown = true;
     }
   }
-  const passed = assertionResults.every((result) => result.passed);
+  const failed = assertionResults.some((result) => !result.passed && result.outcome !== "unknown");
+  const unknown = assertionResults.some((result) => result.outcome === "unknown");
+  const outcome = failed ? "failed" : unknown ? "unknown" : "passed";
   const reason = assertionResults.map((result) => result.reason).join("；");
   return {
-    outcome: toolMissing ? "failed" : unknown ? "unknown" : passed ? "passed" : "failed",
+    outcome,
     assertionResults,
     ...(scores.length === 0
       ? {}
       : { score: scores.reduce((sum, value) => sum + value, 0) / scores.length }),
     ...(reviewUsages.length === 0 ? {} : { reviewUsages }),
-    reason: reason || (passed ? "无断言" : "断言未通过"),
+    reason: reason || (outcome === "passed" ? "无断言" : "断言未通过"),
   };
 }

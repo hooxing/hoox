@@ -491,13 +491,7 @@ export function EvaluationMatrixPanel({
           </div>
         )}
 
-        <div className="eval-redesign-matrix-hint">
-          <span>
-            {t("baselineNote1")}
-            <strong>{t("overThreshold")}</strong>
-            {t("baselineNote2")}
-          </span>
-        </div>
+        <div className="eval-redesign-matrix-hint">{t("evaluationComparisonHint")}</div>
 
         {matrixQuery.isError ? (
           <div className="eval-redesign-state">
@@ -549,28 +543,39 @@ export function EvaluationMatrixPanel({
                               {col.passedCases}/{col.passedCases + col.failedCases}
                             </span>
                           )}
-                          {!isBaseline && col.passRateDelta !== null && (
-                            <span
-                              className={`eval-delta-pill eval-mono ${
-                                col.passRateDelta < 0
-                                  ? "is-regress"
-                                  : col.passRateDelta > 0
-                                    ? "is-improve"
-                                    : ""
-                              }`}
-                            >
-                              {formatPassRateDelta(col.passRateDelta)}
-                            </span>
-                          )}
                         </div>
+                        {col.comparedCases !== null && (
+                          <div className="eval-col-rate-row eval-redesign-muted-line">
+                            <span>{t("evaluationComparedCases", col.comparedCases)}</span>
+                            {col.passRateDelta !== null && (
+                              <span
+                                className={`eval-delta-pill eval-mono ${
+                                  col.passRateDelta < 0
+                                    ? "is-regress"
+                                    : col.passRateDelta > 0
+                                      ? "is-improve"
+                                      : ""
+                                }`}
+                              >
+                                {formatPassRateDelta(col.passRateDelta, t)}
+                              </span>
+                            )}
+                          </div>
+                        )}
 
                         <div className="eval-col-badges">
+                          {isBaseline && <Tag>{t("baseline")}</Tag>}
                           <Tag className="eval-mono">v{col.suiteVersion}</Tag>
                           <Tag color={col.status === "failed" ? "error" : "default"}>
                             {batchStatusLabels(t)[col.status]}
                           </Tag>
                           {col.unknownCases > 0 && (
                             <Tag>{t("evaluationInconclusiveCount", col.unknownCases)}</Tag>
+                          )}
+                          {col.passedToUnknownCases > 0 && (
+                            <Tag>
+                              {t("evaluationPassedToUnknownCount", col.passedToUnknownCases)}
+                            </Tag>
                           )}
                           {col.canCancel && (
                             <Button
@@ -624,9 +629,7 @@ export function EvaluationMatrixPanel({
                               />
                             </div>
                             <Space size={4} wrap>
-                              {isBaseline ? (
-                                <Tag>{t("baseline")}</Tag>
-                              ) : (
+                              {!isBaseline && (
                                 <Button
                                   size="small"
                                   type="link"
@@ -801,18 +804,6 @@ export function EvaluationMatrixPanel({
                                   </span>
                                 )}
                               </div>
-                              {sample && (
-                                <div className="eval-redesign-muted-line">
-                                  {t(
-                                    "evaluationSampleRate",
-                                    sample.passRate === null
-                                      ? "—"
-                                      : formatPassRate(sample.passRate),
-                                    sample.passed + sample.failed,
-                                    sample.selected,
-                                  )}
-                                </div>
-                              )}
                               <div className="eval-cell-bottom">
                                 <span className="eval-mono">
                                   {cell.score !== undefined
@@ -825,6 +816,25 @@ export function EvaluationMatrixPanel({
                                   </span>
                                 )}
                               </div>
+                              {sample && (
+                                <div className="eval-redesign-muted-line">
+                                  {t(
+                                    "evaluationSampleCounts",
+                                    (
+                                      [
+                                        ["evaluationSamplePassed", sample.passed],
+                                        ["evaluationSampleFailed", sample.failed],
+                                        ["evaluationSampleUnknown", sample.unknown],
+                                        ["evaluationSampleCancelled", sample.cancelled],
+                                        ["evaluationSamplePending", sample.pending],
+                                      ] as const
+                                    )
+                                      .filter(([, count]) => count > 0)
+                                      .map(([label, count]) => t(label, count))
+                                      .join(" · "),
+                                  )}
+                                </div>
+                              )}
                             </button>
                           </td>
                         );

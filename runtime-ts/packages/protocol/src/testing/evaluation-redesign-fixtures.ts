@@ -209,8 +209,22 @@ export const evaluationRedesignFixtures = {
     data: {
       baselineBatchId: baseline.batchId,
       columns: [
-        { ...baseline, passRateDelta: 0, suiteVersionDiffers: false, reviewerConfigDiffers: false },
-        { ...batch, passRateDelta: 0, suiteVersionDiffers: false, reviewerConfigDiffers: false },
+        {
+          ...baseline,
+          comparedCases: null,
+          passRateDelta: null,
+          passedToUnknownCases: 0,
+          suiteVersionDiffers: false,
+          reviewerConfigDiffers: false,
+        },
+        {
+          ...batch,
+          comparedCases: 1,
+          passRateDelta: 0,
+          passedToUnknownCases: 0,
+          suiteVersionDiffers: false,
+          reviewerConfigDiffers: false,
+        },
       ],
       rows: [
         {
@@ -226,8 +240,7 @@ export const evaluationRedesignFixtures = {
             {
               batchId: batch.batchId,
               outcome: "passed",
-              change: "regressed",
-              changeReason: "score_drop",
+              change: "unchanged",
               score: 0.77,
               canOpenDetail: true,
             },

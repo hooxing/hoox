@@ -624,19 +624,6 @@ export function EvaluationResultDrawer({
                 </>
               ) : null}
             </span>
-            {detail.run && runTenantId && onOpenRun && (
-              <Button
-                type="link"
-                size="small"
-                className="eval-drawer-run-link"
-                onClick={() => {
-                  onClose();
-                  onOpenRun(runTenantId, detail.run?.runId ?? "");
-                }}
-              >
-                {t("viewRun")}
-              </Button>
-            )}
           </div>
 
           <section className="eval-kv-strip" aria-label={t("caseRunAndJudgeMetrics")}>

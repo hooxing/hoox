@@ -1825,7 +1825,6 @@ export const zhCN = {
   previousCase: "上一条用例",
   nextCase: "下一条用例",
   debugInRuns: "在运行记录中调试 ↗",
-  viewRun: "查看运行",
   loadingCaseResult: "正在加载用例结果详情",
   targetColon: "目标：",
   caseRunAndJudgeMetrics: "单用例运行与评审指标",

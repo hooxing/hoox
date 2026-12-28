@@ -991,7 +991,6 @@ for (const locale of ["zh-CN", "en"] as const) {
       await expect(meta).not.toContainText(batch.batchId);
       await expect(meta).not.toContainText(`case_${key}`);
       await expect(meta).not.toContainText(`run_${key}`);
-      await expect(meta.getByRole("button", { name: zh ? "查看运行" : "View run" })).toBeVisible();
       const assertion = dialog.locator(".eval-assertion-card");
       await expect(assertion).toContainText(zh ? "脚本评分" : "Script grader");
       await expect(assertion).toContainText(label);

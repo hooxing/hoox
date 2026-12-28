@@ -2008,7 +2008,7 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
     );
   });
 
-  it("矩阵对等待脚本评分的题显示等待脚本评分，抽屉顶部去裸编号并提供查看运行与可复制补评命令", async () => {
+  it("矩阵对等待脚本评分的题显示等待脚本评分，抽屉顶部去裸编号并提供可复制补评命令", async () => {
     const writeText = vi.fn(async () => undefined);
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
     const onOpenRun = vi.fn();
@@ -2122,7 +2122,7 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
     await settle();
     expect(writeText).toHaveBeenCalledWith(expectedCommand);
 
-    act(() => button(meta, "查看运行").click());
+    act(() => button(document.body, "在运行记录中调试 ↗").click());
     expect(onOpenRun).toHaveBeenCalledWith("tenant_acme", "run_eval_waiting");
   });
 });

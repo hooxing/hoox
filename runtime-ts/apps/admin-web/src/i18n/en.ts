@@ -2061,7 +2061,6 @@ export const en = {
   previousCase: "Previous test case",
   nextCase: "Next test case",
   debugInRuns: "Debug in Runs ↗",
-  viewRun: "View run",
   loadingCaseResult: "Loading test case result",
   targetColon: "Target:",
   caseRunAndJudgeMetrics: "Run and judge metrics for this test case",

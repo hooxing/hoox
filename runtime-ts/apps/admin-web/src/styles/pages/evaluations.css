@@ -453,16 +453,8 @@ thead .eval-matrix-sticky-col {
 .eval-drawer-meta {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
   gap: var(--space-2) var(--space-4);
   color: var(--ink-secondary);
-  font-size: var(--text-xs);
-}
-
-.eval-drawer-meta .eval-drawer-run-link.ant-btn.ant-btn-link {
-  height: auto;
-  padding: 0;
   font-size: var(--text-xs);
 }
 

@@ -225,6 +225,18 @@ function mcpEvidenceBody(body: Uint8Array, contentType: string): string | undefi
   return JSON.stringify(envelope.error ?? envelope.result);
 }
 
+function captureMcpBody(status: number, body: Uint8Array, contentType: string): string | undefined {
+  try {
+    const rpc = mcpEvidenceBody(body, contentType);
+    if (rpc !== undefined) return rpc;
+  } catch {
+    // 非 2xx 的 HTTP 错误正文可能不含 JSON-RPC 封装，按原始 UTF-8 保留。
+  }
+  if (status < 200 || status >= 300)
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(body);
+  return undefined;
+}
+
 function jsonRpcBody(id: number, method: string, params: unknown): Uint8Array {
   return new TextEncoder().encode(JSON.stringify({ jsonrpc: "2.0", id, method, params }));
 }
@@ -480,7 +492,7 @@ export class McpExternalToolTransport implements ExternalToolTransport {
       try {
         const captured =
           response.body.byteLength <= input.maxResponseBytes
-            ? mcpEvidenceBody(response.body, contentType)
+            ? captureMcpBody(response.status, response.body, contentType)
             : undefined;
         if (captured === undefined) capture("incomplete");
         else captureResponse({ status: response.status, body: captured });

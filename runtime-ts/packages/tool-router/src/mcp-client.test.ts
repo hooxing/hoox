@@ -211,6 +211,67 @@ describe("MCP Streamable HTTP transport", () => {
         response: { status: 200, body: '{"code":-32000,"message":"secret-token"}' },
       }),
     );
+
+    const baseInput = {
+      tool: {
+        source: "mcp" as const,
+        remoteToolName: "_lookup",
+        toolVersionId: "v1",
+        endpoint: target.url.href,
+        modelToolName: "mcp__srv__lookup",
+        description: "",
+        inputSchema: {},
+        inputSchemaDigest: "",
+        timeoutMs: 1000,
+        maxResponseBytes: 128,
+        sideEffect: "read_only" as const,
+        idempotent: false,
+        credentialRef: "cred",
+      },
+      target,
+      arguments: { term: 24 },
+      captureEvidence,
+      credential: "secret-token",
+      idempotencyKey: "call-1",
+      callContext: { tenantId: "tenant-test", threadId: "thread-test", runId: "run-test" },
+      deadlineAt: Date.now() + 1000,
+      timeoutMs: 1000,
+      maxResponseBytes: 128,
+      redirect: "error" as const,
+    };
+
+    const serverError = new McpExternalToolTransport(async () => ({
+      status: 503,
+      contentType: "application/json",
+      body: new TextEncoder().encode('{"error":"busy"}'),
+    }));
+    await expect(serverError.invoke(baseInput)).rejects.toThrow("EXTERNAL_TOOL_RESULT_UNKNOWN");
+    expect(captureEvidence).toHaveBeenLastCalledWith({
+      tool: "mcp__srv__lookup",
+      idempotencyKey: "call-1",
+      request: { arguments: { term: 24 } },
+      response: { status: 503, body: '{"error":"busy"}' },
+    });
+
+    const noResponse = new McpExternalToolTransport(async (exchangeInput) => {
+      exchangeInput.observeEvidence?.("submitted");
+      throw new Error("EXTERNAL_TOOL_RESULT_UNKNOWN");
+    });
+    await expect(noResponse.invoke(baseInput)).rejects.toThrow("EXTERNAL_TOOL_RESULT_UNKNOWN");
+    expect(captureEvidence).toHaveBeenLastCalledWith({
+      tool: "mcp__srv__lookup",
+      idempotencyKey: "call-1",
+      request: { arguments: { term: 24 } },
+      response: null,
+    });
+
+    const oversized = new McpExternalToolTransport(async () => ({
+      status: 200,
+      contentType: "application/json",
+      body: new TextEncoder().encode("x".repeat(256)),
+    }));
+    await expect(oversized.invoke(baseInput)).rejects.toThrow("EXTERNAL_TOOL_RESULT_UNKNOWN");
+    expect(captureEvidence).toHaveBeenLastCalledWith("incomplete");
   });
 
   it("探测执行 initialize 与 tools/list，并拒绝不支持的 Schema", async () => {

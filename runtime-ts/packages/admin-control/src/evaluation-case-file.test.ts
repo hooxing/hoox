@@ -78,6 +78,34 @@ describe("评测批量文件", () => {
     ]);
     expect(JSON.stringify(report)).not.toContain("private-placeholder");
   });
+  it("批量预检允许单条脚本评分并拒绝重复脚本评分断言", () => {
+    const single = {
+      ...fixture,
+      assertions: [...fixture.assertions, { kind: "local_grader" as const }],
+    };
+    for (const format of ["csv", "jsonl"] as const) {
+      expect(parse(format, renderEvaluationCaseFile(format, [single]))).toEqual({
+        cases: [single],
+        report: { valid: true, rowCount: 1, issues: [], hasMoreIssues: false },
+      });
+    }
+    const report = parse(
+      "jsonl",
+      JSON.stringify({
+        ...fixture,
+        assertions: [{ kind: "local_grader" }, { kind: "local_grader" }],
+      }),
+    ).report;
+    expect(report.issues).toEqual([
+      {
+        row: 1,
+        field: "assertions",
+        code: "INVALID_FIELD",
+        path: "/assertions/1/kind",
+        message: "每题最多一条脚本评分断言",
+      },
+    ]);
+  });
   it("行数、字节、UTF-8 与 CSV 结构有界", () => {
     expect(() =>
       parse(

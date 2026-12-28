@@ -323,7 +323,12 @@ export function parseEvaluationCaseFile(format: EvaluationCaseFileFormat, bytes:
     } catch (e) {
       const field = e instanceof EvaluationRedesignError ? e.validationErrors?.[0] : undefined;
       if (field)
-        issue(line, "assertions", "REGEX_INVALID", { path: field.path, message: field.message });
+        issue(
+          line,
+          "assertions",
+          field.code === "REGEX_INVALID" ? "REGEX_INVALID" : "INVALID_FIELD",
+          { path: field.path, message: field.message },
+        );
       else
         issue(line, "row", e instanceof EvaluationRedesignError ? "INVALID_FIELD" : "INVALID_JSON");
     }

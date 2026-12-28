@@ -323,15 +323,18 @@ describe("HTTP Transport（真实 HTTPS）", () => {
         auth,
         resultPaths: [],
       };
+      const baseInvocation = invocation(fixture.port, {
+        method: "POST",
+        tool: { ...tool, endpoint, httpSpec: spec, httpMethod: "POST", resultPolicy: "content" },
+      });
+      await createHttpExternalToolTransport({ ca: cert }).invoke(baseInvocation);
+      expect(fixture.requests[0]?.req.headers["idempotency-key"]).toBeUndefined();
       const captureEvidence = vi.fn();
-      const response = await createHttpExternalToolTransport({ ca: cert }).invoke(
-        invocation(fixture.port, {
-          method: "POST",
-          captureEvidence,
-          tool: { ...tool, endpoint, httpSpec: spec, httpMethod: "POST", resultPolicy: "content" },
-        }),
-      );
-      const headers = fixture.requests[0]?.req.headers ?? {};
+      const response = await createHttpExternalToolTransport({ ca: cert }).invoke({
+        ...baseInvocation,
+        captureEvidence,
+      });
+      const headers = fixture.requests[1]?.req.headers ?? {};
       const value = auth.kind === "bearer" ? "Bearer " + credential : credential;
       expect(headers[auth.kind === "bearer" ? "authorization" : "x-api-key"] === value).toBe(true);
       expect(response.authMaterial?.includes(value)).toBe(true);

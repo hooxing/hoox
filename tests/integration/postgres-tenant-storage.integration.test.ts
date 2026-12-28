@@ -904,6 +904,7 @@ it("运行角色的受限视图仅有明确授权，其他视图拒绝读取", a
       "admin_cli_playground_principal",
       "parked_scheduled_run_input",
       "playground_acceptance_scope",
+      "runtime_evaluation_local_grader_runs",
       "runtime_external_tool_permit_gate",
     ].sort(),
   );

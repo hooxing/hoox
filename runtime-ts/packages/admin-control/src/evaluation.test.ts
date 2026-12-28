@@ -158,6 +158,31 @@ describe("评测确定性断言", () => {
     });
   });
 
+  it.each([false, true])(
+    "保留每条断言的理由并以明确失败为准（文字通过 %s）",
+    async (textPasses) => {
+      const result = await evaluateCase({
+        testCase: {
+          id: "case",
+          name: "交接检查",
+          inputText: "",
+          attachments: [],
+          assertions: [
+            { kind: "model_score", minimumScore: 0.9 },
+            { kind: "text_contains", value: "收到", negate: !textPasses },
+          ],
+        },
+        evidence: { ...evidence, finalText: "收到" },
+      });
+      expect(result.outcome).toBe(textPasses ? "unknown" : "failed");
+      expect(result.assertionResults).toMatchObject([
+        { outcome: "unknown", reasonCode: "review_unavailable", reason: expect.any(String) },
+        { passed: textPasses, reason: expect.any(String) },
+      ]);
+      expect(result.reason).toBe(result.assertionResults.map(({ reason }) => reason).join("；"));
+    },
+  );
+
   it("检查文本、工具与 Artifact 事实", async () => {
     expect(
       (
@@ -338,10 +363,10 @@ describe("评测确定性断言", () => {
     });
   });
 
-  it("每个模型评分断言独立调用并应用自己的最低分，任何失败均为 UNKNOWN", async () => {
+  it("每个模型评分断言应用自己的最低分，有未达标分数时即使另有超时也判失败", async () => {
     const score = vi.fn(
       async ({ assertionIndex }: Parameters<EvaluationReviewerPort["score"]>[0]) => {
-        if (assertionIndex === 2) throw new Error("timeout");
+        if (assertionIndex === 2) throw new Error("review_deadline");
         return { score: assertionIndex === 0 ? 0.9 : 0.4, passed: false, reason: "评分理由" };
       },
     );
@@ -363,8 +388,12 @@ describe("评测确定性断言", () => {
       reviewerRubric: "准确性",
     });
     expect(score).toHaveBeenCalledTimes(3);
-    expect(result.outcome).toBe("unknown");
-    expect(result.assertionResults.map((item) => item.passed)).toEqual([true, false, false]);
+    expect(result.outcome).toBe("failed");
+    expect(result.assertionResults).toMatchObject([
+      { passed: true, score: 0.9 },
+      { passed: false, score: 0.4 },
+      { outcome: "unknown", reasonCode: "review_deadline" },
+    ]);
   });
   it("评审失败按有限原因码记录，未知异常不泄露原始错误文本", async () => {
     const result = await evaluateCase({

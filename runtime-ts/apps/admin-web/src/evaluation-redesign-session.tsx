@@ -1,6 +1,7 @@
 import type {
   EvaluationBatchCase,
   EvaluationBatchSummary,
+  EvaluationMatrix,
   EvaluationRedesignAssertion,
   EvaluationSuiteDetail,
 } from "@hoox/protocol";
@@ -355,11 +356,10 @@ export function formatPassRate(rate: number | null): string {
   return rate === null ? "—" : `${(rate * 100).toFixed(1)}%`;
 }
 
-export function formatPassRateDelta(delta: number | null): string {
-  if (delta === null) return "—";
-  const pct = delta * 100;
-  if (Math.abs(pct) < 0.05) return "0.0pp";
-  return `${pct > 0 ? "+" : ""}${pct.toFixed(1)}pp`;
+export function formatPassRateDelta(delta: number, t: AdminTranslate): string {
+  const points = delta * 100;
+  const value = Math.abs(points) < 0.05 ? "0.0" : `${points > 0 ? "+" : ""}${points.toFixed(1)}`;
+  return t("evaluationPercentagePoints", value);
 }
 
 export function formatLatencyMs(ms: number | null): string {
@@ -445,18 +445,19 @@ export const outcomeLabels = (
   queued: t("queued"),
   running: t("running"),
   passed: t("passed"),
-  failed: t("failed"),
-  unknown: t("unknown"),
+  failed: t("evaluationOutcomeFailed"),
+  unknown: t("evaluationOutcomeUnknown"),
   cancelled: t("canceled"),
   not_in_batch: t("notIncluded"),
 });
 
 export const changeReasonLabels = (
   t: AdminTranslate = zh,
-): Readonly<Record<"status_change" | "score_drop" | "score_gain" | "coverage_change", string>> => ({
+): Readonly<
+  Record<NonNullable<EvaluationMatrix["rows"][number]["cells"][number]["changeReason"]>, string>
+> => ({
   status_change: t("statusChange"),
-  score_drop: t("scoreDecrease"),
-  score_gain: t("scoreIncrease"),
+  passed_to_unknown: t("evaluationPassedToUnknown"),
   coverage_change: t("coverageChange"),
 });
 

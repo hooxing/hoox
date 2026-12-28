@@ -98,12 +98,23 @@ function createAgentFixture(): AgentDefinitionApiContract {
   } as unknown as AgentDefinitionApiContract;
 }
 
+const matrixBatchSummaries = evaluationRedesignFixtures.matrix.data.columns.map(
+  ({
+    comparedCases: _c,
+    passRateDelta: _d,
+    passedToUnknownCases: _u,
+    suiteVersionDiffers: _v,
+    reviewerConfigDiffers: _r,
+    ...rest
+  }) => rest,
+);
+
 function createRedesignApiFixture(
   overrides: Partial<EvaluationRedesignApiContract> = {},
 ): EvaluationRedesignApiContract {
   const firstCase = evaluationRedesignFixtures.casesVisible.data.items[0];
-  const currentBatchColumn = evaluationRedesignFixtures.matrix.data.columns[1];
-  if (!firstCase || !currentBatchColumn) {
+  const currentBatch = evaluationRedesignFixtures.batch.data;
+  if (!firstCase) {
     throw new Error("评测改版夹具缺少预期样本");
   }
   const suiteSummary = {
@@ -247,18 +258,15 @@ function createRedesignApiFixture(
       estimate: null,
     })),
     launchBatches: vi.fn(async () => ({
-      batchId: currentBatchColumn.batchId,
-      batchIds: [currentBatchColumn.batchId],
-      batches: [currentBatchColumn],
+      batchId: currentBatch.batchId,
+      batchIds: [currentBatch.batchId],
+      batches: [currentBatch],
       missingTools: [],
     })),
     listBatches: vi.fn(async () => ({
-      items: evaluationRedesignFixtures.matrix.data.columns.map(
-        ({ passRateDelta: _d, suiteVersionDiffers: _v, reviewerConfigDiffers: _r, ...rest }) =>
-          rest,
-      ),
+      items: matrixBatchSummaries,
     })),
-    getBatch: vi.fn(async () => currentBatchColumn),
+    getBatch: vi.fn(async () => currentBatch),
     cancelBatch: vi.fn(async () => ({
       batchId: "batch_current",
       cancellation: "requested" as const,
@@ -299,7 +307,9 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
         baselineBatchId:
           query?.baselineBatchId ?? evaluationRedesignFixtures.matrix.data.baselineBatchId,
         columns: evaluationRedesignFixtures.matrix.data.columns.map((col, idx) =>
-          idx === 1 ? { ...col, reviewerConfigDiffers: true } : col,
+          idx === 1
+            ? { ...col, comparedCases: null, passRateDelta: null, reviewerConfigDiffers: true }
+            : col,
         ),
       })),
     });
@@ -331,9 +341,9 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
     expect(root.textContent).toContain("结果矩阵");
     expect(root.textContent).toContain("2 个 Agent 共用");
     expect(root.textContent).toContain("[已脱敏导入用例]");
-    expect(root.textContent).toContain("评分退步");
+    expect(root.textContent).not.toContain("评分退步");
     expect(root.textContent).toContain("0.77");
-    expect(root.textContent).toContain("评审配置与基线不同，评分变化不可直接比较");
+    expect(root.textContent).toContain("评审配置与基线不同");
     // 界面上不得存在脱敏切换开关
     expect(root.textContent).not.toContain("Operator · 脱敏只读");
     expect(root.textContent).not.toContain("切换正文权限");
@@ -1125,14 +1135,7 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
 
   it("Agent 发布确认仅展示最近评测结果作参考，无论通过率或历史版本均可一次确认发布", async () => {
     const agents = createAgentFixture();
-    const api = createRedesignApiFixture({
-      listBatches: vi.fn(async () => ({
-        items: evaluationRedesignFixtures.matrix.data.columns.map(
-          ({ passRateDelta: _d, suiteVersionDiffers: _v, reviewerConfigDiffers: _r, ...rest }) =>
-            rest,
-        ),
-      })),
-    });
+    const api = createRedesignApiFixture();
 
     const view = render(
       <AgentDefinitionsPage
@@ -1400,20 +1403,17 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
   });
 
   it("从 Agent 验证页可通过「全部评测集 ↗」携带上下文跳入评测中心，不默认包含已归档评测集，矩阵可展开只读历史批次", async () => {
-    const firstColumn = evaluationRedesignFixtures.matrix.data.columns[0];
+    const firstColumn = matrixBatchSummaries[0];
     if (!firstColumn) throw new Error("缺少矩阵夹具列");
     const historicBatch = {
       ...firstColumn,
       batchId: "batch_historic_extra",
       createdAt: "2026-11-28T10:00:00.000Z",
     };
-    const firstPageItems = evaluationRedesignFixtures.matrix.data.columns.map(
-      ({ passRateDelta: _d, suiteVersionDiffers: _v, reviewerConfigDiffers: _r, ...rest }) => rest,
-    );
     const listBatches = vi.fn<EvaluationRedesignApiContract["listBatches"]>(async (_id, query) =>
       query?.cursor === "cur_batches_2"
         ? { items: [historicBatch] }
-        : { items: firstPageItems, nextCursor: "cur_batches_2" },
+        : { items: matrixBatchSummaries, nextCursor: "cur_batches_2" },
     );
     const api = createRedesignApiFixture({ listBatches });
     const agents = createAgentFixture();
@@ -1473,14 +1473,7 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
   });
 
   it("评测集列表、结果矩阵、详情抽屉、发起运行页和 Agent 评测/发布弹窗均用可读版本标签展示 Revision 且不把原始 ID 放进主文本", async () => {
-    const api = createRedesignApiFixture({
-      listBatches: vi.fn(async () => ({
-        items: evaluationRedesignFixtures.matrix.data.columns.map(
-          ({ passRateDelta: _d, suiteVersionDiffers: _v, reviewerConfigDiffers: _r, ...rest }) =>
-            rest,
-        ),
-      })),
-    });
+    const api = createRedesignApiFixture();
     const agents = createAgentFixture();
 
     // 1. 评测集列表「最近运行批次」+ 结果矩阵列头/选择器/历史批次 + 结果详情抽屉

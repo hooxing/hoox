@@ -349,7 +349,9 @@ export const evaluationApi = {
     baselineBatchId: batches[1]!.batchId,
     columns: batches.map((batch, i) => ({
       ...batch,
-      passRateDelta: i === 0 ? 1 / 3 : 0,
+      comparedCases: i === 0 ? cases.length : null,
+      passRateDelta: i === 0 ? 1 / 3 : null,
+      passedToUnknownCases: 0,
       suiteVersionDiffers: false,
       reviewerConfigDiffers: false,
     })),

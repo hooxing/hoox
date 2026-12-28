@@ -429,10 +429,10 @@ type Schema_c88023fd79d25423 = {
   batchId: string;
   cancellation: "requested" | "already_requested" | "already_settled";
 };
-type Schema_be9cf8384f735d29 = {
+type Schema_2781a6d97512c49f = {
   baselineBatchId: string | null;
-  columns: Array<Schema_96c9c78d0b7bca7d>;
-  rows: Array<Schema_d6b31871a72a1701 | Schema_3374c4a32897cd95>;
+  columns: Array<Schema_a4804967db49802e>;
+  rows: Array<Schema_94cdef2642158da0 | Schema_afdf6e4d9b431932>;
   nextCursor?: string;
 };
 type Schema_0f65c0a36a59278f = {
@@ -842,7 +842,7 @@ type Schema_ccad6e0f7e4ae9c6 = {
   revisionId: string;
   revisionStatus: "draft" | "published" | "revoked";
 };
-type Schema_96c9c78d0b7bca7d = {
+type Schema_a4804967db49802e = {
   batchId: string;
   target: Schema_ccad6e0f7e4ae9c6;
   createdAt: string;
@@ -861,19 +861,21 @@ type Schema_96c9c78d0b7bca7d = {
   canCancel: boolean;
   waitReason?: { code: "user_run_limit"; limit: number };
   metrics: Schema_8a9d941ee25df29f;
+  comparedCases: number | null;
   passRateDelta: number | null;
+  passedToUnknownCases: number;
   suiteVersionDiffers: boolean;
   reviewerConfigDiffers: boolean;
 };
-type Schema_d6b31871a72a1701 = {
-  cells: Array<Schema_37fe4f88b02cb58c>;
+type Schema_94cdef2642158da0 = {
+  cells: Array<Schema_3d8d4ba0e481a874>;
   sampleRates?: Array<Schema_8ff05102b22523d6>;
   caseId: string;
   name: string;
   imported: false;
 };
-type Schema_3374c4a32897cd95 = {
-  cells: Array<Schema_37fe4f88b02cb58c>;
+type Schema_afdf6e4d9b431932 = {
+  cells: Array<Schema_3d8d4ba0e481a874>;
   sampleRates?: Array<Schema_8ff05102b22523d6>;
   caseId: string;
   imported: true;
@@ -1179,12 +1181,12 @@ type Schema_65a5c1c81555d9cd = {
   samples: number;
   population: number;
 };
-type Schema_37fe4f88b02cb58c = {
+type Schema_3d8d4ba0e481a874 = {
   batchId: string;
   outcome: ("queued" | "running" | "passed" | "failed" | "unknown" | "cancelled") | "not_in_batch";
   score?: number;
   change: "unchanged" | "changed" | "improved" | "regressed";
-  changeReason?: "status_change" | "score_drop" | "score_gain" | "coverage_change";
+  changeReason?: "status_change" | "coverage_change" | "passed_to_unknown";
   canOpenDetail: boolean;
 };
 type Schema_8ff05102b22523d6 = {
@@ -1983,7 +1985,7 @@ export interface Operations {
       sampleGroupId?: string;
       change?: "all" | "changed" | "regressed";
     };
-    response: { version: "v1"; requestId: string; data: Schema_be9cf8384f735d29 };
+    response: { version: "v1"; requestId: string; data: Schema_2781a6d97512c49f };
   };
   getEvaluationBatchCase: {
     path: { suiteId: string; batchId: string; caseId: string };

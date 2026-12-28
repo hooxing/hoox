@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type {
@@ -6,6 +7,7 @@ import type {
   AgentDefinitionDto,
   AgentMetricsRowDto,
   AgentRevisionDto,
+  EvaluationMatrix,
 } from "@hoox/protocol";
 import { createPiModelCatalog } from "@hoox/protocol/pi-model-catalog";
 import { evaluationRedesignFixtures } from "@hoox/protocol/testing";
@@ -532,7 +534,9 @@ async function mockApi(
     );
     if (!batch) throw new Error("The evaluation fixture is missing the draft batch.");
     const {
+      comparedCases: _compared,
       passRateDelta: _delta,
+      passedToUnknownCases: _inconclusive,
       suiteVersionDiffers: _version,
       reviewerConfigDiffers: _config,
       ...batchSummary
@@ -842,91 +846,185 @@ for (const locale of ["zh-CN", "en"] as const) {
     await capture(page, info, "evaluation-repeat-preview", false, locale);
   });
 
-  test(`${locale}: evaluation matrix compares the full sample group`, async ({ page }, info) => {
-    const { data } = await mockApi(page, true, "light");
-    const zh = locale === "zh-CN";
-    await page.addInitScript((value) => localStorage.setItem("hoox.ui-locale", value), locale);
-    const suitePath = "/v1/admin/control/evaluation-suites/suite_locale";
-    data[suitePath] = { ...(data[suitePath] as object), caseCount: 2 };
-    const sampleGroupId = "eval_samples_74dbc223-96fe-4800-afc9-1d21ed3b0e44";
-    const batches = ["passed", "failed", "unknown"].map((outcome, index) => ({
-      ...evaluationRedesignFixtures.batch.data,
-      batchId: `eval_batch_c31e61e6-ccdc-4bff-9a89-887763d2200${index}`,
-      sampleGroupId,
-      suiteId: "suite_locale",
-      target: { definitionId: agent.id, revisionId, revisionStatus: "published" as const },
-      totalCases: 2,
-      passedCases: outcome === "passed" ? 2 : outcome === "failed" ? 1 : 0,
-      failedCases: outcome === "failed" ? 1 : 0,
-      unknownCases: outcome === "unknown" ? 2 : 0,
-      passRate: outcome === "unknown" ? null : outcome === "failed" ? 0.5 : 1,
-    }));
-    data[`${suitePath}/batches`] = { items: batches };
-    const caseNames = zh
-      ? ["核实两个地区同时停运时的跨时区升级与交接流程", "向受承运商延误影响的客户发送状态更新"]
-      : [
-          "Coordinate escalation and handover when an outage affects two regions",
-          "Prepare a customer status update after a regional carrier delay",
-        ];
-    const matrix = {
-      baselineBatchId: batches[0]?.batchId,
-      columns: batches.map((batch) => ({
-        ...batch,
-        passRateDelta: batch.passRate === null ? null : batch.passRate - 1,
-        suiteVersionDiffers: false,
-        reviewerConfigDiffers: false,
-      })),
-      rows: caseNames.map((name, index) => ({
-        caseId: `eval_case_989e7c6a-ed2e-4d95-acf4-3c6b206bb20${index}`,
-        name,
-        imported: false,
-        cells: batches.map(({ batchId }, sample) => ({
-          batchId,
-          outcome: sample === 2 ? "unknown" : index === 0 && sample === 1 ? "failed" : "passed",
-          change: "unchanged",
-          canOpenDetail: true,
+  for (const theme of ["light", "dark"] as const)
+    test(`${locale}: evaluation matrix compares the full sample group in ${theme}`, async ({
+      page,
+    }, info) => {
+      const { data, revisionSummary } = await mockApi(page, true, theme);
+      const zh = locale === "zh-CN";
+      await page.setViewportSize({ width: 1440, height: 1120 });
+      await page.addInitScript((value) => localStorage.setItem("hoox.ui-locale", value), locale);
+      const suitePath = "/v1/admin/control/evaluation-suites/suite_locale";
+      const sampleGroupId = "eval_samples_74dbc223-96fe-4800-afc9-1d21ed3b0e44";
+      const caseNames = zh
+        ? [
+            "核实两个地区同时停运时的跨时区升级与交接流程",
+            "向受承运商延误影响的客户发送状态更新",
+            "核对受影响客户、备用交付路线和新的预计到货时间",
+            "按不同地区的值班时间安排升级并确认交接人",
+            "为合作伙伴汇总尚未确认的交付时间和后续动作",
+          ]
+        : [
+            "Coordinate escalation and handover when an outage affects two regions",
+            "Prepare a customer status update after a regional carrier delay",
+            "Verify affected customers, alternative delivery routes, and revised arrival times",
+            "Escalate to the on-call operator in each region and confirm who owns the handover",
+            "Summarize unresolved delivery estimates and next steps for logistics partners",
+          ];
+      const outcomes = [
+        ["passed", "failed", "unknown"],
+        ["passed", "failed", "passed"],
+        ["failed", "passed", "passed"],
+        ["passed", "passed", "cancelled"],
+        ["passed", "unknown", "running"],
+      ] as const;
+      const batches = [
+        { passedCases: 4, failedCases: 1, unknownCases: 0, cancelledCases: 0, passRate: 0.8 },
+        { passedCases: 2, failedCases: 2, unknownCases: 1, cancelledCases: 0, passRate: 0.5 },
+        { passedCases: 2, failedCases: 0, unknownCases: 1, cancelledCases: 1, passRate: 1 },
+      ].map((counts, index) => ({
+        ...evaluationRedesignFixtures.batch.data,
+        ...counts,
+        batchId: `eval_batch_c31e61e6-ccdc-4bff-9a89-887763d2200${index}`,
+        sampleGroupId,
+        suiteId: "suite_locale",
+        target: { definitionId: agent.id, revisionId, revisionStatus: "published" as const },
+        totalCases: caseNames.length,
+        status: index === 2 ? ("running" as const) : ("completed" as const),
+      }));
+      data[suitePath] = {
+        ...(data[suitePath] as object),
+        caseCount: caseNames.length,
+        ...(zh
+          ? {
+              name: "物流服务升级流程与客户通知评测",
+              description: "检查客服工单从地区值班团队到合作伙伴的升级路径。",
+            }
+          : {}),
+      };
+      if (zh) {
+        const summary = {
+          ...revisionSummary,
+          displayName: "跨区域物流异常复核与客户沟通助手",
+          versionNotes: "更新跨时区升级和客户通知规则。",
+        };
+        const agentPath = "/v1/admin/control/agent-definitions";
+        data[agentPath] = {
+          ...(data[agentPath] as object),
+          items: [{ definition: agent, revision: summary }],
+        };
+        data[`${agentPath}/${agent.id}/revisions`] = { definition: agent, items: [summary] };
+      }
+      data[`${suitePath}/batches`] = { items: batches };
+      const matrix: EvaluationMatrix = {
+        baselineBatchId: batches[0]?.batchId ?? null,
+        columns: batches.map((batch, index) => ({
+          ...batch,
+          comparedCases: [null, 4, 2][index] ?? null,
+          passRateDelta: [null, -0.25, 0.5][index] ?? null,
+          passedToUnknownCases: index === 0 ? 0 : 1,
+          suiteVersionDiffers: false,
+          reviewerConfigDiffers: false,
         })),
-        sampleRates: [
-          {
-            sampleGroupId,
-            selected: 3,
-            passed: index === 0 ? 1 : 2,
-            failed: index === 0 ? 1 : 0,
-            unknown: 1,
-            cancelled: 0,
-            pending: 0,
-            passRate: index === 0 ? 0.5 : 1,
-          },
-        ],
-      })),
-    };
-    data[`${suitePath}/matrix`] = matrix;
-    await page.goto("/admin/evaluations/suite_locale");
-    await page.getByRole("button", { name: zh ? /历史批次/ : /Past batches/ }).click();
-    const requestedGroup = page.waitForRequest((request) => {
-      const url = new URL(request.url());
-      return (
-        url.pathname.endsWith("/matrix") && url.searchParams.get("sampleGroupId") === sampleGroupId
+        rows: outcomes.map((results, index) => {
+          const name = caseNames[index];
+          assert.ok(name);
+          const passed = results.filter((outcome) => outcome === "passed").length;
+          const failed = results.filter((outcome) => outcome === "failed").length;
+          return {
+            caseId: `eval_case_989e7c6a-ed2e-4d95-acf4-3c6b206bb20${index}`,
+            name,
+            imported: false,
+            cells: results.map((outcome, sample) => {
+              const batch = batches[sample];
+              assert.ok(batch);
+              const baseline = results[0];
+              const lostJudgment = baseline === "passed" && outcome === "unknown";
+              return {
+                batchId: batch.batchId,
+                outcome,
+                change:
+                  outcome === baseline
+                    ? "unchanged"
+                    : outcome === "failed"
+                      ? "regressed"
+                      : outcome === "passed"
+                        ? "improved"
+                        : "changed",
+                ...(outcome === baseline
+                  ? {}
+                  : { changeReason: lostJudgment ? "passed_to_unknown" : "status_change" }),
+                ...(outcome === "passed" || outcome === "failed"
+                  ? { score: outcome === "failed" ? 0.41 : sample === 0 ? 0.98 : 0.76 }
+                  : {}),
+                canOpenDetail: true,
+              };
+            }),
+            sampleRates: [
+              {
+                sampleGroupId,
+                selected: results.length,
+                passed,
+                failed,
+                unknown: results.filter((outcome) => outcome === "unknown").length,
+                cancelled: results.filter((outcome) => outcome === "cancelled").length,
+                pending: results.filter((outcome) => outcome === "running").length,
+                passRate: passed / (passed + failed),
+              },
+            ],
+          };
+        }),
+      };
+      data[`${suitePath}/matrix`] = matrix;
+      await page.goto("/admin/evaluations/suite_locale");
+      await page.getByRole("button", { name: zh ? /历史批次/ : /Past batches/ }).click();
+      const requestedGroup = page.waitForRequest((request) => {
+        const url = new URL(request.url());
+        return (
+          url.pathname.endsWith("/matrix") &&
+          url.searchParams.get("sampleGroupId") === sampleGroupId
+        );
+      });
+      await page
+        .getByRole("button", { name: zh ? "比较重复采样" : "Compare samples" })
+        .first()
+        .click();
+      await requestedGroup;
+      await page.getByRole("button", { name: zh ? "收起历史批次" : "Hide past batches" }).click();
+      const comparisons = page.locator(".eval-matrix-col-head");
+      await expect(comparisons.nth(1)).toContainText(zh ? "共同比较 4 题" : "Cases compared: 4");
+      await expect(comparisons.nth(1)).toContainText(
+        zh ? "-25.0 个百分点" : "-25.0 percentage points",
       );
+      await expect(comparisons.nth(1)).toContainText(
+        zh ? "通过 → 无法判定（1 题）" : "Passed → inconclusive (1)",
+      );
+      const row = page.getByRole("row").filter({ hasText: caseNames[0] });
+      await expect(row).toContainText(
+        zh ? "通过 1 · 失败 1 · 无法判定 1" : "Passed 1 · Failed 1 · Inconclusive 1",
+      );
+      await expect(page.locator(".eval-matrix-table tbody")).not.toContainText(
+        zh
+          ? /(?:通过|失败|无法判定|已取消|待判定) 0/
+          : /(?:Passed|Failed|Inconclusive|Canceled|Pending) 0/,
+      );
+      await expect(page.getByRole("row").filter({ hasText: caseNames[3] })).toContainText(
+        zh ? "已取消 1" : "Canceled 1",
+      );
+      await expect(page.getByRole("row").filter({ hasText: caseNames[4] })).toContainText(
+        zh ? "待判定 1" : "Pending 1",
+      );
+      const lost = row
+        .getByRole("cell")
+        .filter({ hasText: zh ? "通过 → 无法判定" : "Passed → inconclusive" });
+      await expect(lost).toBeVisible();
+      await expect(lost).not.toContainText(zh ? "退步" : "Regressed");
+      await expect(page.getByRole("row").filter({ hasText: caseNames[1] })).toContainText("0.76");
+      await expect(page.locator(".platform-content")).not.toContainText(
+        /eval_(?:batch|case|samples)_|agent_locale|revision_locale/,
+      );
+      await capture(page, info, `evaluation-sample-matrix-${theme}`, true, locale);
     });
-    await page
-      .getByRole("button", { name: zh ? "比较重复采样" : "Compare samples" })
-      .first()
-      .click();
-    await requestedGroup;
-    await expect(
-      page.getByText(zh ? /采样通过率 50.*2\/3/ : /Sample pass rate 50.*2\/3/),
-    ).toBeVisible();
-    const inconclusive = page.locator(".eval-matrix-col-head").filter({
-      hasText: zh ? "2 条无法判定" : "Inconclusive: 2",
-    });
-    await expect(inconclusive.locator(".eval-col-rate")).toHaveText("—");
-    await expect(inconclusive).toContainText(zh ? "已完成" : "Completed");
-    await expect(page.locator(".platform-content")).not.toContainText(
-      /eval_(?:batch|case|samples)_|agent_locale|revision_locale/,
-    );
-    await capture(page, info, "evaluation-sample-matrix", true, locale);
-  });
 
   for (const theme of ["light", "dark"] as const)
     test(`${locale}: evaluation cases stay readable with long names in ${theme}`, async ({

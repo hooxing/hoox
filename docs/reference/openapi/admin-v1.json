@@ -5442,7 +5442,7 @@
                       "type": "string"
                     },
                     "data": {
-                      "$ref": "#/components/schemas/Schema_be9cf8384f735d29"
+                      "$ref": "#/components/schemas/Schema_2781a6d97512c49f"
                     }
                   }
                 }
@@ -13609,7 +13609,7 @@
           }
         }
       },
-      "Schema_96c9c78d0b7bca7d": {
+      "Schema_a4804967db49802e": {
         "additionalProperties": false,
         "type": "object",
         "required": [
@@ -13628,7 +13628,9 @@
           "cancelledCases",
           "canCancel",
           "metrics",
+          "comparedCases",
           "passRateDelta",
+          "passedToUnknownCases",
           "suiteVersionDiffers",
           "reviewerConfigDiffers"
         ],
@@ -13756,6 +13758,18 @@
           "metrics": {
             "$ref": "#/components/schemas/Schema_8a9d941ee25df29f"
           },
+          "comparedCases": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "passRateDelta": {
             "anyOf": [
               {
@@ -13768,6 +13782,11 @@
               }
             ]
           },
+          "passedToUnknownCases": {
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
           "suiteVersionDiffers": {
             "type": "boolean"
           },
@@ -13776,7 +13795,7 @@
           }
         }
       },
-      "Schema_37fe4f88b02cb58c": {
+      "Schema_3d8d4ba0e481a874": {
         "additionalProperties": false,
         "type": "object",
         "required": ["batchId", "outcome", "change", "canOpenDetail"],
@@ -13855,15 +13874,11 @@
                 "type": "string"
               },
               {
-                "const": "score_drop",
-                "type": "string"
-              },
-              {
-                "const": "score_gain",
-                "type": "string"
-              },
-              {
                 "const": "coverage_change",
+                "type": "string"
+              },
+              {
+                "const": "passed_to_unknown",
                 "type": "string"
               }
             ]
@@ -13937,7 +13952,7 @@
           }
         }
       },
-      "Schema_d6b31871a72a1701": {
+      "Schema_94cdef2642158da0": {
         "additionalProperties": false,
         "type": "object",
         "required": ["cells", "caseId", "name", "imported"],
@@ -13947,7 +13962,7 @@
             "maxItems": 6,
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/Schema_37fe4f88b02cb58c"
+              "$ref": "#/components/schemas/Schema_3d8d4ba0e481a874"
             }
           },
           "sampleRates": {
@@ -13974,7 +13989,7 @@
           }
         }
       },
-      "Schema_3374c4a32897cd95": {
+      "Schema_afdf6e4d9b431932": {
         "additionalProperties": false,
         "type": "object",
         "required": ["cells", "caseId", "imported", "name"],
@@ -13984,7 +13999,7 @@
             "maxItems": 6,
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/Schema_37fe4f88b02cb58c"
+              "$ref": "#/components/schemas/Schema_3d8d4ba0e481a874"
             }
           },
           "sampleRates": {
@@ -14010,7 +14025,7 @@
           }
         }
       },
-      "Schema_be9cf8384f735d29": {
+      "Schema_2781a6d97512c49f": {
         "additionalProperties": false,
         "type": "object",
         "required": ["baselineBatchId", "columns", "rows"],
@@ -14032,7 +14047,7 @@
             "maxItems": 6,
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/Schema_96c9c78d0b7bca7d"
+              "$ref": "#/components/schemas/Schema_a4804967db49802e"
             }
           },
           "rows": {
@@ -14041,10 +14056,10 @@
             "items": {
               "anyOf": [
                 {
-                  "$ref": "#/components/schemas/Schema_d6b31871a72a1701"
+                  "$ref": "#/components/schemas/Schema_94cdef2642158da0"
                 },
                 {
-                  "$ref": "#/components/schemas/Schema_3374c4a32897cd95"
+                  "$ref": "#/components/schemas/Schema_afdf6e4d9b431932"
                 }
               ]
             }

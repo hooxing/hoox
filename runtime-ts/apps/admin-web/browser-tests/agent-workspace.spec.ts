@@ -448,7 +448,7 @@ test("Agent 卡片列表、共用顶栏、左配置右试跑自动存草稿续�
   await page.setViewportSize({ width: 1280, height: 800 });
   await gwCard.click();
   await expect(page.locator(".agent-workspace-bar")).toBeVisible();
-  await expect(page.getByRole("tab")).toHaveText(["配置", "评测", "发布与交付"]);
+  await expect(page.getByRole("tab")).toHaveText(["配置", "评测", "运行记录", "发布与交付"]);
   await expect(
     page.locator(".agent-workspace-bar").getByRole("button", { name: "保存", exact: true }),
   ).toBeInViewport();
@@ -536,6 +536,7 @@ test("Agent 卡片列表、共用顶栏、左配置右试跑自动存草稿续�
   await expect(page.getByRole("tab")).toHaveText([
     "Configuration",
     "Evaluations",
+    "Runs",
     "Publish & deliver",
   ]);
 

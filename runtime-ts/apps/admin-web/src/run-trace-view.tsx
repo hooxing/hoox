@@ -1,4 +1,5 @@
 import { AssistantMarkdown } from "@hoox/chat-ui/markdown";
+import { UNTRUSTED_TOOL_RESULT_NOTICE } from "@hoox/protocol";
 import { Checkbox, Input, Select } from "antd";
 import {
   type KeyboardEvent,
@@ -37,6 +38,14 @@ function compact(value: unknown): string {
   }
   return JSON.stringify(value);
 }
+
+// 工具结果开头给模型看的不可信提示会把结果挤出单行预览。
+const UNTRUSTED_WEB_FIELDS = /^\{"trusted":false,"notice":"(?:\\.|[^"\\])*",?/u;
+
+const resultPreview = (value: unknown) =>
+  compact(value)
+    .replace(`${UNTRUSTED_TOOL_RESULT_NOTICE}\n`, "")
+    .replace(UNTRUSTED_WEB_FIELDS, "{");
 
 function Chip({ step }: { readonly step: TraceStep }) {
   const { t } = useAdminCopy();
@@ -431,7 +440,7 @@ function RowBody({ step }: { readonly step: TraceStep }) {
             {oneLine(operationDetail(step.errorMessage ?? "", step.errorCode, t))}
           </span>
         ) : (
-          oneLine(compact(step.result))
+          oneLine(resultPreview(step.result))
         )}
       </code>
     );

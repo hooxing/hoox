@@ -1,6 +1,7 @@
 import { copyFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { expect, type Page, type TestInfo, test } from "@playwright/test";
+import { agentDetailMock } from "./agent-detail-mock.js";
 import { chooseLanguage, chooseTheme, clickSelectOption } from "./header-controls.js";
 
 const SESSION_KEY = "hoox.admin-session.v1";
@@ -27,7 +28,7 @@ function envelope<T>(data: T) {
   return { version: "v1", requestId: "req_demo", data };
 }
 
-test("运行筛查管理后台全流程（运行记录过滤、证据抽屉、筛查批次与配置抽屉、中英与日夜间）", async ({
+test("运行记录与筛查全流程（Agent 页签过滤、证据抽屉、筛查批次与设置页、中英与日夜间）", async ({
   page,
 }, info) => {
   await page.addInitScript(
@@ -468,10 +469,16 @@ test("运行筛查管理后台全流程（运行记录过滤、证据抽屉、�
               },
             ],
             skillOptions: [],
+            canManage: true,
+            builtinToolLimit: [],
+            pinnedModelOptions: [],
+            externalToolOptions: [],
           }),
         ),
       });
     }
+    const agent = agentDetailMock(path, "agent_dispatch", "华东单车调度助手", 14);
+    if (agent) return route.fulfill({ json: envelope(agent) });
     if (path === "/v1/admin/control/runs" && method === "POST") {
       const body = route.request().postDataJSON() as {
         tenantId?: string;
@@ -696,47 +703,44 @@ test("运行筛查管理后台全流程（运行记录过滤、证据抽屉、�
     });
   });
 
-  async function assertActionsNotClipped(page: Page): Promise<void> {
-    const metrics = await page.evaluate(() => {
-      const wrap = document.querySelector<HTMLElement>(".run-table-wrap");
-      const cell = document.querySelector<HTMLElement>(".run-table-actions");
-      const buttons = Array.from(
-        document.querySelectorAll<HTMLElement>(
-          ".run-table tbody tr:first-child .run-table-actions button",
-        ),
-      );
-      if (!wrap || !cell || buttons.length === 0) return null;
-      const wrapRect = wrap.getBoundingClientRect();
-      const cellRect = cell.getBoundingClientRect();
-      const maxButtonRight = Math.max(...buttons.map((b) => b.getBoundingClientRect().right));
-      return {
-        wrapScrollWidth: wrap.scrollWidth,
-        wrapClientWidth: wrap.clientWidth,
-        wrapRight: wrapRect.right,
-        cellRight: cellRect.right,
-        maxButtonRight,
-        buttonCount: buttons.length,
-      };
-    });
-    expect(metrics).not.toBeNull();
-    if (!metrics) return;
-    expect(metrics.buttonCount).toBeGreaterThanOrEqual(3);
-    expect(metrics.maxButtonRight).toBeLessThanOrEqual(metrics.wrapRight + 1);
-    expect(metrics.cellRight).toBeLessThanOrEqual(metrics.wrapRight + 1);
+  async function assertRowsNotClipped(page: Page): Promise<void> {
+    await expect
+      .poll(() =>
+        page.evaluate(() => {
+          const wrap = document.querySelector<HTMLElement>(".runs-table-wrap");
+          const open = wrap?.querySelector<HTMLElement>("tbody .runs-cell-open button");
+          if (!wrap || !open) return 999;
+          return Math.max(
+            wrap.scrollWidth - wrap.clientWidth,
+            open.getBoundingClientRect().right - wrap.getBoundingClientRect().right,
+          );
+        }),
+      )
+      .toBeLessThanOrEqual(1);
   }
 
-  // 1. 中文·日间：运行记录页（1440px 与 1280px 均完整展示操作列无截断）
-  await page.goto("/admin/runs");
-  await expect(page.locator("table").getByText("华东单车调度助手").first()).toBeVisible();
+  async function pickOption(label: string, option: string) {
+    await page.getByRole("combobox", { name: label }).click();
+    await page
+      .locator(".admin-dropdown-popover:visible")
+      .getByRole("option", { name: option })
+      .click();
+  }
+
+  // 1. 中文·日间：Agent 的运行记录页签（各宽度下行尾按钮都不被截断）。
+  // 带 Agent 的旧列表网址转到这里。
+  await page.goto("/admin/runs?agentDefinitionId=agent_dispatch");
+  await expect(page).toHaveURL(/\/agent-definitions\/agent_dispatch\?tab=runs$/u);
+  const table = page.locator(".runs-table");
+  await expect(table.getByText(runsData[0].userInput)).toBeVisible();
   // 成员在别人的团队对话里发起时，同时标出对话创建者。
   await expect(
-    page
-      .locator("table .run-meta-line")
+    table
+      .locator(".runs-sub span")
       .filter({ hasText: "对话创建者" })
-      .filter({ hasText: "zhou.yutong@qingqi.invalid" })
-      .first(),
+      .filter({ hasText: "zhou.yutong@qingqi.invalid" }),
   ).toBeVisible();
-  await expect(page.locator("table").getByText("工具参数不合理").first()).toBeVisible();
+  await expect(table.getByText("工具参数不合理").first()).toBeVisible();
   const screeningRequest = page.waitForRequest(
     (request) =>
       new URL(request.url()).pathname.endsWith("/v1/admin/control/runs") &&
@@ -744,64 +748,61 @@ test("运行筛查管理后台全流程（运行记录过滤、证据抽屉、�
       request.postDataJSON().screeningCategory === "has_issue",
   );
   await page.getByRole("button", { name: "全部有问题", exact: true }).click();
-  expect((await screeningRequest).postDataJSON()).not.toHaveProperty("tenantId");
-  await expect(
-    page
-      .locator("table")
-      .getByText("浦东世纪大道站 4 号口昨天晚高峰淤积告警复盘", { exact: false }),
-  ).toBeVisible();
-  await expect(page.locator("table").getByText("工具参数不合理").first()).toBeVisible();
-  await expect(page.locator("table").getByText("陆家嘴金融城片区", { exact: false })).toHaveCount(
-    0,
-  );
+  const screeningQuery = (await screeningRequest).postDataJSON();
+  expect(screeningQuery).toMatchObject({ agentDefinitionId: "agent_dispatch" });
+  expect(screeningQuery).not.toHaveProperty("tenantId");
+  await expect(table.getByText("浦东世纪大道站 4 号口", { exact: false })).toBeVisible();
+  await expect(table.getByText("陆家嘴金融城片区", { exact: false })).toHaveCount(0);
   await page.getByRole("button", { name: /更多筛选/ }).click();
-  await expect(page.getByRole("combobox", { name: "空间", exact: true })).toHaveValue("");
+  await expect(page.locator(".runs-filter-workspace")).toContainText("全部空间");
   await saveScreenshot(page, info, "admin-zh-CN-runs-all-workspaces-classified.png");
-  await page.getByRole("button", { name: /收起筛选/ }).click();
   await page.getByRole("button", { name: "全部记录", exact: true }).click();
-  await expect(page.locator("table").getByText("陆家嘴金融城片区", { exact: false })).toBeVisible();
+  await expect(table.getByText("陆家嘴金融城片区", { exact: false })).toBeVisible();
   const metricRequest = page.waitForRequest(
     (request) =>
       new URL(request.url()).pathname.endsWith("/v1/admin/control/runs") &&
       request.method() === "POST" &&
       request.postDataJSON().screeningMetric === "incomplete",
   );
-  await page.getByRole("combobox", { name: "全部质量指标" }).selectOption("incomplete");
+  await pickOption("全部质量指标", "没完成");
   expect((await metricRequest).postDataJSON()).toMatchObject({ screeningMetric: "incomplete" });
   await page.getByRole("button", { name: "全部记录", exact: true }).click();
-  await assertActionsNotClipped(page);
-  await saveScreenshot(page, info, "01-runs-zh-1440.png", false);
+  await page.getByRole("button", { name: /收起筛选/ }).click();
+  await assertRowsNotClipped(page);
+  await saveScreenshot(page, info, "01-runs-zh-1440.png");
 
-  await page.setViewportSize({ width: 1280, height: 900 });
-  await assertActionsNotClipped(page);
-  await saveScreenshot(page, info, "01b-runs-zh-1280.png", false);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await assertRowsNotClipped(page);
+  await saveScreenshot(page, info, "01b-runs-zh-1280.png");
 
-  // 切换英文：检查 1440px、1280px 与 1024px 窄屏均无操作列截断
   await page.setViewportSize({ width: 1440, height: 960 });
   await chooseLanguage(page, "English");
-  await expect(page.locator("table").getByText("Invalid tool parameters").first()).toBeVisible();
-  await assertActionsNotClipped(page);
-  await saveScreenshot(page, info, "01c-runs-en-1440.png", false);
+  await expect(table.getByText("Invalid tool parameters").first()).toBeVisible();
+  await assertRowsNotClipped(page);
+  await saveScreenshot(page, info, "01c-runs-en-1440.png");
 
-  await page.setViewportSize({ width: 1280, height: 900 });
-  await assertActionsNotClipped(page);
-  await saveScreenshot(page, info, "01d-runs-en-1280.png", false);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await assertRowsNotClipped(page);
+  await saveScreenshot(page, info, "01d-runs-en-1280.png");
 
   await page.setViewportSize({ width: 1024, height: 840 });
-  await assertActionsNotClipped(page);
+  await assertRowsNotClipped(page);
 
   await page.setViewportSize({ width: 1440, height: 960 });
   await chooseLanguage(page, "中文");
-  await expect(page.locator("table").getByText("工具参数不合理").first()).toBeVisible();
+  await expect(table.getByText("工具参数不合理").first()).toBeVisible();
 
-  // 2. 中文·日间：打开证据与人工改类抽屉
-  await page.getByRole("button", { name: "定位证据" }).first().click();
+  // 2. 中文·日间：点问题标记打开证据与人工改类抽屉
+  await table.locator(".screening-pill.is-action").first().click();
   await expect(page.getByText("问题起点")).toBeVisible();
-  await saveScreenshot(page, info, "02-evidence-drawer-zh-light.png", false);
+  await saveScreenshot(page, info, "02-evidence-drawer-zh-light.png");
   await page.keyboard.press("Escape");
 
-  // 3. 中文·日间：评测 → 运行筛查批次详情页（KPI + 分类分布 + 原因与证据）
+  // 3. 中文·日间：旧批次网址转到所属 Agent 里的批次详情页（KPI + 分类分布 + 原因与证据）
   await page.goto("/admin/evaluations/screening/tenant_east_ops/batch_dec_peak");
+  await expect(page).toHaveURL(
+    /\/agent-definitions\/agent_dispatch\?tab=runs&screen=1&batch=batch_dec_peak&batchSpace=tenant_east_ops$/u,
+  );
   await expect(page.getByText("问题分类分布")).toBeVisible();
   await expect(page.getByText("所属空间：华东单车运营空间")).toBeVisible();
   await expect(page.getByText("已达到 Decision API 配额", { exact: false })).toBeVisible();
@@ -816,14 +817,14 @@ test("运行筛查管理后台全流程（运行记录过滤、证据抽屉、�
   await expect(
     page.getByRole("dialog").getByText("供应商 HTTP 429", { exact: false }),
   ).toBeVisible();
-  await saveScreenshot(page, info, "admin-zh-CN-run-screening-provider-error.png", false);
+  await saveScreenshot(page, info, "admin-zh-CN-run-screening-provider-error.png");
 
-  // 4. 切换为英文·日间：筛查配置抽屉（Gemini API Key 外发提示 + 全量筛查开关与费用估算）
-  await page.goto("/admin/evaluations/screening");
+  // 4. 英文·日间：「平台管理」里的筛查设置（Gemini API Key 外发提示 + 全量筛查开关与费用估算）
+  await page.goto("/admin/run-screening");
   await chooseLanguage(page, "English");
-  await expect(page.getByRole("heading", { name: "Run screening" })).toBeVisible();
-  await page.getByRole("button", { name: "Screening settings" }).click();
-  await expect(page.getByText(/Shared across all workspaces/)).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Run screening settings" })).toBeVisible();
+  await expect(page.getByText("One setting for the whole platform")).toBeVisible();
+  await page.getByRole("button", { name: "Set per Agent" }).click();
   const fullContextRadio = page.getByRole("radio", { name: "Full context" });
   await fullContextRadio.check();
   await expect(fullContextRadio).toBeChecked();
@@ -835,9 +836,10 @@ test("运行筛查管理后台全流程（运行记录过滤、证据抽屉、�
   });
   await filesSwitch.click();
   await expect(filesSwitch).toBeChecked();
-  await saveScreenshot(page, info, "04-settings-en-light.png", false);
-  await page.keyboard.press("Escape");
+  await saveScreenshot(page, info, "04-settings-en-light.png", true);
 
+  // 质量趋势锁定当前 Agent。
+  await page.goto("/admin/agent-definitions/agent_dispatch?tab=runs&screen=1");
   await page.getByText("Quality trends", { exact: true }).click();
   await expect(
     page.getByRole("columnheader", { name: "Completion rate", exact: true }),
@@ -876,7 +878,7 @@ test("运行筛查管理后台全流程（运行记录过滤、证据抽屉、�
   await expect(
     page.getByRole("dialog").getByText("Provider HTTP 429", { exact: false }),
   ).toBeVisible();
-  await saveScreenshot(page, info, "admin-en-run-screening-provider-error.png", false);
+  await saveScreenshot(page, info, "admin-en-run-screening-provider-error.png");
 });
 
 test("发起筛查对话框：0 匹配说明（长空间名 1440/390 中英文）与单选 Agent 后直接切 24 小时", async ({
@@ -1017,9 +1019,15 @@ test("发起筛查对话框：0 匹配说明（长空间名 1440/390 中英文�
             },
           ],
           skillOptions: [],
+          canManage: true,
+          builtinToolLimit: [],
+          pinnedModelOptions: [],
+          externalToolOptions: [],
         }),
       });
     }
+    const agent = agentDetailMock(path, "agent_default", "Hoox 默认助手", 1);
+    if (agent) return route.fulfill({ json: envelope(agent) });
     if (path === "/v1/admin/control/run-screenings/settings") {
       return route.fulfill({
         json: envelope({
@@ -1143,9 +1151,11 @@ test("发起筛查对话框：0 匹配说明（长空间名 1440/390 中英文�
 
   // 1440px 中文：长空间名 + 0 匹配说明
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/admin/evaluations/screening");
+  await page.goto("/admin/agent-definitions/agent_default?tab=runs&screen=1");
   await page.getByRole("button", { name: "发起筛查" }).click();
   const dialog = page.getByRole("dialog");
+  // 从 Agent 里发起时预选它。
+  await expect(dialog.locator(".ant-select").last()).toContainText("Hoox 默认助手");
   await expect(dialog.locator(".ant-select").first()).toContainText("全部空间");
   await pickWorkspace(longWorkspaceName);
   await expect(dialog.getByRole("status")).toContainText("不含试跑与评测");
@@ -1184,7 +1194,7 @@ test("发起筛查对话框：0 匹配说明（长空间名 1440/390 中英文�
   await dialog.getByRole("status").scrollIntoViewIfNeeded();
   await saveScreenshot(page, info, "launch-zero-en-390-bottom.png");
 
-  // F-06 回归：选完单个 Agent 后下拉立即收起，紧接着点击「最近 24 小时」不会误选其他 Agent
+  // F-06 回归：加选一个 Agent 后下拉立即收起，紧接着点击「最近 24 小时」不会误选其他 Agent
   await page.setViewportSize({ width: 1440, height: 900 });
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await expect(dialog).toBeHidden();
@@ -1200,7 +1210,7 @@ test("发起筛查对话框：0 匹配说明（长空间名 1440/390 中英文�
   await dialog.getByRole("button", { name: "开始筛查" }).click();
 
   await expect.poll(() => launchedScope).toBeDefined();
-  expect(launchedScope?.agentDefinitionIds).toEqual(["agent_doc"]);
+  expect(launchedScope?.agentDefinitionIds).toEqual(["agent_default", "agent_doc"]);
   const hours =
     (Date.parse(String(launchedScope?.createdTo)) -
       Date.parse(String(launchedScope?.createdFrom))) /
@@ -1276,6 +1286,22 @@ test("跨空间筛查界面在 1440 与 390 宽度下用长名称可读", async 
           { tenantId: "tenant_person", displayName: personalName, kind: "personal" },
         ],
       });
+    const agent = agentDetailMock(path, "agent_long", "调运助手", 1);
+    if (agent) return data(agent);
+    if (path === "/v1/admin/control/agent-definitions")
+      return data({
+        items: [
+          {
+            definition: { id: "agent_long", status: "published", currentRevisionId: "rev_1" },
+            revision: { id: "rev_1", revision: 1, displayName: "调运助手", status: "published" },
+          },
+        ],
+        skillOptions: [],
+        canManage: true,
+        builtinToolLimit: [],
+        pinnedModelOptions: [],
+        externalToolOptions: [],
+      });
     if (path.endsWith("/run-screenings/settings"))
       return data({
         credentialConfigured: true,
@@ -1338,8 +1364,11 @@ test("跨空间筛查界面在 1440 与 390 宽度下用长名称可读", async 
 
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: width === 390 ? 844 : 960 });
-    await page.goto("/admin/evaluations/screening");
-    await expect(page.getByRole("button", { name: "查看结果" }).first()).toBeVisible();
+    await page.goto("/admin/agent-definitions/agent_long?tab=runs&screen=1");
+    const toggle = page.getByRole("button", { name: /^展开或收起批次/u }).first();
+    await toggle.click();
+    await expect(page.getByRole("button", { name: "查看结果" })).toBeVisible();
+    await expect(page.getByText("检出问题的运行", { exact: false })).toBeVisible();
     await assertNoPageOverflow();
     await saveScreenshot(page, info, `one-key-list-${width}.png`, true);
 
@@ -1375,10 +1404,12 @@ test("跨空间筛查界面在 1440 与 390 宽度下用长名称可读", async 
     await dialog.getByRole("button", { name: "取消" }).click();
     await expect(dialog).toBeHidden();
 
-    await page.getByRole("button", { name: "筛查配置" }).click();
-    await expect(dialog.getByText("所有空间共用此密钥", { exact: false })).toBeVisible();
+    await page.getByRole("button", { name: /设置在平台管理/u }).click();
+    await expect(page).toHaveURL(/\/admin\/run-screening$/u);
+    await expect(page.getByText("所有空间共用此密钥", { exact: false })).toBeVisible();
+    await assertNoPageOverflow();
     await saveScreenshot(page, info, `one-key-settings-${width}.png`);
-    await dialog.getByText("只覆盖升级前已开启的空间", { exact: false }).scrollIntoViewIfNeeded();
+    await page.getByText("只覆盖升级前已开启的空间", { exact: false }).scrollIntoViewIfNeeded();
     await saveScreenshot(page, info, `one-key-settings-auto-${width}.png`);
 
     await page.goto("/admin/evaluations/screening/groups/group_long");
@@ -1388,8 +1419,12 @@ test("跨空间筛查界面在 1440 与 390 宽度下用长名称可读", async 
   }
 
   await chooseLanguage(page, "English");
-  await page.goto("/admin/evaluations/screening");
-  await expect(page.getByRole("button", { name: "View results" }).first()).toBeVisible();
+  await page.goto("/admin/agent-definitions/agent_long?tab=runs&screen=1");
+  await page
+    .getByRole("button", { name: /^Show or hide batch/u })
+    .first()
+    .click();
+  await expect(page.getByRole("button", { name: "View results" })).toBeVisible();
   await assertNoPageOverflow();
   await saveScreenshot(page, info, "one-key-list-en-390.png", true);
   await page.getByRole("button", { name: "Start screening" }).click();

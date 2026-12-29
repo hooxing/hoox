@@ -70,7 +70,7 @@ unset HOOX_PASTED_TOKEN
 
 个人空间工作流凭据可用 `hoox screening preview` 和 `hoox screening start` 预览和发起本空间的筛查，并查询状态、结果与趋势。每次最多 50 条，须填写不超过 50 的 `limit` 或提供不超过 50 个 `runIds`。`selection` 可省略或设为 `suspect`、`recent`、`random`。筛查只接受已进入终态的普通运行和公开 API 运行（`normal`、`api`），试跑和评测记录不可筛查。指定 `runIds` 含当前凭据有权读取的试跑或评测运行时，`preview` 在 `data.excludedRuns` 列出因 `unsupported_origin` 被排除的运行并附带 `hint`，`start` 返回 `400` 及 `UNSUPPORTED_RUN_ORIGIN` 字段错误；当前凭据无权读取的运行按不存在处理。
 
-试跑和评测产出的文件可在后台「运行记录」打开对应 Run，在「产物」中下载。要从命令行下载，运行 `hoox login` 并勾选「下载本人个人空间里试跑和评测交付的文件」。既有凭据续期时保留原权限。授权只覆盖本人个人空间的试跑和评测交付，不含真实用户对话中的文件。
+试跑和评测产出的文件可在后台对应 Agent 的「运行记录」页签打开该 Run，在「产物」中下载。要从命令行下载，运行 `hoox login` 并勾选「下载本人个人空间里试跑和评测交付的文件」。既有凭据续期时保留原权限。授权只覆盖本人个人空间的试跑和评测交付，不含真实用户对话中的文件。
 
 用 `hoox runs artifacts <tenantId> <runId>` 查看已发布文件的 ID、文件名和字节数。用 `hoox runs download <tenantId> <runId> <artifactId> -o <file>` 下载指定文件。两个操作均记录审计。CLI 校验完整文件的大小和 SHA-256 摘要后原子落盘，拒绝覆盖已有文件。
 

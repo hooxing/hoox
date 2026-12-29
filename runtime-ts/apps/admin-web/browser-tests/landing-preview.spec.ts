@@ -6,7 +6,7 @@ const cases = [
     // 600px 以下的演示收起版本历史，这里取仍显示它的窄屏宽度。
     width: 700,
     height: 844,
-    tabs: ["配置", "评测", "发布与交付"],
+    tabs: ["配置", "评测", "运行记录", "发布与交付"],
     liveVersion: "第 3 版线上",
     liveDelivery: "使用中",
     apiTitle: "月度复盘",
@@ -20,7 +20,7 @@ const cases = [
     locale: "en",
     width: 1440,
     height: 900,
-    tabs: ["Configuration", "Evaluations", "Publish & deliver"],
+    tabs: ["Configuration", "Evaluations", "Runs", "Publish & deliver"],
     liveVersion: "Version 3live",
     liveDelivery: "In use",
     apiTitle: "Monthly review",
@@ -57,7 +57,10 @@ for (const copy of cases) {
     await expect(page.locator("#preview-notice")).toHaveText(copy.offlineNotice);
 
     await tabs.nth(2).click();
-    await expect(tabs.nth(2)).toHaveAttribute("aria-selected", "true");
+    await expect(page.locator(".runs-table tbody tr").first()).toBeVisible();
+
+    await tabs.nth(3).click();
+    await expect(tabs.nth(3)).toHaveAttribute("aria-selected", "true");
     await expect(page.getByText(copy.liveDelivery, { exact: true })).toBeVisible();
     await expect(page.getByText("https://app.rideops.example/", { exact: true })).toBeVisible();
     const apiExample = page.locator(".agent-delivery-example");
@@ -68,8 +71,8 @@ for (const copy of cases) {
     await page.getByRole("button", { name: copy.evaluation, exact: true }).click();
     await expect(tabs.nth(1)).toHaveAttribute("aria-selected", "true");
 
-    await tabs.nth(2).click();
-    await expect(tabs.nth(2)).toHaveAttribute("aria-selected", "true");
+    await tabs.nth(3).click();
+    await expect(tabs.nth(3)).toHaveAttribute("aria-selected", "true");
     expect(apiRequests).toEqual([]);
   });
 }

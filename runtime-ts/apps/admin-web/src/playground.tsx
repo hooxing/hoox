@@ -2,6 +2,7 @@ import type { AdminAgentDefinitionList, AgentRevisionDto } from "@hoox/protocol"
 import { useQuery } from "@tanstack/react-query";
 import { Alert, Button, Empty, Input, Spin } from "antd";
 import { type FormEvent, type ReactNode, useId, useRef, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { displayError } from "./admin-error-message.js";
 import {
   agentSessionKey,
@@ -9,6 +10,7 @@ import {
   useAgentSessionIdentity,
 } from "./agent-harness.js";
 import { agentOptionLabel, selectableAgentOptions, toAgentOption } from "./agent-options.js";
+import { agentRunPath } from "./agent-runs-view.js";
 import { RevisionSelect } from "./agent-ui.js";
 import type { AgentDefinitionApiContract } from "./control-api.js";
 import { useAdminCopy, zh } from "./i18n/copy.js";
@@ -175,6 +177,7 @@ export function PlaygroundWorkspace({
   readonly startRun?: typeof startPlaygroundRun;
 }) {
   const { locale, t } = useAdminCopy();
+  const navigate = useNavigate();
   const messageId = useId();
   const mocksId = useId();
   const [message, setMessage] = useState("");
@@ -308,6 +311,12 @@ export function PlaygroundWorkspace({
               tenantId={accepted.receipt.tenantId}
               runId={accepted.receipt.runId}
               embedded
+              onOpenFullRun={() =>
+                navigate(
+                  agentRunPath(definitionId, accepted.receipt.tenantId, accepted.receipt.runId),
+                  { state: { runBack: t("runsBackToConversation") } },
+                )
+              }
             />
           </>
         ) : null}

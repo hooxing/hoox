@@ -36,7 +36,6 @@ import {
   type TraceEvents,
 } from "./run-trace-data.js";
 import { TraceList, TracePane, TraceTrack, traceDuration } from "./run-trace-view.js";
-import { adminBasePath } from "./site-route.js";
 import { runUserName } from "./workspace-label.js";
 
 const refreshMs = 2_000;
@@ -97,6 +96,7 @@ export function RunTrace({
   onOpenSandboxes,
   onOpenSkills,
   embedded = false,
+  onOpenFullRun,
 }: {
   readonly api: RunExplorerApiContract;
   readonly agentApi?: Partial<AgentDefinitionApiContract> | undefined;
@@ -111,6 +111,7 @@ export function RunTrace({
   readonly onOpenSandboxes?: (() => void) | undefined;
   readonly onOpenSkills?: (() => void) | undefined;
   readonly embedded?: boolean;
+  readonly onOpenFullRun?: (() => void) | undefined;
 }) {
   const { t } = useAdminCopy();
   const titleId = useId();
@@ -252,7 +253,10 @@ export function RunTrace({
   const full = trace !== undefined && trace.projected.records.length > 0;
   const steps = useMemo(() => {
     if (!detail) return [];
-    if (full) return stepsFromTrajectory(trace.projected.records, isActiveRun(detail.run.status));
+    if (full) {
+      const { status, userInput } = detail.run;
+      return stepsFromTrajectory(trace.projected.records, isActiveRun(status), userInput);
+    }
     return stepsFromTimeline(detail, (record) => eventSummary(record, detail.contentAccess, t));
   }, [detail, trace, full, t]);
   const loading = progress !== undefined && !trace;
@@ -530,7 +534,7 @@ export function RunTrace({
       <header className="trace-head">
         {!embedded && onBack && (
           <Button type="text" size="small" icon={<LeftOutlined />} onClick={onBack}>
-            {backLabel ?? t("navRuns")}
+            {backLabel ?? t("runsBackToList")}
           </Button>
         )}
         {!embedded && (
@@ -547,11 +551,11 @@ export function RunTrace({
                 <span className="trace-meta">
                   {metrics.totalTokens.toLocaleString(localeOf(t))} Token
                 </span>
-                <a
-                  href={`${adminBasePath}runs/${encodeURIComponent(tenantId)}/${encodeURIComponent(runId)}`}
-                >
-                  {t("fullRunRecord")}
-                </a>
+                {onOpenFullRun && (
+                  <Button type="link" size="small" onClick={onOpenFullRun}>
+                    {t("fullRunRecord")}
+                  </Button>
+                )}
               </>
             ) : (
               revisionNumber !== undefined && (

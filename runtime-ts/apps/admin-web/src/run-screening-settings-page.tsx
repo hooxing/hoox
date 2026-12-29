@@ -3,40 +3,44 @@ import type {
   RunScreeningProfile,
   RunScreeningSettings,
 } from "@hoox/protocol";
-import { Alert, Button, Drawer, Input, Modal, Radio, Select, Space, Spin, Switch } from "antd";
+import { Alert, Button, Checkbox, Input, Modal, Radio, Select, Spin, Switch } from "antd";
 import { useEffect, useMemo, useState } from "react";
 import { adminErrorMessage } from "./admin-error-message.js";
-import { type AgentOption, agentOptionLabel, selectableAgentOptions } from "./agent-options.js";
+import {
+  type AgentOption,
+  agentOptionLabel,
+  selectableAgentOptions,
+  toAgentOption,
+} from "./agent-options.js";
+import type { AgentDefinitionApiContract } from "./control-api.js";
 import { localeOf, useAdminCopy } from "./i18n/copy.js";
 import type { RunScreeningApiContract } from "./run-screening-api.js";
 import { formatScreeningCostUsd, formatScreeningTokens } from "./run-screening-catalog.js";
+import { WorkspacePageHead } from "./workspace-page-head.js";
 
 const defaultContext = {
   default: { mode: "summary", redact: true, includeFiles: false },
   agents: [],
 } satisfies NonNullable<RunScreeningSettings["context"]>;
 
-export interface RunScreeningSettingsDrawerProps {
-  readonly open: boolean;
-  readonly api: RunScreeningApiContract;
-  readonly agentOptions: readonly AgentOption[];
-  readonly onClose: () => void;
-  readonly onSaved: (settings: RunScreeningSettings) => void;
-}
-
-export function RunScreeningSettingsDrawer({
-  open,
+/** 筛查设置全平台一份，放在「平台管理」。 */
+export function RunScreeningSettingsPage({
   api,
-  agentOptions,
-  onClose,
-  onSaved,
-}: RunScreeningSettingsDrawerProps) {
+  agentApi,
+}: {
+  readonly api: RunScreeningApiContract;
+  readonly agentApi: AgentDefinitionApiContract;
+}) {
   const { t } = useAdminCopy();
   const locale = localeOf(t);
   const [settings, setSettings] = useState<RunScreeningSettings>();
-  const [loading, setLoading] = useState(false);
+  const [agentOptions, setAgentOptions] = useState<readonly AgentOption[]>([]);
+  const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string>();
+  const [replacingKey, setReplacingKey] = useState(false);
+  const [editingContext, setEditingContext] = useState(false);
 
   const [apiKeyInput, setApiKeyInput] = useState("");
   const [clearKey, setClearKey] = useState(false);
@@ -52,14 +56,7 @@ export function RunScreeningSettingsDrawer({
   const [confirmingScope, setConfirmingScope] = useState(false);
 
   useEffect(() => {
-    if (!open) return;
     let active = true;
-    setSettings(undefined);
-    setConfirmingScope(false);
-    setLoading(true);
-    setError(undefined);
-    setApiKeyInput("");
-    setClearKey(false);
     void api
       .getSettings()
       .then((loaded) => {
@@ -69,7 +66,6 @@ export function RunScreeningSettingsDrawer({
         setAutoScopeMode(loaded.automatic.agentDefinitionIds.length > 0 ? "selected" : "all");
         setSelectedAgentIds([...loaded.automatic.agentDefinitionIds]);
         setContext(loaded.context ?? defaultContext);
-        setContextAgent("");
       })
       .catch((caught) => {
         if (active) setError(adminErrorMessage(caught, t));
@@ -77,10 +73,21 @@ export function RunScreeningSettingsDrawer({
       .finally(() => {
         if (active) setLoading(false);
       });
+    void agentApi
+      .listAgentDefinitions()
+      .then((definitions) => {
+        if (!active) return;
+        setAgentOptions(
+          definitions.items.map((item) =>
+            toAgentOption(item, item.revision?.displayName?.trim() || t("agentNameUnavailable")),
+          ),
+        );
+      })
+      .catch(() => undefined);
     return () => {
       active = false;
     };
-  }, [api, open, t]);
+  }, [agentApi, api, t]);
 
   const effectiveAgentIds = useMemo(
     () => (autoScopeMode === "selected" ? selectedAgentIds : []),
@@ -88,8 +95,9 @@ export function RunScreeningSettingsDrawer({
   );
 
   // 开启或查看全量筛查配置时，用近 7 天真实运行量估算每 7 天和每 30 天费用。
+  const readable = settings !== undefined;
   useEffect(() => {
-    if (!open || loading) return;
+    if (!readable) return;
     let active = true;
     setEstimating(true);
     const now = new Date();
@@ -113,7 +121,7 @@ export function RunScreeningSettingsDrawer({
     return () => {
       active = false;
     };
-  }, [api, effectiveAgentIds, loading, open]);
+  }, [api, effectiveAgentIds, readable]);
 
   const trimmedKey = apiKeyInput.trim();
   const willHaveKey = clearKey ? false : Boolean(settings?.credentialConfigured || trimmedKey);
@@ -149,6 +157,7 @@ export function RunScreeningSettingsDrawer({
   async function handleSave() {
     setConfirmingScope(false);
     setSaving(true);
+    setSaved(false);
     setError(undefined);
     try {
       const updated = await api.saveSettings({
@@ -162,8 +171,8 @@ export function RunScreeningSettingsDrawer({
       setSettings(updated);
       setApiKeyInput("");
       setClearKey(false);
-      onSaved(updated);
-      onClose();
+      setReplacingKey(false);
+      setSaved(true);
     } catch (caught) {
       setError(adminErrorMessage(caught, t));
     } finally {
@@ -177,39 +186,42 @@ export function RunScreeningSettingsDrawer({
   const monthlyCost = weeklyCost * (30 / 7);
 
   return (
-    <Drawer
-      open={open}
-      onClose={onClose}
-      title={t("screeningSettingsTitle")}
-      size="large"
-      destroyOnHidden
-      footer={
-        <div className="screening-drawer-foot is-end">
-          <Space>
-            <Button onClick={onClose}>{t("cancel")}</Button>
-            <Button
-              type="primary"
-              loading={saving}
-              disabled={!settings || loading}
-              onClick={handleSaveClick}
-            >
-              {t("screeningSaveSettingsBtn")}
-            </Button>
-          </Space>
-        </div>
-      }
-    >
+    <main className="admin-page agent-page-wide workspace-page screening-settings">
+      <WorkspacePageHead
+        title={t("screeningSettingsTitle")}
+        description={
+          <span className="screening-sub-tag">{t("screeningSettingsPlatformWide")}</span>
+        }
+        actions={
+          <Button
+            type="primary"
+            loading={saving}
+            disabled={!settings || loading}
+            onClick={handleSaveClick}
+          >
+            {t("screeningSaveSettingsBtn")}
+          </Button>
+        }
+      />
+      {saved && (
+        <Alert
+          type="success"
+          showIcon
+          closable
+          onClose={() => setSaved(false)}
+          title={t("screeningSettingsSaved")}
+        />
+      )}
+      {error && <Alert type="error" showIcon title={error} />}
       {loading ? (
         <div className="eval-redesign-state">
-          <Spin />
+          <Spin aria-label={t("loadingEllipsis2")} />
         </div>
-      ) : (
+      ) : !settings ? null : (
         <div className="screening-drawer-stack">
-          {error && <Alert type="error" showIcon title={error} />}
-
-          <section className="screening-settings-section">
-            <div className="screening-auto-row">
-              <h3>{t("screeningKeySectionTitle")}</h3>
+          <section className="admin-card screening-settings-section">
+            <div className="screening-settings-title">
+              <h2>{t("screeningKeySectionTitle")}</h2>
               <span
                 className={`screening-pill ${
                   settings?.credentialConfigured && !clearKey ? "is-lime" : "is-muted"
@@ -232,6 +244,20 @@ export function RunScreeningSettingsDrawer({
                   </Button>
                 </div>
               </div>
+            ) : settings?.credentialConfigured && !replacingKey ? (
+              <div className="screening-settings-actions">
+                <Button onClick={() => setReplacingKey(true)}>{t("screeningKeyReplaceBtn")}</Button>
+                <Button
+                  danger
+                  onClick={() => {
+                    setClearKey(true);
+                    setApiKeyInput("");
+                    setAutoEnabled(false);
+                  }}
+                >
+                  {t("screeningKeyClearBtn")}
+                </Button>
+              </div>
             ) : (
               <div className="screening-form-field">
                 <Input.Password
@@ -249,87 +275,33 @@ export function RunScreeningSettingsDrawer({
                   <div>
                     <Button
                       size="small"
-                      danger
                       onClick={() => {
-                        setClearKey(true);
+                        setReplacingKey(false);
                         setApiKeyInput("");
-                        setAutoEnabled(false);
                       }}
                     >
-                      {t("screeningKeyClearBtn")}
+                      {t("cancel")}
                     </Button>
                   </div>
                 )}
               </div>
             )}
           </section>
-          <section className="screening-settings-section">
-            <h3>{t("screeningContextTitle")}</h3>
-            <Select
-              aria-label={t("screeningContextScope")}
-              value={contextAgent}
-              onChange={setContextAgent}
-              options={[
-                { value: "", label: t("screeningContextDefault") },
-                ...selectableAgentOptions(agentOptions, [
-                  contextAgent,
-                  ...context.agents.map((entry) => entry.agentDefinitionId),
-                ]).map((item) => ({ value: item.id, label: agentOptionLabel(item, t) })),
-              ]}
-            />
-            {agentProfile && (
-              <Button
-                size="small"
-                onClick={() =>
-                  setContext({
-                    ...context,
-                    agents: context.agents.filter((entry) => entry !== agentProfile),
-                  })
-                }
-              >
-                {t("screeningContextReset")}
-              </Button>
-            )}
-            <Radio.Group
-              aria-label={t("screeningContextTitle")}
-              value={currentProfile.mode}
-              onChange={(event) => updateProfile({ mode: event.target.value })}
-              options={[
-                { value: "summary", label: t("screeningContextSummary") },
-                { value: "full", label: t("screeningContextFull") },
-              ]}
-            />
-            <div className="screening-auto-row">
-              <span>{t("screeningContextRedact")}</span>
-              <Switch
-                aria-label={t("screeningContextRedact")}
-                checked={currentProfile.redact}
-                onChange={(redact) => updateProfile({ redact })}
-              />
-            </div>
-            <div className="screening-auto-row">
-              <span>{t("screeningContextFiles")}</span>
-              <Switch
-                aria-label={t("screeningContextFiles")}
-                checked={currentProfile.includeFiles}
-                onChange={(includeFiles) => updateProfile({ includeFiles })}
-              />
-            </div>
-          </section>
-
-          <section className="screening-settings-section">
-            <div className="screening-auto-row">
-              <div>
-                <h3>{t("screeningAutoSectionTitle")}</h3>
-                <p className="screening-form-hint">{t("screeningAutoSwitchLabel")}</p>
-              </div>
-              <Switch
-                aria-label={t("screeningAutoSectionTitle")}
+          <section className="admin-card screening-settings-section">
+            <h2>{t("screeningAutoSectionTitle")}</h2>
+            <div className="screening-settings-actions">
+              <Checkbox
                 checked={willHaveKey && autoEnabled}
                 disabled={!willHaveKey}
-                onChange={(checked) => setAutoEnabled(checked)}
-              />
+                onChange={(event) => setAutoEnabled(event.target.checked)}
+              >
+                {t("screeningAutoEnableLabel")}
+              </Checkbox>
+              {!(settings?.automatic.enabled && settings.automatic.allSpaces === false) && (
+                <span className="screening-sub-tag">{t("screeningAutoAllSpacesTag")}</span>
+              )}
             </div>
+            <p className="screening-form-hint">{t("screeningAutoSwitchLabel")}</p>
 
             {settings?.automatic.enabled && settings.automatic.allSpaces === false && (
               <Alert type="info" showIcon title={t("screeningAutoLegacyScope")} />
@@ -418,6 +390,91 @@ export function RunScreeningSettingsDrawer({
               </>
             )}
           </section>
+          <section className="admin-card screening-settings-section">
+            <h2>{t("screeningContextTitle")}</h2>
+            <div className="screening-settings-actions">
+              <span className="screening-sub-tag">
+                {t(
+                  "screeningContextDefaultSummary",
+                  context.default.mode === "summary"
+                    ? t("screeningContextSummary")
+                    : t("screeningContextFull"),
+                  context.default.redact
+                    ? t("screeningContextRedacted")
+                    : t("screeningContextNotRedacted"),
+                  context.default.includeFiles
+                    ? t("screeningContextWithFiles")
+                    : t("screeningContextNoFiles"),
+                )}
+              </span>
+              {context.agents.length > 0 && (
+                <span className="screening-sub-tag">
+                  {t("screeningContextOverrides", context.agents.length)}
+                </span>
+              )}
+              <Button
+                type="link"
+                aria-expanded={editingContext}
+                onClick={() => setEditingContext((value) => !value)}
+              >
+                {editingContext ? t("screeningContextCollapse") : t("screeningContextPerAgent")}
+              </Button>
+            </div>
+            {editingContext && (
+              <>
+                <Select
+                  aria-label={t("screeningContextScope")}
+                  value={contextAgent}
+                  onChange={setContextAgent}
+                  options={[
+                    { value: "", label: t("screeningContextDefault") },
+                    ...selectableAgentOptions(agentOptions, [
+                      contextAgent,
+                      ...context.agents.map((entry) => entry.agentDefinitionId),
+                    ]).map((item) => ({ value: item.id, label: agentOptionLabel(item, t) })),
+                  ]}
+                />
+                {agentProfile && (
+                  <Button
+                    size="small"
+                    onClick={() =>
+                      setContext({
+                        ...context,
+                        agents: context.agents.filter((entry) => entry !== agentProfile),
+                      })
+                    }
+                  >
+                    {t("screeningContextReset")}
+                  </Button>
+                )}
+                <Radio.Group
+                  aria-label={t("screeningContextTitle")}
+                  value={currentProfile.mode}
+                  onChange={(event) => updateProfile({ mode: event.target.value })}
+                  options={[
+                    { value: "summary", label: t("screeningContextSummary") },
+                    { value: "full", label: t("screeningContextFull") },
+                  ]}
+                />
+                <div className="screening-auto-row">
+                  <span>{t("screeningContextRedact")}</span>
+                  <Switch
+                    aria-label={t("screeningContextRedact")}
+                    checked={currentProfile.redact}
+                    onChange={(redact) => updateProfile({ redact })}
+                  />
+                </div>
+                <div className="screening-auto-row">
+                  <span>{t("screeningContextFiles")}</span>
+                  <Switch
+                    aria-label={t("screeningContextFiles")}
+                    checked={currentProfile.includeFiles}
+                    onChange={(includeFiles) => updateProfile({ includeFiles })}
+                  />
+                </div>
+              </>
+            )}
+          </section>
         </div>
       )}
       <Modal
@@ -430,6 +487,6 @@ export function RunScreeningSettingsDrawer({
       >
         <p>{t("screeningAutoConfirmBody")}</p>
       </Modal>
-    </Drawer>
+    </main>
   );
 }

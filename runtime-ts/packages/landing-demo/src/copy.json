@@ -33,6 +33,7 @@
   "核对 CSV 的月份和租借次数，生成运营复盘摘要。": "Check the CSV’s months and rental counts and summarize the results for the review.",
   "先核对数据来源和口径。生成文件后，以附件交付可下载版本。": "Verify the data source and metric definitions. Attach the finished file for download.",
   "运营数据分析": "Operations data analysis",
+  "城市运营部": "City operations",
   "汇总租借次数，核对同比与用户分组口径。": "Summarize rentals and verify year-over-year comparisons and rider groups.",
   "图文 Word 报告": "Word report with charts",
   "生成趋势图并整理为可交付的 Word 文档。": "Create a trend chart and assemble a Word report.",

@@ -42,6 +42,8 @@ const query = (path: string, handle: Handler): Route => [
 ];
 const segment = "([^/]+)";
 
+const screenedAgent = (search: URLSearchParams) => sourceId(search.get("agentDefinitionId") ?? "");
+
 export const routes: readonly Route[] = [
   ["GET", /^\/api\/v1\/public\/branding$/u, () => platform.branding.configuration],
   get("/access", () => platform.access),
@@ -127,11 +129,15 @@ export const routes: readonly Route[] = [
 
   query("/run-screenings/groups/preview", () => runs.screeningEstimate),
   get("/run-screenings/settings", () => runs.screeningSettings),
-  get("/run-screenings/groups", () => runs.screeningGroups),
+  get("/run-screenings/groups", (request) => runs.screeningGroups(screenedAgent(request.query))),
   get(`/run-screenings/groups/${segment}`, (_, id) => runs.screeningGroup(id!)),
   get(`/run-screenings/groups/${segment}/results`, () => runs.screeningGroupResults),
-  get(`/run-screenings/${segment}/trends`, () => runs.screeningTrend()),
-  get(`/run-screenings/${segment}/batches`, () => runs.screeningBatches),
+  get(`/run-screenings/${segment}/trends`, (request) =>
+    runs.screeningTrend(screenedAgent(request.query)),
+  ),
+  get(`/run-screenings/${segment}/batches`, (request) =>
+    runs.screeningBatches(screenedAgent(request.query)),
+  ),
   get(`/run-screenings/${segment}/batches/${segment}`, (_, _tenant, id) =>
     runs.screeningBatch(id!),
   ),

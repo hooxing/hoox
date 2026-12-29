@@ -368,7 +368,7 @@ function metricOptions(
   return [...choices.values()];
 }
 
-function MetricDetailRow({ item, href }: { item: MetricRow; href: string }) {
+function MetricDetailRow({ item, href }: { item: MetricRow; href: string | undefined }) {
   const { t } = useAdminCopy();
   const [open, setOpen] = useState(false);
   const agentName = metricLabel(item, "agentDefinitionId", t);
@@ -458,7 +458,7 @@ function MetricDetailRow({ item, href }: { item: MetricRow; href: string }) {
                 </div>
               ))}
             </dl>
-            <a href={href}>{t("viewRuns")}</a>
+            {href && <a href={href}>{t("viewRuns")}</a>}
           </td>
         </tr>
       )}
@@ -544,18 +544,20 @@ export function AgentMetricsDashboard({ api }: { readonly api: AdminControlApiCo
       ...(filters.origin ? { origin: filters.origin } : {}),
     });
   };
+  // 运行记录在所属 Agent 里看；这一行没有 Agent 时不给链接。
   const runLink = (item: AgentMetricsRowDto) => {
+    if (!item.agentDefinitionId) return undefined;
     const hour = Date.parse(item.windowStart);
     const bucketEnd = hour + 3_599_999;
     const params = new URLSearchParams({
+      tab: "runs",
       createdFrom: new Date(Math.max(hour, Date.parse(appliedQuery.from))).toISOString(),
       createdTo: new Date(Math.min(bucketEnd, Date.parse(appliedQuery.to))).toISOString(),
     });
-    if (item.agentDefinitionId) params.set("agentDefinitionId", item.agentDefinitionId);
     if (item.agentRevisionId) params.set("agentRevisionId", item.agentRevisionId);
     if (item.tenantId) params.set("tenantId", item.tenantId);
     params.set("origin", item.origin);
-    return `${adminBasePath}runs?${params.toString()}`;
+    return `${adminBasePath}agent-definitions/${encodeURIComponent(item.agentDefinitionId)}?${params}`;
   };
   return (
     <div className="operations-dashboard platform-agent-metrics">

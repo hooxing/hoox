@@ -45,3 +45,9 @@
     padding-inline: 6px;
   }
 }
+/* Agent 页顶栏放不下两个出口链接时只留示例标记；其他页面照旧。 */
+@media (max-width: 1500px) {
+  .agent-workspace-bar .sample-actions a {
+    display: none;
+  }
+}

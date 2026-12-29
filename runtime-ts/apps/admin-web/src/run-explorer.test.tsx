@@ -5,7 +5,7 @@ import { UiLocaleProvider } from "@hoox/ui-theme/locale";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { RunExplorerList } from "./run-explorer.js";
+import { AgentRunList } from "./run-explorer.js";
 import {
   type RunDetailDto,
   RunExplorerApi,
@@ -155,43 +155,47 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-describe("运行记录列表", () => {
-  it.each([
-    ["zh-CN", "接入用户 crm:42", "旧助手（已停用）"],
-    ["en", "API user crm:42", "旧助手 (Disabled)"],
-  ] as const)(
-    "%s：终端用户显示接入方标识，已停用 Agent 仍可筛选并标注",
-    async (locale, user, old) => {
-      const api = apiFixture(false);
-      const { userEmail: _email, ...run } = summary;
-      api.listRuns.mockResolvedValue({
-        items: [{ ...run, userDisplayName: "crm:42", userSource: "api_mapping" }],
-        contentAccess: false,
-      });
-      const agent = (id: string, status: string, displayName: string) => ({
-        definition: { id, status },
-        revision: { displayName },
-      });
-      const agentApi = {
-        listAgentDefinitions: async () => ({
-          canManage: true,
-          items: [
-            agent("agent_old", "disabled", "旧助手"),
-            agent("agent_reporter", "published", "报表助手"),
-          ],
-        }),
-      } as never;
-      const container = render(
-        <UiLocaleProvider initialLocale={locale}>
-          <RunExplorerList api={api} agentApi={agentApi} onOpen={vi.fn()} />
-        </UiLocaleProvider>,
-      );
-      await settle();
-      expect(container.querySelector("tbody tr")?.textContent).toContain(user);
-      const options = [...container.querySelectorAll("option")].map((option) => option.textContent);
-      expect(options.indexOf(old)).toBeGreaterThan(options.indexOf("报表助手"));
-    },
+const list = (api: RunExplorerApiContract, onOpen = vi.fn()) => (
+  <AgentRunList
+    api={api}
+    definitionId="agent_reporter"
+    revisions={[]}
+    initialSearch=""
+    onOpen={onOpen}
+  />
+);
+
+/** 打开自绘下拉框并点选一项。 */
+function choose(container: HTMLElement, label: string, option: string) {
+  const trigger = container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+  if (!trigger) throw new Error(`缺少下拉框：${label}`);
+  act(() => trigger.click());
+  const match = [...document.querySelectorAll<HTMLElement>(".admin-dropdown-option")].find(
+    (item) => item.textContent?.trim() === option,
   );
+  if (!match) throw new Error(`缺少选项：${option}`);
+  act(() => match.click());
+}
+
+const base = { origin: "formal", excludeArchived: true, agentDefinitionId: "agent_reporter" };
+
+describe("Agent 运行记录列表", () => {
+  it.each([
+    ["zh-CN", "接入用户 crm:42"],
+    ["en", "API user crm:42"],
+  ] as const)("%s：终端用户显示接入方标识", async (locale, user) => {
+    const api = apiFixture(false);
+    const { userEmail: _email, ...run } = summary;
+    api.listRuns.mockResolvedValue({
+      items: [{ ...run, userDisplayName: "crm:42", userSource: "api_mapping" }],
+      contentAccess: false,
+    });
+    const container = render(
+      <UiLocaleProvider initialLocale={locale}>{list(api)}</UiLocaleProvider>,
+    );
+    await settle();
+    expect(container.querySelector("tbody tr")?.textContent).toContain(user);
+  });
 
   it("最新 Attempt 被弃用时，列表仍按 Run 状态显示", async () => {
     const api = apiFixture(false);
@@ -199,30 +203,24 @@ describe("运行记录列表", () => {
       items: [{ ...summary, status: "running", latestAttemptStatus: "abandoned" }],
       contentAccess: false,
     });
-    const container = render(<RunExplorerList api={api} onOpen={vi.fn()} />);
+    const container = render(list(api));
     await settle();
     const row = container.querySelector("tbody tr");
     expect(row?.textContent).toContain("运行中");
     expect(row?.textContent).not.toContain("需要恢复");
   });
 
-  it("展示结构化指标、提交筛选并按游标加载下一页", async () => {
+  it("只查本 Agent，搜索、结果筛选、翻页和打开运行", async () => {
     const api = apiFixture(false);
     const onOpen = vi.fn();
-    const container = render(<RunExplorerList api={api} onOpen={onOpen} />);
+    const container = render(list(api, onOpen));
     await settle();
+    expect(api.listRuns).toHaveBeenLastCalledWith(base);
 
     const row = container.querySelector("tbody tr");
-    expect(row?.querySelector('[aria-label="复制运行 ID"]')?.getAttribute("title")).toBe("run_1");
-    expect(row?.querySelector("time")?.textContent).not.toContain(":");
     expect(row?.querySelector("time")?.title).toContain(":");
-    expect(row?.textContent).toContain("失败");
-    expect(row?.textContent).toContain("12.0 s");
-    expect(row?.textContent).toContain("2,000 / 300");
-    expect(row?.textContent).toContain("运行后无法导出报告");
-    expect(row?.textContent).toContain("报表助手");
-    expect(row?.querySelector('[title="agent_reporter"]')).not.toBeNull();
-    expect(container.querySelectorAll("thead th")).toHaveLength(6);
+    for (const part of ["失败", "12.0 s", "运行后无法导出报告", "2 个工具", "工具报错 1 次"])
+      expect(row?.textContent).toContain(part);
 
     const search = container.querySelector<HTMLInputElement>('[aria-label="搜索用户问题"]');
     if (!search) throw new Error("缺少用户问题搜索字段");
@@ -233,25 +231,16 @@ describe("运行记录列表", () => {
       );
       search.dispatchEvent(new Event("input", { bubbles: true }));
     });
-    await act(async () => button(container, "查询").click());
+    await act(async () =>
+      container.querySelector<HTMLButtonElement>('button[aria-label="搜索"]')?.click(),
+    );
     await settle();
-    expect(api.listRuns).toHaveBeenLastCalledWith({
-      origin: "formal",
-      excludeArchived: true,
-      search: "导出报告",
-    });
+    expect(api.listRuns).toHaveBeenLastCalledWith({ ...base, search: "导出报告" });
 
-    const status = container.querySelector<HTMLSelectElement>('select[aria-label="状态"]');
-    if (status === null) throw new Error("缺少状态筛选");
-    act(() => {
-      status.value = "failed";
-      status.dispatchEvent(new Event("change", { bubbles: true }));
-    });
-    await act(async () => button(container, "查询").click());
+    choose(container, "结果", "失败");
     await settle();
     expect(api.listRuns).toHaveBeenLastCalledWith({
-      origin: "formal",
-      excludeArchived: true,
+      ...base,
       status: "failed",
       search: "导出报告",
     });
@@ -259,79 +248,37 @@ describe("运行记录列表", () => {
     await act(async () => button(container, "加载更多").click());
     await settle();
     expect(api.listRuns).toHaveBeenLastCalledWith({
-      origin: "formal",
-      excludeArchived: true,
+      ...base,
       status: "failed",
       search: "导出报告",
       cursor: "cursor-1",
     });
     expect(container.querySelectorAll("tbody tr")).toHaveLength(2);
 
-    act(() => button(container, "查看").click());
-    expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ runId: "run_1" }));
-  });
-
-  it("列表只支持 Run 状态筛选，点击整行可进入详情", async () => {
-    const api = apiFixture(false);
-    const onOpen = vi.fn();
-    const container = render(<RunExplorerList api={api} onOpen={onOpen} />);
-    await settle();
-
-    const statusSelect = container.querySelector<HTMLSelectElement>('select[aria-label="状态"]');
-    if (!statusSelect) throw new Error("未找到状态筛选下拉框");
-    expect([...statusSelect.options].map((option) => option.value)).toEqual([
-      "",
-      "queued",
-      "running",
-      "waiting",
-      "succeeded",
-      "failed",
-      "cancelled",
-    ]);
-    act(() => {
-      statusSelect.value = "running";
-      statusSelect.dispatchEvent(new Event("change", { bubbles: true }));
-    });
-    act(() => button(container, "查询").click());
-    await settle();
-
-    expect(api.listRuns).toHaveBeenLastCalledWith(expect.objectContaining({ status: "running" }));
-
-    const row = container.querySelector<HTMLTableRowElement>("tbody tr.run-row-clickable");
-    if (!row) throw new Error("未找到运行记录列表行");
-    act(() => row.click());
+    act(() =>
+      container
+        .querySelector<HTMLButtonElement>('button[aria-label="查看运行：运行后无法导出报告"]')
+        ?.click(),
+    );
+    act(() => container.querySelector<HTMLTableRowElement>("tbody tr")?.click());
+    expect(onOpen).toHaveBeenCalledTimes(2);
     expect(onOpen).toHaveBeenCalledWith(
       expect.objectContaining({ tenantId: "tenant_a", runId: "run_1" }),
     );
   });
 
-  it("运行记录列表加载中显示加载状态，不显示「已显示 0 条记录」或空状态", async () => {
+  it("加载中显示加载状态，不显示空状态", async () => {
     let resolveRuns!: (value: Awaited<ReturnType<RunExplorerApiContract["listRuns"]>>) => void;
     const pendingRuns = new Promise<Awaited<ReturnType<RunExplorerApiContract["listRuns"]>>>(
       (resolve) => {
         resolveRuns = resolve;
       },
     );
-    const api: RunExplorerApiContract = {
-      listRuns: vi.fn(() => pendingRuns),
-      getRun: vi.fn(async () => {
-        throw new Error("unused");
-      }),
-      readRunContent: vi.fn(async () => {
-        throw new Error("unused");
-      }),
-    };
-    const container = document.createElement("div");
-    document.body.append(container);
-    const root = createRoot(container);
-    roots.push(root);
-    act(() => {
-      root.render(<RunExplorerList api={api} onOpen={vi.fn()} />);
-    });
+    const api = { ...apiFixture(false), listRuns: vi.fn(() => pendingRuns) };
+    const container = render(list(api));
     await settle();
 
     expect(container.textContent).toContain("正在读取运行记录…");
-    expect(container.textContent).not.toContain("已显示 0 条记录");
     expect(container.textContent).not.toContain("暂无数据");
 
     await act(async () => {

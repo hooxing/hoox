@@ -4,12 +4,13 @@ import "./testing/track-query-clients.js";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { SkillAdminApiContract } from "./api.js";
-import { App } from "./app.js";
-import type { AdminControlApiContract } from "./control-api.js";
+import { MemoryRouter } from "react-router-dom";
+import { AgentRunsTab, useRunsBack } from "./agent-runs-tab.js";
+import type { EvaluationRedesignApiContract } from "./evaluation-redesign-api.js";
 import type { IntegrationTenantDto } from "./integration-api.js";
 import type { RunExplorerApiContract, RunListFilters, RunSummaryDto } from "./run-explorer-api.js";
 import { readRunFilterParams, writeRunFilterParams } from "./run-explorer-url.js";
+import type { RunScreeningApiContract } from "./run-screening-api.js";
 import { settle } from "./testing/query-client-registry.js";
 
 const roots: Root[] = [];
@@ -39,12 +40,26 @@ const run: RunSummaryDto = {
 const tenant = (tenantId: string, displayName: string) =>
   ({ tenantId, displayName, kind: "team", isDefault: false }) as IntegrationTenantDto;
 
-function renderApp(initialPath: string, item: RunSummaryDto = run, archivedHidden = false) {
+function Shell(props: Omit<Parameters<typeof AgentRunsTab>[0], "revisions" | "agentName">) {
+  const back = useRunsBack();
+  return (
+    <>
+      {back && (
+        <button type="button" onClick={back.onClick}>
+          {back.label}
+        </button>
+      )}
+      <AgentRunsTab {...props} agentName="出行助手" revisions={[]} />
+    </>
+  );
+}
+
+/** Agent 页的「运行记录」页签；页签以外的页面与本组用例无关。 */
+function renderTab(query = "", item: RunSummaryDto = run) {
   const runApi = {
-    listRuns: vi.fn(async (filters: RunListFilters) => ({
+    listRuns: vi.fn(async (_filters: RunListFilters) => ({
       items: [item],
       contentAccess: false,
-      ...(archivedHidden && filters.excludeArchived ? { archivedHidden: true } : {}),
     })),
     getRun: vi.fn(async () => ({
       run: { ...item, attempts: [] },
@@ -66,28 +81,25 @@ function renderApp(initialPath: string, item: RunSummaryDto = run, archivedHidde
       throw new Error("unused");
     }),
   } satisfies RunExplorerApiContract;
-  const tenantApi = {
-    listTenants: vi.fn(async () => [
-      tenant("tenant_lin", "林知远"),
-      tenant("tenant_zhou_1", "周宁一组"),
-      tenant("tenant_zhou_2", "周宁二组"),
-    ]),
-  };
+  const tenantApi = { listTenants: vi.fn(async () => [tenant("tenant_lin", "林知远")]) };
   const container = document.createElement("div");
   document.body.append(container);
   const root = createRoot(container);
   roots.push(root);
   act(() =>
     root.render(
-      <App
-        apiClient={{} as SkillAdminApiContract}
-        controlApi={
-          { getControlAccess: async () => ({ allowed: true }) } as AdminControlApiContract
-        }
-        runApi={runApi}
-        tenantApi={tenantApi as never}
-        initialPath={initialPath}
-      />,
+      <MemoryRouter initialEntries={[`/agent-definitions/agent_a?tab=runs${query}`]}>
+        <Shell
+          api={runApi}
+          agentApi={{ listAgentDefinitions: async () => ({ items: [] }) } as never}
+          screeningApi={{} as RunScreeningApiContract}
+          evaluationApi={{} as EvaluationRedesignApiContract}
+          tenantApi={tenantApi as never}
+          definitionId="agent_a"
+          onlineRevisionId={undefined}
+          canPublishSkills={false}
+        />
+      </MemoryRouter>,
     ),
   );
   return { container, runApi };
@@ -101,26 +113,11 @@ function click(container: HTMLElement, text: string) {
   act(() => match.click());
 }
 
-/** 只输入文字、不点建议，然后让下拉框失焦收起。 */
-async function typeWorkspace(container: HTMLElement, text: string) {
-  const input = container.querySelector<HTMLInputElement>(".run-filter-workspace input");
-  if (!input) throw new Error("未找到空间输入框");
-  act(() => {
-    input.focus();
-    input.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
-  });
-  act(() => {
-    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
-    setter?.call(input, text);
-    input.dispatchEvent(new Event("input", { bubbles: true }));
-  });
-  await settle();
-  act(() => {
-    input.blur();
-    document.body.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
-  });
-  await settle();
-}
+const openFirstRow = (container: HTMLElement) =>
+  act(() => container.querySelector<HTMLElement>("tbody tr.runs-row")?.click());
+
+const dropdown = (container: HTMLElement, label: string) =>
+  container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)?.textContent?.trim();
 
 beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -141,40 +138,8 @@ afterEach(() => {
 });
 
 describe("运行记录筛选条件", () => {
-  it("只输入空间文字且唯一匹配时按该空间查询", async () => {
-    const { container, runApi } = renderApp("/runs");
-    await settle();
-    click(container, "更多筛选 ▾");
-    await typeWorkspace(container, "林知");
-    click(container, "查询");
-    await settle();
-
-    expect(runApi.listRuns).toHaveBeenLastCalledWith({ ...defaults, tenantId: "tenant_lin" });
-  });
-
-  it.each([
-    ["周宁", "匹配到多个空间，尚未查询"],
-    ["王五", "没有匹配的空间，尚未查询"],
-  ])("空间文字「%s」无法确定唯一空间时说明原因且不查询", async (text, message) => {
-    const { container, runApi } = renderApp("/runs");
-    await settle();
-    click(container, "更多筛选 ▾");
-    await typeWorkspace(container, text);
-    const calls = runApi.listRuns.mock.calls.length;
-    click(container, "查询");
-    await settle();
-
-    expect(runApi.listRuns).toHaveBeenCalledTimes(calls);
-    expect(container.querySelector('[role="alert"]')?.textContent).toContain(message);
-    expect(container.querySelector<HTMLInputElement>(".run-filter-workspace input")?.value).toBe(
-      text,
-    );
-  });
-
   it("从网址恢复条件，进入详情再返回仍保留", async () => {
-    const { container, runApi } = renderApp(
-      "/runs?tenantId=tenant_lin&agentDefinitionId=agent_a&status=succeeded&range=24h",
-    );
+    const { container, runApi } = renderTab("&tenantId=tenant_lin&status=succeeded&range=24h");
     await settle();
     const expected = {
       ...defaults,
@@ -185,98 +150,79 @@ describe("运行记录筛选条件", () => {
     };
     expect(runApi.listRuns).toHaveBeenLastCalledWith(expected);
 
-    act(() => container.querySelector<HTMLElement>("tbody tr.run-row-clickable")?.click());
+    openFirstRow(container);
     await settle();
-    click(container, "运行记录");
+    expect(container.querySelector(".run-trace")).not.toBeNull();
+    click(container, "返回运行记录");
     await settle();
-    const back = container.querySelector<HTMLSelectElement>('select[aria-label="时间范围"]');
-    expect(back?.value).toBe("24h");
+    expect(dropdown(container, "时间范围")).toBe("最近 24 小时");
     expect(runApi.listRuns).toHaveBeenLastCalledWith(expected);
   });
 
-  it("查询后的条件经详情返回保留，搜索原文不保留", async () => {
-    const { container, runApi } = renderApp("/runs");
+  it("搜索原文不进网址，经详情返回仍保留", async () => {
+    const { container, runApi } = renderTab();
     await settle();
-    const change = (selector: string, value: string) => {
-      const field = container.querySelector<HTMLInputElement | HTMLSelectElement>(selector);
-      if (!field) throw new Error(selector);
-      act(() => {
-        const prototype = Object.getPrototypeOf(field) as object;
-        Object.getOwnPropertyDescriptor(prototype, "value")?.set?.call(field, value);
-        field.dispatchEvent(
-          new Event(field.tagName === "SELECT" ? "change" : "input", { bubbles: true }),
-        );
-      });
-    };
-    change('select[aria-label="状态"]', "failed");
-    change("input.run-filter-search", "张三的报销");
-    click(container, "查询");
+    const search = container.querySelector<HTMLInputElement>(".runs-search input");
+    if (!search) throw new Error("缺少搜索框");
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(
+        search,
+        "张三的报销",
+      );
+      search.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    act(() => container.querySelector<HTMLButtonElement>('button[aria-label="搜索"]')?.click());
+    await settle();
+
+    openFirstRow(container);
+    await settle();
+    click(container, "返回运行记录");
     await settle();
     expect(runApi.listRuns).toHaveBeenLastCalledWith({
       ...defaults,
-      status: "failed",
+      agentDefinitionId: "agent_a",
       search: "张三的报销",
     });
-
-    act(() => container.querySelector<HTMLElement>("tbody tr.run-row-clickable")?.click());
-    await settle();
-    click(container, "运行记录");
-    await settle();
-    expect(runApi.listRuns).toHaveBeenLastCalledWith({ ...defaults, status: "failed" });
   });
 
-  it("点侧栏回到列表时表单与网址一起清空", async () => {
-    const { container, runApi } = renderApp("/runs?status=failed");
+  it("缺省只查正式运行，勾选显示已归档后经详情返回仍保留", async () => {
+    const { container, runApi } = renderTab();
     await settle();
-    act(() => container.querySelector<HTMLElement>(".ant-menu-item-selected")?.click());
-    await settle();
-
-    expect(runApi.listRuns).toHaveBeenLastCalledWith(defaults);
-    expect(container.querySelector<HTMLSelectElement>('select[aria-label="状态"]')?.value).toBe("");
-  });
-
-  it("缺省只查正式运行并说明有归档记录未显示，勾选后经详情返回仍保留", async () => {
-    const { container, runApi } = renderApp("/runs", run, true);
-    await settle();
-    const hint = () => container.querySelector(".run-scope-hint")?.textContent ?? "";
+    expect(runApi.listRuns).toHaveBeenLastCalledWith({
+      ...defaults,
+      agentDefinitionId: "agent_a",
+    });
     const archivedToggle = () =>
       [...container.querySelectorAll<HTMLLabelElement>("label.ant-checkbox-wrapper")]
         .find((label) => label.textContent === "显示已归档")
         ?.querySelector("input");
-
-    expect(runApi.listRuns).toHaveBeenLastCalledWith(defaults);
-    expect(hint()).toContain("默认只看用户端与 API 运行");
-    expect(archivedToggle()?.checked).toBe(false);
-
+    click(container, "更多筛选 ▾");
     act(() => archivedToggle()?.click());
     await settle();
-    expect(runApi.listRuns).toHaveBeenLastCalledWith({ origin: "formal" });
-    expect(hint()).not.toContain("已归档");
+    const shown = { origin: "formal", agentDefinitionId: "agent_a" };
+    expect(runApi.listRuns).toHaveBeenLastCalledWith(shown);
 
-    act(() => container.querySelector<HTMLElement>("tbody tr.run-row-clickable")?.click());
+    openFirstRow(container);
     await settle();
-    click(container, "运行记录");
+    click(container, "返回运行记录");
     await settle();
     expect(archivedToggle()?.checked).toBe(true);
-    expect(runApi.listRuns).toHaveBeenLastCalledWith({ origin: "formal" });
+    expect(runApi.listRuns).toHaveBeenLastCalledWith(shown);
   });
 
-  it("网址选择全部来源时不带来源条件，也不再提示只列正式运行", async () => {
-    const { container, runApi } = renderApp("/runs?origin=all&showArchived=true");
+  it("网址选择全部来源时不带来源条件", async () => {
+    const { container, runApi } = renderTab("&origin=all&showArchived=true");
     await settle();
 
-    expect(runApi.listRuns).toHaveBeenLastCalledWith({});
-    expect(container.querySelector<HTMLSelectElement>('select[aria-label="运行来源"]')?.value).toBe(
-      "all",
-    );
-    expect(container.querySelector(".run-scope-hint")).toBeNull();
+    expect(runApi.listRuns).toHaveBeenLastCalledWith({ agentDefinitionId: "agent_a" });
+    expect(dropdown(container, "运行来源")).toBe("全部来源");
     expect(writeRunFilterParams("", { origin: "all", showArchived: true }, "all")).toBe(
       "?origin=all&showArchived=true",
     );
   });
 
-  it("团队运行在列表和详情首屏都按姓名、邮箱显示发起人与对话创建者", async () => {
-    const { container } = renderApp("/runs", {
+  it("团队运行在列表和详情首屏都显示发起人与对话创建者", async () => {
+    const { container } = renderTab("", {
       ...run,
       userDisplayName: "陈明远",
       userEmail: "chen@example.invalid",
@@ -284,21 +230,15 @@ describe("运行记录筛选条件", () => {
       conversationCreatorEmail: "lin@example.invalid",
     });
     await settle();
-    const names = (scope: string) =>
-      [...container.querySelectorAll(`${scope} .run-person`)].map((item) => [
-        item.firstElementChild?.textContent,
-        item.lastElementChild?.textContent,
-      ]);
-    const expected = [
-      ["陈明远", "chen@example.invalid"],
-      ["林知远", "lin@example.invalid"],
-    ];
-    expect(names(".run-primary-cell")).toEqual(expected);
+    const row = container.querySelector("tbody tr")?.textContent;
+    expect(row).toContain("陈明远");
+    expect(row).toContain("对话创建者 林知远");
 
-    act(() => container.querySelector<HTMLElement>("tbody tr.run-row-clickable")?.click());
+    openFirstRow(container);
     await settle();
     const people = container.querySelector(".trace-head .trace-people")?.textContent;
-    for (const part of expected.flat()) expect(people).toContain(part);
+    for (const part of ["陈明远", "chen@example.invalid", "林知远", "lin@example.invalid"])
+      expect(people).toContain(part);
   });
 
   it("网址参数忽略非法值，也不写入邮箱、姓名和搜索原文", () => {

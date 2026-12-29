@@ -15,6 +15,7 @@ import { BrandingSettings } from "../branding-settings.js";
 import { EvaluationCasesPanel } from "../evaluation-cases-panel.js";
 import { EvaluationComparePage } from "../evaluation-compare-page.js";
 import type { EvaluationRedesignApiContract } from "../evaluation-redesign-api.js";
+import { AgentRunList } from "../run-explorer.js";
 import { RunScreeningDetailPage } from "../run-screening-pages.js";
 import {
   agentApi,
@@ -34,7 +35,12 @@ import { BrandingProvider } from "@hoox/ui-theme/branding";
 import { type ReactNode, useEffect, useState } from "react";
 import { brandColor } from "@hoox/landing-demo/story";
 import logoDataUrl from "../../../web/src/landing/preview/bike-logo.png?inline";
-import { screeningApi, screeningBatchId } from "./screening-data.js";
+import {
+  previewTenantApi,
+  screenedRunApi,
+  screeningApi,
+  screeningBatchId,
+} from "./screening-data.js";
 
 const adminTheme = buildAntdThemeConfig("light");
 const queryClient = new QueryClient({
@@ -60,6 +66,21 @@ function AgentPane() {
       apiExample={{
         baseUrl: "https://admin.rideops.example/api",
         title: demoText("月度复盘"),
+      }}
+      runsNav={{
+        back: undefined,
+        render: (agent) => (
+          <AgentRunList
+            api={screenedRunApi}
+            screeningApi={screeningApi}
+            tenantApi={previewTenantApi}
+            definitionId={agentId}
+            revisions={agent.revisions}
+            onlineRevisionId={agent.onlineRevisionId}
+            initialSearch=""
+            onOpen={() => {}}
+          />
+        ),
       }}
       onOpen={() => {}}
       onBack={() => {}}
@@ -131,7 +152,7 @@ function ScreeningPane() {
       runApi={playgroundRunApi}
       agentApi={agentApi}
       evaluationApi={redesignApi}
-      onBack={() => {}}
+      tenantApi={previewTenantApi}
       onOpenRun={() => {}}
       onOpenAgent={() => {}}
       onOpenSuite={() => {}}

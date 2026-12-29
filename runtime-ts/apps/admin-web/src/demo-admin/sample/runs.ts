@@ -335,7 +335,9 @@ const batch = {
   inputTokens: 24_780,
   categoryCounts: { tool: 1, external: 1, no_issue: stories.length - 2 },
 };
-export const screeningBatches = { items: [batch] };
+/** 批次按 Agent 查：没有该 Agent 运行的批次不列出。 */
+const covers = (agent: string) => !agent || stories.some((story) => story.agent === agent);
+export const screeningBatches = (agent: string) => ({ items: covers(agent) ? [batch] : [] });
 export const screeningBatch = (id: string) => (id === batch.id ? batch : undefined);
 export const screeningResults = {
   items: stories.map((story) => {
@@ -388,13 +390,13 @@ const group = {
   scope: groupScope,
   spaces: [{ tenantId, batchId: batch.id, total: batch.total }],
 };
-export const screeningGroups = { items: [group] };
+export const screeningGroups = (agent: string) => ({ items: covers(agent) ? [group] : [] });
 export const screeningGroup = (id: string) => (id === group.id ? group : undefined);
 export const screeningGroupResults = {
   items: screeningResults.items.map((item) => ({ ...item, tenantId, batchId: batch.id })),
 };
 
-export function screeningTrend() {
+export function screeningTrend(agent: string) {
   const days = [4, 5, 6, 7, 8, 9, 10].map((day, index) => {
     const eligible = 18 + ((index * 7) % 11);
     const completed = eligible - (index % 3);
@@ -438,18 +440,21 @@ export function screeningTrend() {
   return {
     from: scope.createdFrom,
     to: scope.createdTo,
-    totalVersions: 1,
+    totalVersions: agent && agent !== agentId ? 0 : 1,
     questionSetVersion: "full-context-v3",
-    versions: [
-      {
-        agentDefinitionId: agentId,
-        agentRevisionId: currentRevision.id,
-        agentName: agentNames[agentId],
-        revision: currentRevision.revision,
-        counts,
-        categories: { tool: 3, external: 2, no_issue: counts.screened - 5 },
-        days,
-      },
-    ],
+    versions:
+      agent && agent !== agentId
+        ? []
+        : [
+            {
+              agentDefinitionId: agentId,
+              agentRevisionId: currentRevision.id,
+              agentName: agentNames[agentId],
+              revision: currentRevision.revision,
+              counts,
+              categories: { tool: 3, external: 2, no_issue: counts.screened - 5 },
+              days,
+            },
+          ],
   };
 }

@@ -229,8 +229,13 @@ export function externalToolRegistryTests(
     it("HTTP 草稿按修订试用、发布、选择和撤销，重放不重复发送", async () => {
       const { repository, db, control, draft, service } = await fixture("http_flow");
       const pem = execFileSync(
-        "openssl",
+        "bash",
         [
+          "-o",
+          "pipefail",
+          "-c",
+          'openssl "$@" | cat',
+          "openssl",
           "req",
           "-x509",
           "-newkey",

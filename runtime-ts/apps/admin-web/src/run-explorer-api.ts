@@ -170,29 +170,6 @@ export interface RunTrajectoryPageDto {
   readonly hasMore: boolean;
 }
 
-export interface RunTrajectoryDto {
-  readonly records: readonly RunTrajectoryRecordDto[];
-  readonly partial: boolean;
-  readonly loadedEvents: number;
-  readonly loadedBytes: number;
-  readonly truncatedEvents: number;
-  readonly missingEvents: number;
-  readonly stats: Readonly<{
-    turns: number;
-    calls: number;
-    failedCalls: number;
-    inputTokens: number;
-    outputTokens: number;
-    cacheReadTokens: number;
-    cacheWriteTokens: number;
-    modelDurationMs: number;
-    outputTokensPerSecond: number | null;
-    cacheHitRate: number | null;
-    durationMs: number;
-    contextWindowTokens?: number;
-  }>;
-}
-
 export interface RunContentDto extends RunDetailDto {
   readonly auditId: string;
 }

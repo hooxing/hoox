@@ -248,7 +248,7 @@ describe("后台 Playground", () => {
     const { page } = mount({ withTools: true, contentAccess: true, records });
     await chooseDraft(page);
     await submit(page);
-    const [missing, real] = page.querySelectorAll(".run-timeline .conversation-action");
+    const [missing, real] = page.querySelectorAll('.run-trace [role="option"]');
     expect(missing?.textContent).toContain("未设置模拟返回值，试跑未实际调用此工具。");
     expect(real?.textContent).toContain("指定文件或目录不存在");
     expect(real?.textContent).not.toContain("未设置模拟返回值");
@@ -303,11 +303,11 @@ describe("后台 Playground", () => {
       endpoint,
       `/v1/admin/control/runs/${receipt.tenantId}/${receipt.runId}`,
     ]);
-    expect(page.querySelector(".playground-run-meta")?.textContent).toContain("24 Token");
-    expect(page.querySelector(".playground-run-meta a")?.getAttribute("href")).toContain(
+    expect(page.querySelector(".trace-head")?.textContent).toContain("24 Token");
+    expect(page.querySelector(".trace-head a")?.getAttribute("href")).toContain(
       `runs/${receipt.tenantId}/${receipt.runId}`,
     );
-    expect(page.querySelector(".run-detail")?.textContent).not.toContain("查看正文");
+    expect(page.querySelector(".run-trace button")?.textContent ?? "").not.toContain("查看正文");
   });
 
   it("显示已受理运行的产物名称和大小", async () => {
@@ -363,7 +363,7 @@ describe("后台 Playground", () => {
     await chooseDraft(page);
     await submit(page);
     expect(page.textContent).toContain("未能确认运行是否已受理");
-    expect(page.querySelector(".run-detail")).toBeNull();
+    expect(page.querySelector(".run-trace")).toBeNull();
     await submit(page);
     expect(page.querySelector<HTMLTextAreaElement>('textarea[aria-label="用户消息"]')!.value).toBe(
       "",

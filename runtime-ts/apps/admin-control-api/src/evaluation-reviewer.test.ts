@@ -103,6 +103,50 @@ function readEvidence(events: readonly Record<string, unknown>[]) {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("Admin Control 模型评审调用", () => {
+  it("扮演请求只含目标和对话，变化的目标与轮次不影响系统提示和输出格式", async () => {
+    const fetch = vi.fn(
+      async (_input: Parameters<typeof globalThis.fetch>[0], _init?: RequestInit) =>
+        response({ content: '{"action":"reply","text":"确认"}' }),
+    );
+    vi.stubGlobal("fetch", fetch);
+    for (const goal of ["办理", "取消"]) {
+      const simulation = { goal, turns: [{ user: goal, assistant: "确认吗？" }] };
+      const result = await callEvaluationReviewer({
+        ...input,
+        simulation,
+        evidence: {
+          finalText: "内部证据",
+          toolCalls: [{ toolName: "lookup", status: "failed" }],
+          artifacts: [],
+        },
+      });
+      expect(result).toMatchObject({
+        action: "reply",
+        reason: "确认",
+        inputTokens: 100,
+        outputTokens: 20,
+      });
+      const request = JSON.parse(String(fetch.mock.calls.at(-1)?.[1]?.body));
+      expect(JSON.parse(request.messages[1].content)).toEqual(simulation);
+      expect(request.messages[0]).toEqual(
+        JSON.parse(String(fetch.mock.calls[0]?.[1]?.body)).messages[0],
+      );
+      expect(request.response_format).toEqual(
+        JSON.parse(String(fetch.mock.calls[0]?.[1]?.body)).response_format,
+      );
+    }
+  });
+  it.each([
+    '{"action":"reply","text":" "}',
+    '{"action":"other","text":"确认"}',
+    '{"action":"completed","text":"确认","score":0}',
+    '{"action":"blocked","text":"确认","text":"取消"}',
+  ])("扮演返回格式无效时保留用量 %s", async (content) => {
+    vi.stubGlobal("fetch", async () => response({ content }));
+    expect(
+      await callEvaluationReviewer({ ...input, simulation: { goal: "确认", turns: [] } }),
+    ).toMatchObject({ reasonCode: "review_format_invalid", inputTokens: 100, outputTokens: 20 });
+  });
   it("从同一份取证发送工具成败，不带参数、返回内容、错误文字或调用 ID", async () => {
     const events = [
       { type: "tool.started", name: "lookup", callId: "call_ok", arguments: { order: 42 } },

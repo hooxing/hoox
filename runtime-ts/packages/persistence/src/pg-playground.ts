@@ -182,6 +182,20 @@ export async function createRevisionRun(
     `INSERT INTO workspaces(tenant_id,id,thread_id,created_at,updated_at) VALUES($1,$2,$3,now(),now())`,
     [tenantId, randomUUID(), threadId],
   );
+  return createRevisionFollowUp(client, { tenantId, userId, threadId, runId, revisionId, origin });
+}
+
+export async function createRevisionFollowUp(
+  client: PoolClient,
+  {
+    tenantId,
+    userId,
+    threadId,
+    runId,
+    revisionId,
+    origin,
+  }: Omit<Parameters<typeof createRevisionRun>[1], "definitionId">,
+) {
   await client.query(
     `INSERT INTO runs(tenant_id,id,thread_id,status,created_at,updated_at,origin) VALUES($1,$2,$3,'queued',now(),now(),$4)`,
     [tenantId, runId, threadId, origin],

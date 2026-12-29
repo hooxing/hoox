@@ -922,13 +922,13 @@ describe("批量把真实运行加入评测集", () => {
     await query(
       `INSERT INTO admin_control_config_revisions
          (object_kind,object_key,revision,configuration,configuration_digest,created_by)
-       VALUES('model_provider',$1,1,$2::jsonb,$3,$4)`,
+       VALUES('model_provider',$1,1,$2::jsonb,$3,$4) ON CONFLICT DO NOTHING`,
       [providerKey, JSON.stringify(configuration), digest, adminUser],
     );
     await query(
       `INSERT INTO admin_control_active_configs
          (object_kind,object_key,revision,generation,activated_by,reason)
-       VALUES('model_provider',$1,1,1,$2,'评测测试发布')`,
+       VALUES('model_provider',$1,1,1,$2,'评测测试发布') ON CONFLICT DO NOTHING`,
       [providerKey, adminUser],
     );
     await query(
@@ -1119,8 +1119,12 @@ describe("批量把真实运行加入评测集", () => {
     ).toBeUndefined();
   });
 
-  it("脚本评分只读取已取证尝试的完整 HTTP 材料，并按正文权限审计和清理", async () => {
+  const toolVersion = "version-configured-evaluation";
+  async function toolFixture() {
     const configured = { toolName: "mcp__order__status", status: 503, body: "暂时无法核对订单" };
+    const configuredRevision = "revision_configured_evaluation";
+    if ((await query("SELECT 1 FROM agent_revisions WHERE id=$1", [configuredRevision])).length)
+      return { configuredRevision, configured };
     const baseline = required(
       (
         await query<{ content: AgentRevisionContentDto }>(
@@ -1130,8 +1134,7 @@ describe("批量把真实运行加入评测集", () => {
       )[0],
       "缺少原始 Agent 版本",
     );
-    const toolVersion = "version-configured-evaluation";
-    const configuredRevision = "revision_configured_evaluation";
+
     await query(
       `INSERT INTO external_tool_registration_drafts(draft_id,source,display_name,server_name,endpoint,timeout_ms,max_response_bytes,side_effect,idempotent,created_by,updated_by)
       VALUES('draft_evaluation_tool','mcp','订单工具','order','https://example.invalid/mcp',1000,512,'read_only',true,$1,$1)`,
@@ -1170,6 +1173,11 @@ describe("批量把真实运行加入评测集", () => {
         adminUser,
       ],
     );
+    return { configuredRevision, configured };
+  }
+
+  it("脚本评分只读取已取证尝试的完整 HTTP 材料，并按正文权限审计和清理", async () => {
+    const { configuredRevision, configured } = await toolFixture();
     const suite = await repo.independent.createSuite(
       adminUser,
       {
@@ -1408,6 +1416,7 @@ describe("批量把真实运行加入评测集", () => {
       name: "订单",
       input: inputText,
       finalReply,
+      turns: [{ input: inputText, finalReply }],
       toolCalls: [
         toolCall,
         {
@@ -1704,5 +1713,267 @@ describe("批量把真实运行加入评测集", () => {
         })
       ).items,
     ).toMatchObject([{ status: "added" }]);
+  });
+
+  async function finishTurn(run: string, reply: string, tool?: string) {
+    const events = [
+      ...(tool
+        ? [
+            { type: "tool.started", name: tool, callId: "lookup" },
+            {
+              type: "tool.completed",
+              name: tool,
+              callId: "lookup",
+              configured: true,
+              isError: true,
+            },
+          ]
+        : []),
+      { type: "message.delta", delta: reply },
+      { type: "message.completed", stopReason: "stop" },
+    ];
+    await query(
+      `INSERT INTO execution_attempts(tenant_id,attempt_id,run_id,thread_id,workspace_id,root_run_id,status,stage,next_event_sequence,created_at,updated_at,finished_at)
+      SELECT tenant_id,'attempt_'||run_id,run_id,thread_id,workspace_id,root_run_id,'succeeded','finished',$2,now(),now(),now() FROM run_execution_inputs WHERE run_id=$1`,
+      [run, events.length],
+    );
+    await query(
+      `INSERT INTO run_events(tenant_id,attempt_id,sequence,schema_version,kind,occurred_at,payload)
+      SELECT $1,$2,ord-1,1,'agent_event',clock_timestamp(),event FROM jsonb_array_elements($3::jsonb) WITH ORDINALITY AS e(event,ord)`,
+      [adminTenant, `attempt_${run}`, JSON.stringify(events)],
+    );
+    await query("UPDATE runs SET status='succeeded' WHERE id=$1", [run]);
+    await query(
+      "UPDATE thread_follow_up_queue SET state='finished',finished_at=now(),consumption_receipt='{}' WHERE run_id=$1",
+      [run],
+    );
+    await query(
+      "UPDATE thread_execution_heads SET active_run_id=NULL,active_turn_id=NULL WHERE active_run_id=$1",
+      [run],
+    );
+  }
+
+  it.each([
+    "completed",
+    "blocked",
+    "max_turns",
+    "simulation_error",
+    "run_failed",
+    "cancelled",
+  ] as const)("多轮评测按已提交的对话推进并结算 %s", async (stop) => {
+    const { configuredRevision, configured } = await toolFixture();
+    const suite = await repo.independent.createSuite(
+      adminUser,
+      { name: `多轮 ${stop}`, description: "" },
+      adminTenant,
+    );
+    const { suiteId } = suite;
+    const goal = "只告诉扮演模型的目标";
+    const input = "查订单";
+    const script = stop === "completed" || stop === "simulation_error";
+    const saved = await repo.independent.updateCases(adminUser, suiteId, {
+      expectedContentVersion: suite.contentVersion,
+      operations: [
+        {
+          op: "add",
+          value: {
+            name: "查询订单",
+            inputText: input,
+            goal,
+            ...(stop === "max_turns" ? { maxTurns: 2 } : {}),
+            attachments: [],
+            toolResponses: [configured],
+            assertions: [
+              { kind: "text_contains", value: "核对完成" },
+              { kind: "tool_called", toolName: configured.toolName },
+              standard,
+              ...(script ? [{ kind: "local_grader" as const }] : []),
+            ],
+          },
+        },
+      ],
+    });
+    const caseId = required(saved.changedCaseIds[0], "缺少用例");
+    const launch = {
+      expectedContentVersion: saved.contentVersion,
+      maxConcurrency: 1,
+      targets: [{ definitionId, revisionId: configuredRevision }],
+    };
+    await expect(repo.previewBatch(adminUser, suiteId, launch)).rejects.toMatchObject({
+      validationErrors: [{ code: "REVIEWER_REQUIRED" }],
+    });
+    await configureReviewer(suiteId);
+    const limit = stop === "max_turns" ? 2 : 10;
+    expect(await repo.previewBatch(adminUser, suiteId, { ...launch, repeats: 2 })).toMatchObject({
+      totalRuns: 2 * limit,
+      maxSimulatedReplies: 2 * (limit - 1),
+    });
+    const exported = await repo.independent.exportCaseFile(adminUser, suiteId, {
+      format: "jsonl",
+      contentVersion: saved.contentVersion,
+    });
+    expect(JSON.parse(exported.body)).toMatchObject({ goal, maxTurns: limit });
+    await expect(
+      repo.independent.exportCaseFile(adminUser, suiteId, {
+        format: "csv",
+        contentVersion: saved.contentVersion,
+      }),
+    ).rejects.toMatchObject({ code: "INVALID_REQUEST" });
+    const launched = await repo.launchBatches(
+      adminUser,
+      suiteId,
+      launch,
+      `multi-${stop}-${suffix}`,
+    );
+    const batchId = required(launched.batches[0], "缺少批次").batchId;
+    const path = { suiteId, batchId, caseId };
+    const command = new PgEvaluationCommand(runtime);
+    const explorer = new PgAdminRunExplorerRepository(control);
+    let simulations = 0;
+    const reviews: unknown[] = [];
+    const createDriver = () =>
+      new PgEvaluationDriver(
+        control,
+        (req) => command.execute(req),
+        (...args) => explorer.evaluationEvidence(...args),
+        { globalLimit: 1, leaseMs: 30000, pollMs: 1 },
+        async (req) => async () => {
+          const usage = { inputTokens: 10, outputTokens: 2 };
+          if (!req.simulation) {
+            reviews.push(req);
+            return { ...usage, score: 1, reason: "已按要求答复" };
+          }
+          simulations++;
+          if (stop === "simulation_error") return { ...usage, reasonCode: "review_format_invalid" };
+          if (req.simulation.turns.length === 1)
+            return { ...usage, action: "reply", reason: "订单 42" };
+          return {
+            ...usage,
+            action: stop === "blocked" ? "blocked" : "completed",
+            reason: "用户说明",
+          };
+        },
+      );
+    const driver = createDriver();
+    const first = required(await driver.claim(), "缺少首轮租约");
+    expect(first.batchId).toBe(batchId);
+    expect(await command.execute(first)).toBe("active");
+    await finishTurn(first.plannedRunId, "订单号？", configured.toolName);
+    await driver.process(first);
+    const cli = { workspaceId: adminTenant, tokenId: await createToken(["evaluations:read"]) };
+    if (stop === "simulation_error") {
+      expect(simulations).toBe(2);
+      expect(await repo.getBatchCase(adminUser, path)).toMatchObject({
+        outcome: "unknown",
+        stopReason: stop,
+        content: { stopExplanation: expect.stringContaining("review_format_invalid") },
+      });
+      await expect(repo.getLocalGraderEvidence(adminUser, path, cli)).rejects.toMatchObject({
+        code: "CONFLICT",
+      });
+      return;
+    }
+    expect(simulations).toBe(1);
+    if (stop === "cancelled") await repo.cancelIndependentBatch(adminUser, suiteId, batchId);
+    const resumed = createDriver();
+    const next = required(await resumed.claim(), "缺少下一轮租约");
+    if (stop === "cancelled") {
+      await resumed.process(next);
+      expect(await repo.getBatchCase(adminUser, path)).toMatchObject({
+        outcome: "cancelled",
+        stopReason: stop,
+        turnCount: 1,
+      });
+      expect(
+        await query("SELECT 1 FROM runs WHERE thread_id=$1", [first.plannedRunId]),
+      ).toHaveLength(1);
+      return;
+    }
+    const second = required(next.currentRunId, "没有提交下一句");
+    expect(await command.execute(next)).toBe("active");
+    await query(
+      "UPDATE agent_evaluation_case_jobs SET lease_until=now()-interval '1 second' WHERE evaluation_run_id=$1",
+      [batchId],
+    );
+    const replay = required(await resumed.claim(), "缺少重领租约");
+    expect(await command.execute(replay)).toBe("active");
+    const inputs = await query(
+      `SELECT r.input_text,s.revision_id FROM run_execution_inputs r JOIN run_agent_snapshots s USING(tenant_id,run_id) WHERE r.thread_id=$1 ORDER BY r.input_text`,
+      [first.plannedRunId],
+    );
+    expect(inputs).toHaveLength(2);
+    expect(inputs).toEqual(
+      expect.arrayContaining(
+        [input, "订单 42"].map((input_text) => ({ input_text, revision_id: configuredRevision })),
+      ),
+    );
+    expect(JSON.stringify(inputs)).not.toContain(goal);
+    for (const tenant of [adminTenant, customerTenant]) {
+      const result = await withTenantTransaction(runtime, { tenantId: tenant }, (client) =>
+        client.query(
+          "SELECT tool_responses FROM runtime_evaluation_tool_responses WHERE run_id=ANY($1)",
+          [[first.plannedRunId, second]],
+        ),
+      );
+      expect(result.rows).toEqual(
+        tenant === adminTenant
+          ? [{ tool_responses: [configured] }, { tool_responses: [configured] }]
+          : [],
+      );
+    }
+    if (stop === "run_failed") await query("UPDATE runs SET status='failed' WHERE id=$1", [second]);
+    else await finishTurn(second, "核对完成");
+    await resumed.process(replay);
+    const detail = await repo.getBatchCase(adminUser, path);
+    expect(detail).toMatchObject({
+      outcome: stop === "run_failed" ? "failed" : script ? "unknown" : "passed",
+      turnCount: 2,
+      stopReason: stop,
+    });
+    if (stop === "run_failed") {
+      expect(reviews).toHaveLength(0);
+      return;
+    }
+    expect(reviews).toMatchObject([
+      {
+        caseInput: "订单 42",
+        priorTurns: [{ userText: input, assistantText: "订单号？" }],
+        evidence: { toolCalls: [{ toolName: configured.toolName }] },
+      },
+    ]);
+    expect(detail).toMatchObject({
+      metrics: { reviewUsage: { tokens: { input: stop === "max_turns" ? 20 : 30 } } },
+      content: {
+        goal,
+        maxTurns: limit,
+        finalReply: "核对完成",
+        turns: [
+          {
+            input,
+            simulated: false,
+            finalReply: "订单号？",
+            actualToolCalls: [{ toolName:configured.toolName,status:"failed" }],
+          },
+          { input: "订单 42", simulated: true, finalReply: "核对完成", actualToolCalls: [] },
+        ],
+      },
+    });
+    expect(await repo.getMatrix(adminUser, suiteId, { batchIds: batchId })).toMatchObject({
+      rows: [{ cells: [{ stopReason: stop, turnCount: 2 }] }],
+    });
+    if (script) {
+      expect(await repo.getLocalGraderEvidence(adminUser, path, cli)).toMatchObject({
+        input,
+        finalReply: "核对完成",
+        turns: [
+          { input, finalReply: "订单号？" },
+          { input: "订单 42", finalReply: "核对完成" },
+        ],
+        toolCalls: [{ tool: configured.toolName, configured: true }],
+      });
+      await expect(
+        repo.getLocalGraderEvidence(adminUser, path, { ...cli, workspaceId: customerTenant }),
+      ).rejects.toMatchObject({ code: "NOT_FOUND" });
+    }
   });
 });

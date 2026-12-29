@@ -303,9 +303,10 @@ async function selectCases(
            FROM agent_evaluation_cases prior WHERE prior.suite_id=$1 AND prior.id=$4))
        ORDER BY c.created_at,c.id COLLATE "C" LIMIT ($5 + 1)
      ), selected AS MATERIALIZED (
-       SELECT p.*,responses.tool_responses,${evaluationReplayColumn("p", "prior_turns")} AS replay_turns,
+       SELECT p.*,dialogue.goal,dialogue.max_turns,responses.tool_responses,${evaluationReplayColumn("p", "prior_turns")} AS replay_turns,
          ${evaluationReplayColumn("p", "judgement")} AS source_judgement FROM (SELECT id FROM picked ORDER BY created_at,id COLLATE "C" LIMIT $5) ids
        JOIN admin_evaluation_case_projection p ON p.id=ids.id AND p.suite_id=$1
+       LEFT JOIN admin_evaluation_case_dialogue dialogue ON (dialogue.suite_id,dialogue.id)=(p.suite_id,p.id)
        LEFT JOIN admin_evaluation_case_tool_responses responses ON (responses.suite_id,responses.id)=(p.suite_id,p.id)
      ), access AS MATERIALIZED (
        SELECT scope.allowed${
@@ -335,6 +336,7 @@ async function selectCases(
          )) ELSE '{}'::jsonb END
            || CASE WHEN p.replay_turns IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('priorTurns',p.replay_turns) END
            || CASE WHEN p.source_judgement IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('judgement',p.source_judgement) END
+           || CASE WHEN p.goal IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('goal',p.goal,'maxTurns',p.max_turns) END
            || CASE WHEN p.tool_responses IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('toolResponses',p.tool_responses) END END) ORDER BY p.created_at,p.id COLLATE "C")
        FROM selected p CROSS JOIN LATERAL (SELECT NOT p.is_imported OR EXISTS (
          SELECT 1 FROM audited a WHERE a.tenant_id=p.source_tenant_id AND a.run_id=p.source_run_id
@@ -379,12 +381,12 @@ async function insertCases(
   // 用例按 created_at 展示，而默认值是事务时间，同批会并列。起点取一次时钟时间，批内按提交位置递增。
   await client.query(
     `WITH stamped AS MATERIALIZED (SELECT clock_timestamp() AS started)
-   INSERT INTO agent_evaluation_cases(id,suite_id,name,input_text,attachments,assertions,tool_responses,created_at)
-   SELECT item.id,$1,item.name,item."inputText",item.attachments,item.assertions,
+   INSERT INTO agent_evaluation_cases(id,suite_id,name,input_text,attachments,assertions,goal,max_turns,tool_responses,created_at)
+   SELECT item.id,$1,item.name,item."inputText",item.attachments,item.assertions,item.goal,COALESCE(item."maxTurns",10),
           NULLIF(item."toolResponses",'[]'::jsonb),
           stamped.started+item.position*interval '1 microsecond'
    FROM stamped,jsonb_to_recordset($2::jsonb)
-     AS item(id text,name text,"inputText" text,attachments jsonb,assertions jsonb,"toolResponses" jsonb,position integer)`,
+     AS item(id text,name text,"inputText" text,attachments jsonb,assertions jsonb,goal text,"maxTurns" integer,"toolResponses" jsonb,position integer)`,
     [suiteId, JSON.stringify(rows)],
   );
   return rows.map((row) => row.id);
@@ -648,10 +650,12 @@ export class PgIndependentEvaluationSuites {
             released += await releaseCopies(client, suiteId, op.caseId, keep);
           }
           // 留空的字段不进入 SET，避免为保留旧值读取受列 ACL 保护的基础列。
-          const values = [op.caseId, suiteId];
+          const values: (string | number | null)[] = [op.caseId, suiteId];
           const changes = ["updated_at=clock_timestamp()"];
           for (const [column, value, cast] of [
             ["name", name, ""],
+            ["goal", op.changes.goal, ""],
+            ["max_turns", op.changes.goal === null ? 10 : op.changes.maxTurns, ""],
             ["input_text", inputText, ""],
             [
               "tool_responses",
@@ -780,6 +784,9 @@ export class PgIndependentEvaluationSuites {
             name: item.name,
             inputText: item.content.inputText,
             assertions: item.content.assertions,
+            ...(item.content.goal
+              ? { goal: item.content.goal, maxTurns: item.content.maxTurns }
+              : {}),
             ...(item.content.toolResponses ? { toolResponses: item.content.toolResponses } : {}),
           };
         }),

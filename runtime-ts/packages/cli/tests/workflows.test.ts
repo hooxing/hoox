@@ -206,6 +206,31 @@ describe("本地输入", () => {
     expect(fetcher).not.toHaveBeenCalled();
   });
 
+  it.each([false, true])("add-cases 保留多轮题目标和轮数，JSONL=%s", async (jsonl) => {
+    const file = join(directory, "cases");
+    const item = {
+      name: "预约",
+      inputText: "我想改约。",
+      goal: "改到周五",
+      maxTurns: 5,
+      assertions: [],
+    };
+    await writeFile(file, JSON.stringify(jsonl ? item : [item]));
+    const fetcher = vi.fn<typeof fetch>(async (_input, init) => {
+      if (init?.method === "GET") return envelope({ contentVersion: 1 });
+      expect(JSON.parse(String(init?.body))).toMatchObject({
+        operations: [{ op: "add", value: item }],
+      });
+      return envelope({ contentVersion: 2, changedCaseIds: ["case"] });
+    });
+    const result = await run(
+      ["eval", "add-cases", "suite_example", "--input", file, "--json"],
+      fetcher,
+    );
+    expect(result.code).toBe(0);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+
   it.each([false, true])("add-cases 用输入位置报告匹配分支的错误，JSONL=%s", async (jsonl) => {
     const file = join(directory, "cases");
     const first = { name: "首题", inputText: "输入", assertions: [] };

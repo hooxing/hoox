@@ -208,7 +208,7 @@ async function summarizeBatches(
   ]);
   const run = await client.query<UsageRow & { n: string }>(
     `WITH facts AS MATERIALIZED (
-      SELECT u.evaluation_run_id AS n,CASE WHEN $2::text IS NULL THEN b.total_cases ELSE 1 END AS population,
+      SELECT u.evaluation_run_id AS n,count(*) OVER (PARTITION BY u.evaluation_run_id) + CASE WHEN $2::text IS NULL THEN b.total_cases-(SELECT count(*) FROM agent_evaluation_case_jobs j WHERE j.evaluation_run_id=b.id AND j.run_id IS NOT NULL) ELSE 0 END AS population,
         CASE WHEN u.output_tokens IS NOT NULL AND u.cache_read_tokens IS NOT NULL THEN u.input_tokens END AS input_tokens,
         CASE WHEN u.input_tokens IS NOT NULL AND u.cache_read_tokens IS NOT NULL THEN u.output_tokens END AS output_tokens,
         CASE WHEN u.input_tokens IS NOT NULL AND u.output_tokens IS NOT NULL THEN u.cache_read_tokens END AS cache_read_tokens,
@@ -228,8 +228,8 @@ async function summarizeBatches(
   const runById = new Map(run.rows.map((row) => [row.n, row]));
   const reviewById = new Map(review.rows.map((row) => [row.n, row]));
   return rows.map((row) => {
-    const population = caseId === undefined ? row.total_cases : 1;
     const runUsage = runById.get(row.id);
+    const population = Number(runUsage?.population ?? (caseId === undefined ? row.total_cases : 1));
     const reviewUsage = reviewById.get(row.id);
     return {
       batchId: row.id,
@@ -893,10 +893,12 @@ export class PgEvaluationRepository {
                   jsonb_build_object('id',id,'name',e.name,'inputText',e.input_text,'attachments',e.attachments,'assertions',e.assertions)
                     || CASE WHEN ${evaluationReplayColumn("e", "prior_turns")} IS NULL THEN '{}'::jsonb
                       ELSE jsonb_build_object('priorTurns',to_jsonb(e)->'prior_turns') END
+                    || CASE WHEN dialogue.goal IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('goal',dialogue.goal,'maxTurns',dialogue.max_turns) END
                     || CASE WHEN responses.tool_responses IS NULL THEN '{}'::jsonb
                       ELSE jsonb_build_object('toolResponses',responses.tool_responses) END,
                   e.name,e.assertions,is_imported,source,$4::jsonb,$5::text
              FROM admin_evaluation_execution_case e JOIN agent_evaluation_cases c USING(suite_id,id)
+             LEFT JOIN admin_evaluation_case_dialogue dialogue USING(suite_id,id)
              LEFT JOIN admin_evaluation_case_tool_responses responses USING(suite_id,id)
             WHERE suite_id=$2 AND c.removed_at IS NULL AND ($6::text[] IS NULL OR c.id=ANY($6))`,
       [
@@ -955,17 +957,14 @@ export class PgEvaluationRepository {
     input: LaunchInput,
   ): Promise<EvaluationData<"previewBatch">> {
     return withTransaction(this.pool, async (client) => {
-      const { suiteVersion, totalCases, totalRuns, missingTools } = await this.inspectLaunch(
-        client,
-        actor,
-        suiteId,
-        input,
-      );
+      const { suiteVersion, totalCases, totalRuns, maxSimulatedReplies, missingTools } =
+        await this.inspectLaunch(client, actor, suiteId, input);
       return {
         suiteId,
         suiteVersion,
         totalCases,
         totalRuns,
+        ...(maxSimulatedReplies ? { maxSimulatedReplies } : {}),
         missingTools,
         estimate:
           input.caseIds || (input.repeats ?? 1) > 1
@@ -1153,20 +1152,21 @@ export class PgEvaluationRepository {
     const totalCases = Number(count?.count ?? 0);
     if (input.caseIds && (input.caseIds.length === 0 || input.caseIds.length !== totalCases))
       throw evaluationFieldError("/caseIds", "INVALID_VALUE", "请指定该套件内仍有效且不重复的用例");
-    const totalRuns = totalCases * input.targets.length * repeats;
-    if (totalRuns > 6000) throw new EvaluationRedesignError("PAYLOAD_TOO_LARGE");
+
     // 同语句给精确来源记审计，只返回大小和可用于缺工具提示的断言类型/工具名。
     const facts = await client.query<{
       bytes: string;
       readable: string;
       needs_reviewer: boolean;
+      simulated: string;
       names: Array<{ toolName: string; cases: number }>;
       responses: Array<{ toolName: string; bytes: number }>;
     }>(
       `
-      WITH selected AS MATERIALIZED (SELECT p.*,responses.tool_responses FROM admin_evaluation_case_projection p
+      WITH selected AS MATERIALIZED (SELECT p.*,dialogue.goal,dialogue.max_turns,responses.tool_responses FROM admin_evaluation_case_projection p
         JOIN agent_evaluation_cases c USING(suite_id,id)
-        LEFT JOIN admin_evaluation_case_tool_responses responses USING(suite_id,id)
+        LEFT JOIN admin_evaluation_case_dialogue dialogue USING(suite_id,id)
+             LEFT JOIN admin_evaluation_case_tool_responses responses USING(suite_id,id)
         WHERE suite_id=$1 AND c.removed_at IS NULL
           AND ($5::text[] IS NULL OR c.id=ANY($5))),
       audited AS (INSERT INTO admin_run_content_access_audits(audit_id,actor_user_id,tenant_id,run_id,query_summary,returned_run_count)
@@ -1177,9 +1177,10 @@ export class PgEvaluationRepository {
         SELECT 1 FROM audited a WHERE a.tenant_id=p.source_tenant_id AND a.run_id=p.source_run_id
           AND a.query_summary->>'caseId'=p.id AND a.query_summary->>'suiteId'=p.suite_id
           AND a.query_summary->>'threadId'=p.source_thread_id AND a.query_summary->>'importAuditId'=p.import_audit_id)))
-      SELECT (SELECT COALESCE(sum(octet_length(jsonb_build_object('id',id,'name',name,'inputText',input_text,'attachments',attachments,'assertions',assertions)::text)+octet_length(assertions::text)+octet_length(name)+COALESCE(octet_length(tool_responses::text),0)+$4::int+1024),0) FROM allowed)::text AS bytes,
+      SELECT (SELECT COALESCE(sum(octet_length(jsonb_build_object('id',id,'name',name,'inputText',input_text,'attachments',attachments,'assertions',assertions)::text)+octet_length(assertions::text)+octet_length(name)+COALESCE(octet_length(tool_responses::text),0)+COALESCE(octet_length(to_jsonb(goal)::text),0)+$4::int+1024),0) FROM allowed)::text AS bytes,
         (SELECT count(*) FROM allowed)::text AS readable,
-        EXISTS(SELECT 1 FROM allowed WHERE assertions @> '[{"kind":"model_score"}]'::jsonb) AS needs_reviewer,
+        (SELECT COALESCE(sum(max_turns-1),0) FROM allowed WHERE goal IS NOT NULL) AS simulated,
+        EXISTS(SELECT 1 FROM allowed WHERE goal IS NOT NULL OR assertions @> '[{"kind":"model_score"}]'::jsonb) AS needs_reviewer,
         COALESCE((SELECT jsonb_agg(jsonb_build_object('toolName',t.name,'bytes',t.bytes) ORDER BY t.name) FROM (
           SELECT response->>'toolName' AS name,max(octet_length(response->>'body')) AS bytes
           FROM allowed CROSS JOIN LATERAL jsonb_array_elements(tool_responses) response
@@ -1203,11 +1204,14 @@ export class PgEvaluationRepository {
       ).rowCount
     )
       throw new EvaluationRedesignError("FORBIDDEN");
+    const maxSimulatedReplies = Number(row.simulated) * input.targets.length * repeats;
+    const totalRuns = totalCases * input.targets.length * repeats + maxSimulatedReplies;
+    if (totalRuns > 6000) throw new EvaluationRedesignError("PAYLOAD_TOO_LARGE");
     if (!config && row.needs_reviewer)
       throw evaluationFieldError(
         "/reviewer",
         "REVIEWER_REQUIRED",
-        "套件含模型评分断言，请先配置评审模型和评分标准",
+        "套件含多轮题或模型评分断言，请先配置评审模型和评分标准",
       );
     if (Number(row.bytes) * input.targets.length * repeats > 32 * 1024 * 1024)
       throw new EvaluationRedesignError("PAYLOAD_TOO_LARGE");
@@ -1264,7 +1268,7 @@ export class PgEvaluationRepository {
         .filter((name) => !enabled.has(name.toolName))
         .map((name) => ({ target, toolName: name.toolName, affectedCaseCount: name.cases })),
     );
-    return { suiteVersion, totalCases, totalRuns, missingTools };
+    return { suiteVersion, totalCases, totalRuns, maxSimulatedReplies, missingTools };
   }
 
   async listBatches(

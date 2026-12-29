@@ -1,11 +1,10 @@
-import { isWriteDiscarded } from "./api.js";
-import { CopyIdButton } from "./identifier.js";
-import { displayError } from "./admin-error-message.js";
-import { useAdminCopy } from "./i18n/copy.js";
 import type { EvaluationBatchSummary, EvaluationSuiteDetail } from "@hoox/protocol";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Alert, Button, Empty, Segmented, Select, Space, Spin, Tag } from "antd";
 import { useEffect, useMemo, useState } from "react";
+import { displayError } from "./admin-error-message.js";
+import { isWriteDiscarded } from "./api.js";
+import { computeSampleGroupOrder, stopReasonShortLabel } from "./evaluation-multiturn.js";
 import type {
   EvaluationRedesignAgentApiContract,
   EvaluationRedesignApiContract,
@@ -33,6 +32,8 @@ import {
   RevisionLabel,
   useAgentRevisionLabelMap,
 } from "./evaluation-revision-labels.js";
+import { useAdminCopy } from "./i18n/copy.js";
+import { CopyIdButton } from "./identifier.js";
 import { PlatformDate } from "./platform-page.js";
 
 const MAX_MATRIX_COLUMNS = 6;
@@ -211,6 +212,11 @@ export function EvaluationMatrixPanel({
     definitionIds: allBatches.map((item) => item.target.definitionId),
   });
 
+  const sampleOrderByBatchId = useMemo(
+    () => computeSampleGroupOrder([...columns, ...allBatches]),
+    [columns, allBatches],
+  );
+
   const batchOptions = useMemo(
     () =>
       allBatches.map((item) => {
@@ -228,13 +234,17 @@ export function EvaluationMatrixPanel({
           },
           t,
         );
+        const repeatOrder = sampleOrderByBatchId.get(item.batchId);
+        const repeatSuffix = repeatOrder
+          ? ` · ${t("evalMultiTurnRepeatN", repeatOrder.index)}`
+          : "";
         return {
           value: item.batchId,
-          label: `${agentName} · ${revisionLabel} · v${item.suiteVersion} · ${formatPassRate(item.passRate)}`,
+          label: `${agentName} · ${revisionLabel}${repeatSuffix} · v${item.suiteVersion} · ${formatPassRate(item.passRate)}`,
           title: formatRevisionTooltip(info, t),
         };
       }),
-    [allBatches, agentNameById, revisionMap, t],
+    [allBatches, agentNameById, revisionMap, sampleOrderByBatchId, t],
   );
 
   const baselineOptions = useMemo(
@@ -254,13 +264,17 @@ export function EvaluationMatrixPanel({
           },
           t,
         );
+        const repeatOrder = sampleOrderByBatchId.get(col.batchId);
+        const repeatSuffix = repeatOrder
+          ? ` · ${t("evalMultiTurnRepeatN", repeatOrder.index)}`
+          : "";
         return {
           value: col.batchId,
-          label: `${agentName} · ${revisionLabel}`,
+          label: `${agentName} · ${revisionLabel}${repeatSuffix}`,
           title: formatRevisionTooltip(info, t),
         };
       }),
-    [columns, agentNameById, revisionMap, t],
+    [columns, agentNameById, revisionMap, sampleOrderByBatchId, t],
   );
 
   const activeRowIndex = activeCell
@@ -522,6 +536,7 @@ export function EvaluationMatrixPanel({
                   <th className="eval-matrix-sticky-col">{t("casesIncludedPerRun")}</th>
                   {columns.map((col) => {
                     const isBaseline = col.batchId === effectiveBaselineId;
+                    const repeatOrder = sampleOrderByBatchId.get(col.batchId);
                     const agentName =
                       agentNameById.get(col.target.definitionId) ?? t("evaluationAgentUnavailable");
                     const revisionInfo = lookupRevisionLabel(
@@ -565,6 +580,7 @@ export function EvaluationMatrixPanel({
 
                         <div className="eval-col-badges">
                           {isBaseline && <Tag>{t("baseline")}</Tag>}
+                          {repeatOrder && <Tag>{t("evalMultiTurnRepeatN", repeatOrder.index)}</Tag>}
                           <Tag className="eval-mono">v{col.suiteVersion}</Tag>
                           <Tag color={col.status === "failed" ? "error" : "default"}>
                             {batchStatusLabels(t)[col.status]}
@@ -762,6 +778,16 @@ export function EvaluationMatrixPanel({
                           },
                           t,
                         );
+                        const cellMultiTurnParts = [
+                          cell.turnCount !== undefined
+                            ? t("evalMultiTurnTurnsTag", cell.turnCount)
+                            : undefined,
+                          cell.stopReason ? stopReasonShortLabel(cell.stopReason, t) : undefined,
+                        ].filter((part): part is string => part !== undefined);
+                        const cellMultiTurnSummary =
+                          cellMultiTurnParts.length > 0
+                            ? cellMultiTurnParts.join(" · ")
+                            : undefined;
 
                         return (
                           <td
@@ -808,18 +834,23 @@ export function EvaluationMatrixPanel({
                                   </span>
                                 )}
                               </div>
-                              <div className="eval-cell-bottom">
-                                <span className="eval-mono">
-                                  {cell.score !== undefined
-                                    ? t("scoreN", cell.score.toFixed(2))
-                                    : "—"}
-                                </span>
-                                {cell.changeReason && (
-                                  <span className="eval-cell-reason">
-                                    {changeReasonLabels(t)[cell.changeReason]}
-                                  </span>
-                                )}
-                              </div>
+                              {cellMultiTurnSummary && (
+                                <div className="eval-cell-multiturn">{cellMultiTurnSummary}</div>
+                              )}
+                              {(cell.score !== undefined || cell.changeReason !== undefined) && (
+                                <div className="eval-cell-bottom">
+                                  {cell.score !== undefined && (
+                                    <span className="eval-mono">
+                                      {t("scoreN", cell.score.toFixed(2))}
+                                    </span>
+                                  )}
+                                  {cell.changeReason && (
+                                    <span className="eval-cell-reason">
+                                      {changeReasonLabels(t)[cell.changeReason]}
+                                    </span>
+                                  )}
+                                </div>
+                              )}
                               {sample && (
                                 <div className="eval-redesign-muted-line">
                                   {t(
@@ -883,6 +914,7 @@ export function EvaluationMatrixPanel({
           batchId={activeCell.batchId}
           caseId={activeCell.caseId}
           column={activeColumn}
+          repeatInfo={sampleOrderByBatchId.get(activeCell.batchId)}
           agentName={
             activeColumn
               ? (agentNameById.get(activeColumn.target.definitionId) ??

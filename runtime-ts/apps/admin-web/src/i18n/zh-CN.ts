@@ -1850,7 +1850,7 @@ export const zhCN = {
   configuredToolResponses: "指定工具返回",
   configuredToolResponseUsed: "使用了指定返回",
   emptyToolResponseBody: "（空正文）",
-  configuredToolExecutionNotice: "只有指定了返回的工具不会实际调用。",
+  configuredToolExecutionNotice: "指定返回的工具不会发送请求；其他工具照常调用。",
   configuredToolMissing: "目标 Agent 版本未启用 HTTP 或 MCP 工具「{1}」。",
   configuredToolBodyTooLarge: "工具「{1}」的指定正文超过该版本的 {2} 字节上限。",
   snapshotAttachments: "快照附件（{1}）",

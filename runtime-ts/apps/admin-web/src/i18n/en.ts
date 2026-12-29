@@ -2088,7 +2088,8 @@ export const en = {
   configuredToolResponses: "Configured tool responses",
   configuredToolResponseUsed: "Used configured response",
   emptyToolResponseBody: "(Empty body)",
-  configuredToolExecutionNotice: "Only tools with a configured response are not called.",
+  configuredToolExecutionNotice:
+    "Calls with a configured response are not sent. Other tools run normally.",
   configuredToolMissing:
     "The target agent version does not have the HTTP or MCP tool “{1}” enabled.",
   configuredToolBodyTooLarge:

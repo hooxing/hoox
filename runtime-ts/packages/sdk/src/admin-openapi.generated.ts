@@ -354,21 +354,21 @@ type Schema_b401802531df6fe6 = {
   description?: string;
   reviewer?: { model: Schema_12adb3e6eeeca451; rubric: string } | null;
 };
-type Schema_c0e77c544b747e8f = {
+type Schema_e4fac322c47d5880 = {
   version: "v1";
   requestId: string;
-  data: Schema_8bfed6214028c0bc | Schema_4979512856b2e14f;
+  data: Schema_8e67468943b8d081 | Schema_4979512856b2e14f;
 };
 type Schema_8d5334e077a8c76b = {
   suiteId: string;
   contentVersion: number;
   changedCaseIds: Array<string>;
 };
-type Schema_8c03da5f2b9fd2cd = {
+type Schema_fead0029eefc3919 = {
   expectedContentVersion: number;
   operations: Array<
-    | { op: "add"; value: Schema_72b87bf1bd7bbf7e }
-    | { op: "update"; caseId: string; changes: Schema_9e32b8abf6ef62f7 }
+    | { op: "add"; value: Schema_ed550e51e14a9274 }
+    | { op: "update"; caseId: string; changes: Schema_9a4638be5e6b7bce }
     | { op: "retire"; caseId: string }
   >;
 };
@@ -435,10 +435,10 @@ type Schema_22b55acf78bbb5f5 = {
   rows: Array<Schema_8f4a1453b4481662 | Schema_4c260061ad6b791d>;
   nextCursor?: string;
 };
-type Schema_d6d3c92d0b9091ad = {
+type Schema_f7b86d0e714442eb = {
   version: "v1";
   requestId: string;
-  data: Schema_b2f4b19549a35281 | (Schema_d7c1de6e2292ea61 | Schema_194a66f404eaec7a);
+  data: Schema_f3c5d36efe806d1a | (Schema_d7c1de6e2292ea61 | Schema_194a66f404eaec7a);
 };
 type Schema_976a1fb877edcf64 = {
   name: string;
@@ -789,10 +789,10 @@ type Schema_12adb3e6eeeca451 = {
   providerDigest?: string;
   modelId: string;
 };
-type Schema_8bfed6214028c0bc = {
+type Schema_8e67468943b8d081 = {
   contentAccess: true;
   contentVersion: number;
-  items: Array<Schema_05f9da1f1f130e66>;
+  items: Array<Schema_eeba4a5671ef3d00>;
   nextCursor?: string;
 };
 type Schema_4979512856b2e14f = {
@@ -804,14 +804,14 @@ type Schema_4979512856b2e14f = {
   >;
   nextCursor?: string;
 };
-type Schema_72b87bf1bd7bbf7e = {
+type Schema_ed550e51e14a9274 = {
   name: string;
   inputText: string;
   assertions: Array<Schema_2b37c7a94416f3ec>;
   toolResponses?: Array<{ toolName: string; status: number; body: string }>;
   attachments: Array<{ kind: "artifact"; artifactId: string } | Schema_4f329bd7d2e628ed>;
 };
-type Schema_9e32b8abf6ef62f7 = {
+type Schema_9a4638be5e6b7bce = {
   name?: string;
   inputText?: string;
   assertions?: Array<Schema_2b37c7a94416f3ec>;
@@ -884,7 +884,7 @@ type Schema_4c260061ad6b791d = {
   imported: true;
   name: "[已脱敏导入用例]";
 };
-type Schema_b2f4b19549a35281 = {
+type Schema_f3c5d36efe806d1a = {
   caseId: string;
   name: string;
   imported: boolean;
@@ -897,7 +897,7 @@ type Schema_b2f4b19549a35281 = {
   run?: Schema_95d2ee59306b6ffe;
   metrics: Schema_8a9d941ee25df29f;
   contentAccess: true;
-  content: Schema_54ecb468a69a6a3e;
+  content: Schema_a9802ffeb6c336a5;
 };
 type Schema_d7c1de6e2292ea61 = {
   batchId: string;
@@ -1172,11 +1172,11 @@ type Schema_8f73d8da45b032a8 = {
   status: "queued" | "running" | "cancelled" | "completed" | "failed";
   passRate: number | null;
 };
-type Schema_05f9da1f1f130e66 = {
+type Schema_eeba4a5671ef3d00 = {
   caseId: string;
   name: string;
   imported: boolean;
-  content: Schema_79af080856cf8b00;
+  content: Schema_fe0be0bce53c2d40;
 };
 type Schema_4f329bd7d2e628ed = { kind: "resource"; resourceId: string; versionId: string };
 type Schema_640122e9947b2ea1 = {
@@ -1221,7 +1221,7 @@ type Schema_95d2ee59306b6ffe = {
   attempts: Array<Schema_8c24888e1f651eaf>;
   modelGenerationMs: number | null;
 };
-type Schema_54ecb468a69a6a3e = {
+type Schema_a9802ffeb6c336a5 = {
   priorTurns?: Array<Schema_dc58f7208ff93c9a>;
   judgement?: Schema_1931dff19e05474d;
   inputText: string;
@@ -1419,7 +1419,7 @@ type Schema_1fbe28b8e03d7ed8 = {
   inputSchema: { [key: string]: unknown };
   waitTimeoutMs?: number;
 };
-type Schema_79af080856cf8b00 = {
+type Schema_fe0be0bce53c2d40 = {
   priorTurns?: Array<Schema_dc58f7208ff93c9a>;
   judgement?: Schema_1931dff19e05474d;
   inputText: string;
@@ -1933,12 +1933,12 @@ export interface Operations {
     headers: Record<string, never>;
     body: never;
     query: { cursor?: string; limit?: number; contentVersion?: number };
-    response: Schema_c0e77c544b747e8f;
+    response: Schema_e4fac322c47d5880;
   };
   updateEvaluationCases: {
     path: { suiteId: string };
     headers: Record<string, never>;
-    body: Schema_8c03da5f2b9fd2cd;
+    body: Schema_fead0029eefc3919;
     query: Record<string, never>;
     response: { version: "v1"; requestId: string; data: Schema_8d5334e077a8c76b };
   };
@@ -2010,7 +2010,7 @@ export interface Operations {
     headers: Record<string, never>;
     body: never;
     query: Record<string, never>;
-    response: Schema_d6d3c92d0b9091ad;
+    response: Schema_f7b86d0e714442eb;
   };
   getEvaluationLocalGraderEvidence: {
     path: { suiteId: string; batchId: string; caseId: string };

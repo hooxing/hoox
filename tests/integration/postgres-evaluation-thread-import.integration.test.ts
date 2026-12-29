@@ -217,7 +217,9 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
     historicalMigrationDirectory = await mkdtemp(
       join(tmpdir(), "hoox-evaluation-thread-import-migrations-"),
     );
-    for (const migration of (await loadMigrations()).filter((entry) => entry.version <= 78)) {
+    for (const migration of (await loadMigrations()).filter(
+      (entry) => entry.version <= 78 || entry.name === "evaluation_tool_responses",
+    )) {
       const prefix = String(migration.version).padStart(4, "0");
       for (const direction of ["up", "down"] as const) {
         await copyFile(
@@ -5466,8 +5468,6 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
     );
     const path = { suiteId: suite.suiteId, batchId: batch.batchId, caseId };
     const { suiteId, contentVersion } = suite;
-    await useLegacyGateSchema();
-    const rule = await seedLegacyGate(f, suiteId);
     const readBatch = () => f.evaluations.getBatch(operatorUserId, suiteId, batch.batchId);
     const readCase = () => f.evaluations.getBatchCase(operatorUserId, path);
     const readAudit = async () =>
@@ -5479,10 +5479,14 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
           ),
         )
       ).rows;
-    const before = { batch: await readBatch(), cell: await readCase(), audit: await readAudit() };
+    const before = { batch: await readBatch(), cell: await readCase() };
     expect(before.cell).toMatchObject({ outcome: "failed", contentAccess: false });
     expect(before.cell).not.toHaveProperty("content");
-    expect(before.audit).toEqual([{ evaluation_gate_details: { before: [], after: [rule] } }]);
+
+    await useLegacyGateSchema();
+    const rule = await seedLegacyGate(f, suiteId);
+    const audit = await readAudit();
+    expect(audit).toEqual([{ evaluation_gate_details: { before: [], after: [rule] } }]);
 
     await migrateUp(migrator, migrationOptions());
     const insert = (client: PoolClient) =>
@@ -5521,9 +5525,10 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
       contentVersion: contentVersion + 1,
       status: "archived",
     });
-    expect({ batch: await readBatch(), cell: await readCase(), audit: await readAudit() }).toEqual(
-      before,
-    );
+    expect({ batch: await readBatch(), cell: await readCase(), audit: await readAudit() }).toEqual({
+      ...before,
+      audit,
+    });
     expect(
       await f.database((client) =>
         client.query("SELECT 1 FROM agent_evaluation_gates WHERE definition_id=$1", [

@@ -5,7 +5,7 @@ import {
   type EvaluationRedesignErrorEnvelope,
   type EvaluationRedesignRequest,
   evaluationCaseFileLimits,
-  evaluationToolResponseMaxBytes,
+  evaluationToolResponsesMaxBytes,
 } from "@hoox/protocol";
 import { Value } from "@sinclair/typebox/value";
 import { compileEvaluationPattern, EvaluationPatternError } from "./evaluation-regex.js";
@@ -72,6 +72,7 @@ export function validateEvaluationToolResponses(
   prefix: string,
 ): void {
   const seen = new Set<string>();
+  let totalBytes = 0;
   for (const [index, { toolName, body }] of (responses ?? []).entries()) {
     if (seen.has(toolName) || !toolName.isWellFormed() || toolName.includes("\0"))
       throw evaluationFieldError(
@@ -80,16 +81,11 @@ export function validateEvaluationToolResponses(
         "工具名称必须有效，同一题不能重复指定同一个工具",
       );
     seen.add(toolName);
-    if (
-      !body.isWellFormed() ||
-      body.includes("\0") ||
-      Buffer.byteLength(body) > evaluationToolResponseMaxBytes
-    )
-      throw evaluationFieldError(
-        `${prefix}/${index}/body`,
-        "INVALID_VALUE",
-        "正文须为有效文本且不能超过 1 MiB",
-      );
+    if (!body.isWellFormed() || body.includes("\0"))
+      throw evaluationFieldError(`${prefix}/${index}/body`, "INVALID_VALUE", "正文须为有效文本");
+    totalBytes += Buffer.byteLength(body);
+    if (totalBytes > evaluationToolResponsesMaxBytes)
+      throw evaluationFieldError(prefix, "INVALID_VALUE", "每题指定返回的正文合计不能超过 64 KiB");
   }
 }
 const forbiddenKeys = new Set(["constructor", "prototype", "__proto__"]);
@@ -360,7 +356,7 @@ export function parseEvaluationCaseFile(format: EvaluationCaseFileFormat, bytes:
       if (field)
         issue(
           line,
-          field.path.startsWith("/toolResponses/") ? "toolResponses" : "assertions",
+          field.path.startsWith("/toolResponses") ? "toolResponses" : "assertions",
           field.code === "REGEX_INVALID" ? "REGEX_INVALID" : "INVALID_FIELD",
           { path: field.path, message: field.message },
         );

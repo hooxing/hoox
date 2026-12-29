@@ -57,12 +57,12 @@ export const EvaluationRedesignAssertionSchema = Type.Union([
 ]);
 export type EvaluationRedesignAssertion = Static<typeof EvaluationRedesignAssertionSchema>;
 const Assertions = Type.Array(EvaluationRedesignAssertionSchema, { maxItems: 64 });
-export const evaluationToolResponseMaxBytes = 1048576;
+export const evaluationToolResponsesMaxBytes = 64 * 1024;
 const ToolResponse = Type.Object(
   {
     toolName: EvaluationToolCalledArgsAssertionSchema.properties.toolName,
     status: Type.Integer({ minimum: 100, maximum: 599 }),
-    body: Type.String({ maxLength: evaluationToolResponseMaxBytes }),
+    body: Type.String({ maxLength: evaluationToolResponsesMaxBytes }),
   },
   strict,
 );

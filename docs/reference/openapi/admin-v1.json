@@ -4558,7 +4558,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Schema_c0e77c544b747e8f"
+                  "$ref": "#/components/schemas/Schema_e4fac322c47d5880"
                 }
               }
             }
@@ -4639,7 +4639,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Schema_8c03da5f2b9fd2cd"
+                "$ref": "#/components/schemas/Schema_fead0029eefc3919"
               }
             }
           }
@@ -5634,7 +5634,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Schema_d6d3c92d0b9091ad"
+                  "$ref": "#/components/schemas/Schema_f7b86d0e714442eb"
                 }
               }
             }
@@ -12930,7 +12930,7 @@
           }
         }
       },
-      "Schema_79af080856cf8b00": {
+      "Schema_fe0be0bce53c2d40": {
         "additionalProperties": false,
         "type": "object",
         "required": ["inputText", "assertions", "attachments"],
@@ -12975,7 +12975,7 @@
                   "type": "integer"
                 },
                 "body": {
-                  "maxLength": 1048576,
+                  "maxLength": 65536,
                   "type": "string"
                 }
               }
@@ -13017,7 +13017,7 @@
           }
         }
       },
-      "Schema_05f9da1f1f130e66": {
+      "Schema_eeba4a5671ef3d00": {
         "additionalProperties": false,
         "type": "object",
         "required": ["caseId", "name", "imported", "content"],
@@ -13037,11 +13037,11 @@
             "type": "boolean"
           },
           "content": {
-            "$ref": "#/components/schemas/Schema_79af080856cf8b00"
+            "$ref": "#/components/schemas/Schema_fe0be0bce53c2d40"
           }
         }
       },
-      "Schema_8bfed6214028c0bc": {
+      "Schema_8e67468943b8d081": {
         "additionalProperties": false,
         "type": "object",
         "required": ["contentAccess", "contentVersion", "items"],
@@ -13059,7 +13059,7 @@
             "maxItems": 100,
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/Schema_05f9da1f1f130e66"
+              "$ref": "#/components/schemas/Schema_eeba4a5671ef3d00"
             }
           },
           "nextCursor": {
@@ -13141,7 +13141,7 @@
           }
         }
       },
-      "Schema_c0e77c544b747e8f": {
+      "Schema_e4fac322c47d5880": {
         "additionalProperties": false,
         "type": "object",
         "required": ["version", "requestId", "data"],
@@ -13159,7 +13159,7 @@
           "data": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/Schema_8bfed6214028c0bc"
+                "$ref": "#/components/schemas/Schema_8e67468943b8d081"
               },
               {
                 "$ref": "#/components/schemas/Schema_4979512856b2e14f"
@@ -13196,7 +13196,7 @@
           }
         }
       },
-      "Schema_72b87bf1bd7bbf7e": {
+      "Schema_ed550e51e14a9274": {
         "additionalProperties": false,
         "type": "object",
         "required": ["name", "inputText", "assertions", "attachments"],
@@ -13236,7 +13236,7 @@
                   "type": "integer"
                 },
                 "body": {
-                  "maxLength": 1048576,
+                  "maxLength": 65536,
                   "type": "string"
                 }
               }
@@ -13272,7 +13272,7 @@
           }
         }
       },
-      "Schema_9e32b8abf6ef62f7": {
+      "Schema_9a4638be5e6b7bce": {
         "additionalProperties": false,
         "type": "object",
         "properties": {
@@ -13311,7 +13311,7 @@
                   "type": "integer"
                 },
                 "body": {
-                  "maxLength": 1048576,
+                  "maxLength": 65536,
                   "type": "string"
                 }
               }
@@ -13365,7 +13365,7 @@
         },
         "minProperties": 1
       },
-      "Schema_8c03da5f2b9fd2cd": {
+      "Schema_fead0029eefc3919": {
         "additionalProperties": false,
         "type": "object",
         "required": ["expectedContentVersion", "operations"],
@@ -13391,7 +13391,7 @@
                       "type": "string"
                     },
                     "value": {
-                      "$ref": "#/components/schemas/Schema_72b87bf1bd7bbf7e"
+                      "$ref": "#/components/schemas/Schema_ed550e51e14a9274"
                     }
                   }
                 },
@@ -13411,7 +13411,7 @@
                       "type": "string"
                     },
                     "changes": {
-                      "$ref": "#/components/schemas/Schema_9e32b8abf6ef62f7"
+                      "$ref": "#/components/schemas/Schema_9a4638be5e6b7bce"
                     }
                   }
                 },
@@ -14718,7 +14718,7 @@
           }
         }
       },
-      "Schema_54ecb468a69a6a3e": {
+      "Schema_a9802ffeb6c336a5": {
         "additionalProperties": false,
         "type": "object",
         "required": ["inputText", "assertions", "attachments", "explanations"],
@@ -14763,7 +14763,7 @@
                   "type": "integer"
                 },
                 "body": {
-                  "maxLength": 1048576,
+                  "maxLength": 65536,
                   "type": "string"
                 }
               }
@@ -14885,7 +14885,7 @@
           }
         }
       },
-      "Schema_b2f4b19549a35281": {
+      "Schema_f3c5d36efe806d1a": {
         "additionalProperties": false,
         "type": "object",
         "required": [
@@ -15007,7 +15007,7 @@
             "type": "boolean"
           },
           "content": {
-            "$ref": "#/components/schemas/Schema_54ecb468a69a6a3e"
+            "$ref": "#/components/schemas/Schema_a9802ffeb6c336a5"
           }
         }
       },
@@ -15256,7 +15256,7 @@
           }
         }
       },
-      "Schema_d6d3c92d0b9091ad": {
+      "Schema_f7b86d0e714442eb": {
         "additionalProperties": false,
         "type": "object",
         "required": ["version", "requestId", "data"],
@@ -15274,7 +15274,7 @@
           "data": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/Schema_b2f4b19549a35281"
+                "$ref": "#/components/schemas/Schema_f3c5d36efe806d1a"
               },
               {
                 "anyOf": [

@@ -47,6 +47,20 @@ describe("评测批量文件", () => {
       issues: [{ field: "toolResponses", path: "/toolResponses/1/toolName" }],
     });
   });
+  it("按 UTF-8 字节限制一题配置的正文总量", () => {
+    const item = {
+      ...fixture,
+      toolResponses: ["http__one", "http__two"].map((toolName) => ({
+        toolName,
+        status: 500,
+        body: "错".repeat(11000),
+      })),
+    };
+    expect(parse("jsonl", JSON.stringify(item)).report).toMatchObject({
+      valid: false,
+      issues: [{ field: "toolResponses", path: "/toolResponses" }],
+    });
+  });
   it.each([
     '{"name":"原文","name":"替换","inputText":"","assertions":[]}',
     '{"name":"用例","inputText":"","assertions":[],"source":{"tenantId":"fake"}}',

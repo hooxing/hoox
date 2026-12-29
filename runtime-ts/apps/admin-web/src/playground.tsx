@@ -41,7 +41,7 @@ export function PlaygroundPage({ agentApi, runApi }: PlaygroundProps) {
   if (!list.data.items.length) return <Empty description={t("noAgentsToTry")} />;
   return (
     <div className="admin-page agent-page-wide workspace-page playground-page">
-      <WorkspacePageHead title="Playground" description={t("playgroundIntro")} />
+      <WorkspacePageHead title="Playground" />
       <StandalonePlayground agentApi={agentApi} runApi={runApi} definitions={list.data} />
     </div>
   );

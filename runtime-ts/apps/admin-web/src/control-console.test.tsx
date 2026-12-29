@@ -426,7 +426,7 @@ describe("统一平台管理导航", () => {
     await settle();
     await navigateAdmin(container, "执行策略");
     await settle();
-    expect(container.textContent).toContain("保存后无需重启");
+    expect(container.textContent).toContain("保存后仅对新任务生效");
     expect(container.textContent).not.toContain("变更原因");
     expect(container.querySelector('input[name="workerMaxConcurrentRuns"]')).toHaveProperty(
       "value",
@@ -509,11 +509,6 @@ describe("统一平台管理导航", () => {
         ["native", "正常模式"],
         ["ptc", "PTC 模式（实验）"],
       ]);
-      const description = document.getElementById(
-        modeSelect().getAttribute("aria-describedby") ?? "",
-      );
-      expect(description?.textContent).toContain("任务首次开始执行时确定工具调用模式");
-      expect(description?.textContent).toContain("后续执行和恢复均沿用原模式");
       for (const toolCallingMode of ["ptc", "native"] as const) {
         const expectedGeneration = active.revision;
         act(() => {
@@ -596,12 +591,7 @@ describe("统一平台管理导航", () => {
     expect(container.querySelector('input[value="run_code"]')).toBeNull();
     expect(container.querySelector('input[value="collapse_process_for_final_answer"]')).toBeNull();
     const description = container.querySelector(".runtime-tool-selection")?.textContent ?? "";
-    expect(description).toContain("正常模式与 PTC 模式共用此工具名单");
-    expect(description).toContain("首次执行时确定可用工具");
-    expect(description).toContain("后续执行或恢复时沿用同一名单");
-    expect(description).toContain("不能替代沙箱隔离");
-    expect(description).toContain("exec_command 仍可操作文件");
-    expect(description).toContain("关闭 read 不代表禁止读取文件系统");
+    expect(description).toContain("关闭 read 不限制 exec_command 读写文件");
     const form = container.querySelector("form");
     act(() => form?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
     await settle();
@@ -933,7 +923,6 @@ describe("统一平台管理导航", () => {
     expect(container.textContent).toContain("登录与注册");
     expect(container.textContent).toContain("第三方登录");
     expect(container.textContent).toContain("发信邮箱与 SMTP");
-    expect(container.textContent).toContain("密钥只保存在服务端");
     expect(container.querySelectorAll(".identity-provider-card")).toHaveLength(4);
 
     const emailVerificationToggle = container.querySelector<HTMLButtonElement>(
@@ -1384,16 +1373,13 @@ describe("统一平台管理导航", () => {
     expect(accounts?.textContent).not.toContain("对话创建者");
     expect(conversations?.textContent).toContain("7 日活跃对话创建者2");
     expect(conversations?.textContent).toContain("含 API 身份");
-    expect(container.textContent).toContain("最近 24 小时更新过的对话");
-    expect(container.textContent).toContain("等待写入 Mem0");
+    expect(container.textContent).toContain("待写入");
     expect(container.textContent).toContain("Tokens/s");
     expect(container.textContent).toContain("62.5");
     expect(container.textContent).toContain("80%");
     expect(container.textContent).toContain("12,500");
     expect(container.textContent).toContain("2,500");
     expect(container.textContent).toContain("Agent 运营指标");
-    expect(container.textContent).toContain("平均轮次");
-    expect(container.textContent).toContain("结果未知率");
     expect(api.agentMetrics).toHaveBeenCalled();
     const metricForm = container.querySelector<HTMLFormElement>(".platform-metric-filters");
     expect(metricForm?.querySelector('button[type="submit"]')?.textContent).toContain("应用筛选");
@@ -1530,7 +1516,7 @@ describe("统一平台管理导航", () => {
     act(() => disable.click());
     expect(api.updateUserStatus).not.toHaveBeenCalled();
     expect(container.querySelector(".user-status-confirm input")).toBeNull();
-    expect(container.textContent).toContain("提交后将立即拒绝登录并撤销现有会话");
+    expect(container.textContent).toContain("停用后立即踢出登录，无法再登录");
     const confirm = [...container.querySelectorAll<HTMLButtonElement>("button")].find(
       (item) => item.textContent === "确认停用",
     );
@@ -1568,7 +1554,7 @@ describe("统一平台管理导航", () => {
     );
     if (disable === undefined) throw new Error("停用按钮缺失");
     act(() => disable.click());
-    expect(container.textContent).toContain("拒绝该终端用户的后续 API 请求");
+    expect(container.textContent).toContain("停用后拒绝后续 API 请求");
     act(() => root.unmount());
     container.remove();
   });
@@ -1767,7 +1753,7 @@ describe("统一平台管理导航", () => {
     );
     if (editButton === undefined) throw new Error("编辑按钮缺失");
     act(() => editButton.click());
-    expect(container.textContent).toContain("已加密保存（••••••••）");
+    expect(container.textContent).toContain("已保存（••••••••）");
 
     const advToggle = [...container.querySelectorAll<HTMLButtonElement>("button")].find((item) =>
       item.textContent?.includes("高级设置"),
@@ -1798,7 +1784,7 @@ describe("统一平台管理导航", () => {
     expect(vi.mocked(api.saveModelConfiguration).mock.calls[0]?.[0]).not.toHaveProperty("activate");
     expect(vi.mocked(api.saveModelConfiguration).mock.calls[0]?.[0]).not.toHaveProperty("apiKey");
     expect(api.publish).not.toHaveBeenCalled();
-    expect(container.querySelector('[role="alert"]')?.textContent).toContain("并发冲突");
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain("配置已被他人更新");
     expect(container.textContent).toContain("刷新此卡片");
     expect(container.querySelector('form button[type="submit"]')).not.toBeNull();
     act(() => root.unmount());
@@ -1822,9 +1808,8 @@ describe("统一平台管理导航", () => {
     const defaultBar = container.querySelector<HTMLElement>(".mc-default-model-bar");
     if (defaultBar === null) throw new Error("平台默认模型状态栏缺失");
     expect(defaultBar.textContent).toContain("平台默认模型");
-    expect(defaultBar.textContent).toContain("即选即生效");
     expect(defaultBar.textContent).toContain("DeepSeek / Model A");
-    expect(defaultBar.textContent).toContain("新任务生效");
+    expect(defaultBar.textContent).toContain("仅对新任务生效");
     expect(defaultBar.textContent).not.toContain("Revision");
     expect(defaultBar.textContent).not.toContain("Generation");
     expect(defaultBar.textContent).not.toContain("版本");
@@ -2762,7 +2747,7 @@ describe("统一平台管理导航", () => {
       await settle();
       expect(vi.mocked(retryApi.overview)).toHaveBeenCalledTimes(failedOverviewCalls + 1);
       expect(retryContainer.querySelector(".mc-inline-alert")).toBeNull();
-      expect(retryContainer.textContent).toContain("新任务将暂用部署配置");
+      expect(retryContainer.textContent).toContain("当前使用部署环境变量");
 
       act(() => retryRoot.unmount());
       retryContainer.remove();
@@ -2797,7 +2782,7 @@ describe("统一平台管理导航", () => {
     await act(async () => save.click());
     await settle();
     expect(container.querySelector(".mc-inline-alert.is-warning")?.textContent).toContain(
-      "并发冲突",
+      "配置已被他人更新",
     );
 
     await navigateAdmin(container, "运营");

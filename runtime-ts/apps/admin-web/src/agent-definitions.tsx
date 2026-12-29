@@ -662,12 +662,9 @@ function SessionAgentDefinitionsPage({
           <Typography.Title level={1}>Agent</Typography.Title>
           {items.length > 0 && (
             <Typography.Text type="secondary">
-              {t("agentsSummary", items.length, counts.published, " ")}
               {effectiveUserApp.enabled
-                ? t("userAppCurrentlyConnected")
-                : t("userAppOffPreviouslyConnected")}{" "}
-              {boundAgentName}
-              {boundAgentRevision !== undefined && t("versionParen", boundAgentRevision)}
+                ? t("userAppCurrentlyConnected", boundAgentName)
+                : t("userAppOffPreviouslyConnected", boundAgentName)}
               {effectiveUserApp.enabled && (
                 <>
                   {" "}
@@ -880,36 +877,17 @@ function SessionAgentDefinitionsPage({
                         </td>
                         <td>
                           {isLiveInUserApp ? (
-                            <div className="user-app-usage-cell">
-                              <span className="admin-pill admin-pill-lime">
-                                {t("inUseByUserApp")}
-                              </span>
-                              <span className="agent-muted-text agent-sub-meta">
-                                {t("entryApp")}
-                              </span>
-                            </div>
+                            <span className="admin-pill admin-pill-lime">
+                              {t("inUseByUserApp")}
+                            </span>
                           ) : isBound && isPublished ? (
                             <span className="user-app-usage-closed">{t("connectedButOff")}</span>
                           ) : isPublished ? (
-                            <div className="user-app-usage-cell">
-                              <span>{t("notConnected")}</span>
-                              <span className="agent-muted-text agent-sub-meta">
-                                {t("callableWithApiKey")}
-                              </span>
-                            </div>
+                            <span>{t("notConnected")}</span>
                           ) : isRevoked ? (
-                            <div className="user-app-usage-cell">
-                              <span className="agent-muted-text">{t("revokedNotCallable")}</span>
-                              <span className="agent-muted-text agent-sub-meta">
-                                {t("connectAfterRestore")}
-                              </span>
-                            </div>
+                            <span className="agent-muted-text">{t("connectAfterRestore")}</span>
                           ) : (
-                            <span className="agent-muted-text">
-                              {definition.status === "disabled"
-                                ? t("disabledCannotConnect")
-                                : t("connectAfterPublish")}
-                            </span>
+                            <span className="agent-muted-text">—</span>
                           )}
                         </td>
                         <td>
@@ -1304,7 +1282,6 @@ function CreateAgent({
       <div className="agent-page-heading">
         <div>
           <Typography.Title level={2}>{t("newAgent")}</Typography.Title>
-          <Typography.Text type="secondary">{t("draftVisibilityHint")}</Typography.Text>
         </div>
         <Button onClick={onBack}>{t("backToList")}</Button>
       </div>
@@ -2021,13 +1998,10 @@ function AgentHistory({
             <span className="agent-version-context">
               {formatTimestamp(revisionInfo.createdAt, localeOf(t))} ·{" "}
               {formatAgentCreator(revisionInfo, t)}
-              {revisionInfo.versionNotes?.trim() && (
-                <> · {t("versionNoteLabel", revisionInfo.versionNotes)}</>
-              )}
             </span>
           )}
         </div>
-        <Tag>{t(canManage && !isRevoked ? "agentReadOnlyUntilEdit" : "agentReadOnly")}</Tag>
+        {(!canManage || isRevoked) && <Tag>{t("agentReadOnly")}</Tag>}
       </div>
     );
 
@@ -2214,16 +2188,9 @@ function AgentHistory({
                       : t("version"),
                   )}
             </strong>
-            <span>
-              {publishedSuccess.kind === "restored"
-                ? t("restoredApiHint")
-                : isLiveInUserApp
-                  ? t("userAppAutoFollows")
-                  : t("publishedApiHint")}
-              {publishedSuccess.kind !== "restored" && supersededDrafts.length > 0
-                ? t("supersededDraftsCollapsed", supersededDrafts.length)
-                : ""}
-            </span>
+            {publishedSuccess.kind !== "restored" && supersededDrafts.length > 0 && (
+              <span>{t("supersededDraftsCollapsed", supersededDrafts.length)}</span>
+            )}
           </div>
         </section>
       )}
@@ -2358,9 +2325,7 @@ function AgentHistory({
                           latestDraftBatch.passedCases + latestDraftBatch.failedCases,
                           formatPassRate(latestDraftBatch.passRate),
                         )
-                    : canManage
-                      ? t("evaluateBeforePublish")
-                      : ""}
+                    : ""}
                 </div>
               </div>
               <Space wrap size={8}>
@@ -2419,8 +2384,8 @@ function AgentHistory({
                   <div className="agent-delivery-address">
                     <div className="user-app-delivery-head">
                       <span>{t("agentUserAppAddress")}</span>
-                      {deliverySettings && (
-                        <Tag>{t(deliverySettings.enabled ? "enabled" : "disabled")}</Tag>
+                      {deliverySettings && !deliverySettings.enabled && !isBoundButClosed && (
+                        <Tag>{t("disabled")}</Tag>
                       )}
                     </div>
                     <code>{publicUserAppUrl()}</code>
@@ -2441,9 +2406,7 @@ function AgentHistory({
                     </Space>
                   </div>
                 )}
-                {isLiveInUserApp ? (
-                  <p>{t("userAppAutoFollows")}</p>
-                ) : isBoundButClosed ? (
+                {isLiveInUserApp ? null : isBoundButClosed ? (
                   <>
                     {onOpenUserAppSettings && (
                       <Button
@@ -2596,7 +2559,6 @@ function AgentHistory({
                               <RevisionHistoryRow
                                 key={item.id}
                                 item={item}
-                                info={lookupRevisionLabel(revisionMap, id, item.id)}
                                 isCurrent={item.id === onlineRevisionId}
                                 isRevokedCurrent={
                                   isRevoked && item.id === definition.currentRevisionId
@@ -2670,7 +2632,6 @@ function AgentHistory({
                               <RevisionHistoryRow
                                 key={item.id}
                                 item={item}
-                                info={lookupRevisionLabel(revisionMap, id, item.id)}
                                 isCurrent={item.id === onlineRevisionId}
                                 isRevokedCurrent={
                                   isRevoked && item.id === definition.currentRevisionId
@@ -2709,7 +2670,6 @@ function AgentHistory({
                     <RevisionHistoryRow
                       key={item.id}
                       item={item}
-                      info={lookupRevisionLabel(revisionMap, id, item.id)}
                       isCurrent={item.id === onlineRevisionId}
                       isRevokedCurrent={isRevoked && item.id === definition.currentRevisionId}
                       isSelected={activeRevisionId === item.id}
@@ -3281,7 +3241,6 @@ function AgentHistory({
 
 function RevisionHistoryRow({
   item,
-  info,
   isCurrent,
   isRevokedCurrent = false,
   isSuperseded = false,
@@ -3299,7 +3258,6 @@ function RevisionHistoryRow({
   onRevoke,
 }: {
   readonly item: AdminAgentRevisionHistory["items"][number];
-  readonly info: ReturnType<typeof lookupRevisionLabel>;
   readonly isCurrent: boolean;
   readonly isRevokedCurrent?: boolean | undefined;
   readonly isSuperseded?: boolean | undefined;
@@ -3322,7 +3280,7 @@ function RevisionHistoryRow({
       className={`agent-rev-item${isSelected ? " is-selected" : ""}${nested ? " is-nested" : ""}${isSuperseded ? " is-superseded" : ""}`}
     >
       <div className="agent-rev-item-top">
-        <RevisionLabel revisionId={item.id} info={info} fallbackStatus={item.status} />
+        <strong>{t("versionN", item.revision)}</strong>
         <Space size={4} wrap>
           {isSuperseded ? <Tag>{t("superseded")}</Tag> : <RevisionStatus status={item.status} />}
           {isRevokedCurrent && <Tag>{t("currentVersionBeforeRevoke")}</Tag>}

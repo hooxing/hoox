@@ -200,7 +200,7 @@ describe("评测页面 Agent Revision 可读标签", () => {
     act(() => copyBtn.click());
     await settle();
     const option = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
-      (item) => item.textContent === "复制 Revision ID",
+      (item) => item.textContent === "复制版本 ID",
     );
     expect(option).toBeDefined();
     try {

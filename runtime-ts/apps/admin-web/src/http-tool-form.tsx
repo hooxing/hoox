@@ -409,7 +409,6 @@ export function HttpToolForm({
     <section className="admin-page agent-page-wide workspace-page external-page external-form-page http-page">
       <WorkspacePageHead
         title={t(draft ? "httpEdit" : "httpNew")}
-        description={t("httpFormHint")}
         parent={{
           label: draft?.displayName ?? t("httpTools"),
           onBack: back,
@@ -513,7 +512,6 @@ export function HttpToolForm({
                 {t("httpAdd")}
               </Button>
             </div>
-            {!rows.length && <small>{t("httpNoParams")}</small>}
             {rows.map((row) => (
               <div className="http-param" key={row.key}>
                 <div className="http-param-line">
@@ -601,7 +599,6 @@ export function HttpToolForm({
                 </div>
                 <ShapeChildren row={row} depth={1} update={(patch) => update(row.key, patch)} />
                 {row.source === "fixed" && <small>{t("httpFixedHelp")}</small>}
-                {row.location === "path" && <small>{t("httpPathHelp")}</small>}
               </div>
             ))}
             <label className="agent-field">

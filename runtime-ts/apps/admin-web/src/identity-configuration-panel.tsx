@@ -20,25 +20,21 @@ const providerMetadata = (t: AdminTranslate = zh) =>
     google: {
       name: "Google",
       glyph: "G",
-      description: t("googleProviderDesc"),
       tone: "google",
     },
     github: {
       name: "GitHub",
       glyph: "GH",
-      description: t("githubProviderDesc"),
       tone: "github",
     },
     wechat: {
       name: t("wechat"),
       glyph: t("wechatInitial"),
-      description: t("wechatProviderDesc"),
       tone: "wechat",
     },
     qq: {
       name: "QQ",
       glyph: "Q",
-      description: t("qqProviderDesc"),
       tone: "qq",
     },
   });
@@ -89,7 +85,7 @@ function MethodCard({
 }: {
   readonly icon: ReactNode;
   readonly title: string;
-  readonly description: string;
+  readonly description?: string;
   readonly checked: boolean;
   readonly onChange: (checked: boolean) => void;
 }) {
@@ -101,7 +97,7 @@ function MethodCard({
         <span>
           <strong>{title}</strong>
         </span>
-        <p>{description}</p>
+        {description && <p>{description}</p>}
       </span>
       <Toggle
         checked={checked}
@@ -254,14 +250,12 @@ export function IdentityConfigurationPanel({
             <h3 className="admin-section-title" id="identity-basic-title">
               {t("signInAndSignUp")}
             </h3>
-            <p>{t("signInHint2")}</p>
           </div>
         </div>
         <div className="identity-method-grid">
           <MethodCard
             icon={<MailOutlined />}
             title={t("emailPassword")}
-            description={t("emailPasswordHint")}
             checked={emailPasswordEnabled}
             onChange={setEmailPasswordEnabled}
           />
@@ -282,7 +276,6 @@ export function IdentityConfigurationPanel({
           <MethodCard
             icon={<MobileOutlined />}
             title={t("phoneCode")}
-            description={t("phoneCodeHint")}
             checked={phoneEnabled}
             onChange={setPhoneEnabled}
           />
@@ -385,7 +378,6 @@ export function IdentityConfigurationPanel({
                     onChange={(event) => setSmtpPassword(event.target.value)}
                   />
                 </span>
-                <small>{t("passwordEncryptedNote")}</small>
               </label>
             </div>
           </details>
@@ -397,7 +389,7 @@ export function IdentityConfigurationPanel({
             </span>
             <span>
               <strong>{t("smsConnection")}</strong>
-              <small>{phoneEnabled ? t("phoneNeedsWebhook") : t("canPreconfigure")}</small>
+              {phoneEnabled && <small>{t("phoneNeedsWebhook")}</small>}
             </span>
             <span className={`identity-state${value.phoneEnabled ? " active" : ""}`}>
               {value.phoneEnabled ? t("statusOn") : t("statusOff")}
@@ -431,7 +423,6 @@ export function IdentityConfigurationPanel({
                     onChange={(event) => setSmsWebhookSecret(event.target.value)}
                   />
                 </span>
-                <small>{t("secretEncryptedNote")}</small>
               </label>
             </div>
           </details>
@@ -444,7 +435,6 @@ export function IdentityConfigurationPanel({
             <h3 className="admin-section-title" id="identity-provider-title">
               {t("thirdPartySignIn")}
             </h3>
-            <p>{t("oauthHint")}</p>
           </div>
           <span className="identity-provider-count">{t("enabledOf4", enabledProviders)}</span>
         </div>
@@ -468,7 +458,6 @@ export function IdentityConfigurationPanel({
                     </span>
                     <span>
                       <strong>{metadata.name}</strong>
-                      <small>{metadata.description}</small>
                     </span>
                     <Toggle
                       checked={provider.enabled}

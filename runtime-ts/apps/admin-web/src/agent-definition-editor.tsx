@@ -62,32 +62,6 @@ function ManageExternalToolsLink() {
   );
 }
 
-function AgentWorkbenchPreview({
-  suggestedQuestions,
-}: {
-  readonly suggestedQuestions?: readonly string[] | undefined;
-}) {
-  const { t } = useAdminCopy();
-  const questions = Array.from(
-    new Set((suggestedQuestions ?? []).map((question) => question.trim()).filter(Boolean)),
-  );
-  return (
-    <section className="agent-wb-preview" aria-label={t("workspaceShowPreview")}>
-      {questions.length > 0 ? (
-        <ul className="agent-wb-questions">
-          {questions.map((question) => (
-            <li key={question} className="agent-wb-question-item">
-              {question}
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <Typography.Text type="secondary">{t("noSuggestedQuestions")}</Typography.Text>
-      )}
-    </section>
-  );
-}
-
 export function AgentHarnessPromptEditor({
   harness,
   defaultHarnessPrompt,
@@ -159,7 +133,6 @@ export function AgentHarnessPromptEditor({
               status={errorMessage ? "error" : ""}
               aria-invalid={Boolean(errorMessage)}
               aria-describedby={statusId}
-              placeholder={t("harnessDefaultHint")}
               onChange={(event) => onChangeText(event.target.value)}
             />
           </label>
@@ -171,15 +144,7 @@ export function AgentHarnessPromptEditor({
                 AGENT_HARNESS_PROMPT_MAX_BYTES.toLocaleString(localeOf(t)),
               )}
             </span>
-            <span>
-              {errorMessage ? (
-                <Typography.Text type="danger">{errorMessage}</Typography.Text>
-              ) : isCustom ? (
-                t("harnessPinned")
-              ) : (
-                t("harnessPlatformDefault")
-              )}
-            </span>
+            {errorMessage && <Typography.Text type="danger">{errorMessage}</Typography.Text>}
           </div>
         </div>
       )}
@@ -319,13 +284,7 @@ function AgentBrowserCapabilitySection({
               <Tag>{t("notEnabled")}</Tag>
             )}
           </div>
-          <div className="agent-muted-text">
-            {t("browserEnabledNote1")}
-            <code>browser</code>
-            {t("browserEnabledNote2", " ")}
-            <code>agent-browser</code>
-            {t("browserEnabledNote3")}
-          </div>
+          <div className="agent-muted-text">{t("browserEnabledNote")}</div>
         </div>
         <Switch
           aria-label={t("enableSandboxBrowser")}
@@ -337,23 +296,6 @@ function AgentBrowserCapabilitySection({
 
       {browserEnabled && (
         <div className="agent-browser-details">
-          <div className="agent-browser-skill-chip">
-            <div className="agent-browser-skill-chip-main">
-              <span className="agent-browser-skill-dot" aria-hidden="true" />
-              <strong>{t("builtinSkillBrowser")}</strong>
-              <span className="agent-muted-text">
-                {t("browserSkillAuto1")}
-                <code>/browser</code>
-                {t("browserSkillAuto2")}
-              </span>
-            </div>
-            <div className="agent-browser-meta-list">
-              <span>{t("browserTempProfile")}</span>
-              <span>{t("browserStepLimit")}</span>
-              <span>{t("browserUntrustedContent")}</span>
-            </div>
-          </div>
-
           {platformMissingRequired && (
             <AgentNotice
               tone="blocking"
@@ -417,7 +359,7 @@ function AgentBrowserCapabilitySection({
                   : []
               }
             >
-              {sandboxBrowserSummary(sandboxBrowserStatus, t)} {t("agentNoticeSaveStillWorks")}
+              {sandboxBrowserSummary(sandboxBrowserStatus, t)}
             </AgentNotice>
           )}
 
@@ -431,7 +373,7 @@ function AgentBrowserCapabilitySection({
                   : []
               }
             >
-              {sandboxBrowserSummary(sandboxBrowserStatus, t)} {t("agentNoticeSaveStillWorks")}
+              {sandboxBrowserSummary(sandboxBrowserStatus, t)}
             </AgentNotice>
           )}
 
@@ -445,7 +387,7 @@ function AgentBrowserCapabilitySection({
                   : []
               }
             >
-              {sandboxBrowserSummary(sandboxBrowserStatus, t)} {t("agentNoticeSaveStillWorks")}
+              {sandboxBrowserSummary(sandboxBrowserStatus, t)}
             </AgentNotice>
           )}
         </div>
@@ -472,7 +414,6 @@ export function AgentDefinitionEditor({
   writeDisabled = false,
   creating = false,
   readOnly = false,
-  nextRevisionNumber,
   controlledWorkspace,
   onControlledWorkspaceChange,
   onOpenSandboxSettings,
@@ -1254,9 +1195,7 @@ export function AgentDefinitionEditor({
       actions={
         onOpenMemorySettings ? [{ label: t("navMemory"), onClick: onOpenMemorySettings }] : []
       }
-    >
-      {t(readOnly ? "memoryInertSummary" : "memoryInertBody")}
-    </AgentNotice>
+    />
   ) : null;
 
   const ptcConflictNotice =
@@ -1289,9 +1228,7 @@ export function AgentDefinitionEditor({
                 },
               ]
         }
-      >
-        {t("ptcConflictBody")}
-      </AgentNotice>
+      />
     ) : null;
 
   const replacementModel = latestPinnedModelOptions[0];
@@ -1522,13 +1459,6 @@ export function AgentDefinitionEditor({
   const saveDock = !readOnly && (
     <section className="agent-save-dock admin-sticky-actions" aria-label={t("saveNewDraftBar")}>
       <div className="agent-save-dock-left">
-        <Tag color="processing">
-          {creating
-            ? t("editingSaveAsVersion", 1)
-            : nextRevisionNumber
-              ? t("editingSaveAsVersion", nextRevisionNumber)
-              : t("editingSaveAsNew")}
-        </Tag>
         <Input
           aria-label={t("versionNoteOptional")}
           maxLength={2000}
@@ -1554,11 +1484,6 @@ export function AgentDefinitionEditor({
     </section>
   );
 
-  const totalEffectiveTools = configured
-    ? builtinCounts.effectiveSelected +
-      configured.externalTools.length +
-      configured.clientTools.length
-    : 0;
   const bytePercent = Math.min(
     100,
     Math.round((instructionBytes / AGENT_OPERATOR_INSTRUCTIONS_MAX_BYTES) * 100),
@@ -1570,7 +1495,12 @@ export function AgentDefinitionEditor({
           <Card id="agent-sec-display" title={t("agentManagementInfo")}>
             <div className="agent-field-grid-2">
               <label className="agent-field" htmlFor={`${formId}-display-name`}>
-                <span>{t("displayNameRequired")}</span>
+                <span>
+                  {t("displayName")}
+                  <Typography.Text type="danger" aria-hidden="true">
+                    {" *"}
+                  </Typography.Text>
+                </span>
                 <Input
                   id={`${formId}-display-name`}
                   value={content.displayName}
@@ -1587,7 +1517,12 @@ export function AgentDefinitionEditor({
                 )}
               </label>
               <label className="agent-field" htmlFor={`${formId}-description`}>
-                <span>{t("descriptionRequired")}</span>
+                <span>
+                  {t("description")}
+                  <Typography.Text type="danger" aria-hidden="true">
+                    {" *"}
+                  </Typography.Text>
+                </span>
                 <Input.TextArea
                   id={`${formId}-description`}
                   rows={2}
@@ -1612,16 +1547,20 @@ export function AgentDefinitionEditor({
               <div className="agent-field">
                 <div className="agent-field-header-row">
                   <label htmlFor={`${formId}-instructions`}>
-                    <strong>{t("agentInstructionsLabelRequired")}</strong>
+                    <strong>
+                      {t("agentInstructions")}
+                      <Typography.Text type="danger" aria-hidden="true">
+                        {" *"}
+                      </Typography.Text>
+                    </strong>
                   </label>
-                  <span className="agent-muted-text">{t("instructionsInlineHint2")}</span>
                 </div>
                 <div className={`agent-prompt-frame${instructionsMessage ? " is-error" : ""}`}>
                   <Input.TextArea
                     id={`${formId}-instructions`}
                     variant="borderless"
                     rows={8}
-                    aria-label={t("agentInstructionsLabelRequired")}
+                    aria-label={t("agentInstructions")}
                     placeholder={t("agentInstructionsPlaceholder")}
                     required
                     disabled={readOnly}
@@ -1661,14 +1600,7 @@ export function AgentDefinitionEditor({
           <Card id="agent-sec-model" title={t("model")}>
             <div className="agent-fields">
               <label className="agent-field">
-                <span className="agent-field-header-row">
-                  <span>{t("useModel")}</span>
-                  <Typography.Text type="secondary">
-                    {content.model.mode === "pinned"
-                      ? t("currentPinnedModel")
-                      : t("currentPlatformDefault")}
-                  </Typography.Text>
-                </span>
+                <span>{t("useModel")}</span>
                 <select
                   aria-label={t("model")}
                   value={selectedModelKey}
@@ -1682,7 +1614,6 @@ export function AgentDefinitionEditor({
                   </option>
                   {renderPinnedModelOptions()}
                 </select>
-                <Typography.Text type="secondary">{t("modelListNote")}</Typography.Text>
               </label>
               {outdatedPinnedModel && newerModelOption && (
                 <Alert
@@ -1705,19 +1636,7 @@ export function AgentDefinitionEditor({
             </div>
           </Card>
 
-          <Card
-            id="agent-sec-tools"
-            title={t("toolsAndSkills")}
-            extra={
-              <Tag>
-                {content.tools.mode === "platform_default"
-                  ? t("followPlatformSetting")
-                  : builtinCounts.preselectedInactive > 0
-                    ? t("toolsInEffect", totalEffectiveTools, builtinCounts.preselectedInactive)
-                    : t("toolsSelected", totalEffectiveTools)}
-              </Tag>
-            }
-          >
+          <Card id="agent-sec-tools" title={t("toolsAndSkills")}>
             <div className="agent-fields">
               <div className="agent-choice-grid">
                 <button
@@ -1727,7 +1646,6 @@ export function AgentDefinitionEditor({
                   onClick={() => switchToolsMode("platform_default")}
                 >
                   <strong>{t("followRunSettings")}</strong>
-                  <span>{t("followRunSettingsHint2")}</span>
                 </button>
                 <button
                   type="button"
@@ -1736,7 +1654,6 @@ export function AgentDefinitionEditor({
                   onClick={() => switchToolsMode("configured")}
                 >
                   <strong>{t("selectToolsExplicitly")}</strong>
-                  <span>{t("selectToolsExplicitlyHint2")}</span>
                 </button>
               </div>
 
@@ -1939,74 +1856,63 @@ export function AgentDefinitionEditor({
             </div>
           </Card>
 
-          <Card title={t("suggestedQuestions")}>
-            <div className="agent-display-split">
-              <div className="agent-fields">
-                <div className="agent-field">
-                  <div className="agent-field-header-row">
-                    <span>{t("suggestedQuestionsLimits")}</span>
-                    {!readOnly && (
-                      <Button
-                        size="small"
-                        htmlType="button"
-                        disabled={questionItems.length >= 12}
-                        onClick={() =>
-                          updateQuestionItems((current) => [
-                            ...current,
-                            { id: crypto.randomUUID(), text: "" },
-                          ])
+          <Card
+            title={t("suggestedQuestions")}
+            extra={
+              !readOnly && (
+                <Button
+                  size="small"
+                  htmlType="button"
+                  disabled={questionItems.length >= 12}
+                  onClick={() =>
+                    updateQuestionItems((current) => [
+                      ...current,
+                      { id: crypto.randomUUID(), text: "" },
+                    ])
+                  }
+                >
+                  {t("addQuestion")}
+                </Button>
+              )
+            }
+          >
+            <div className="agent-fields">
+              {questionItems.length === 0 ? (
+                <Typography.Text type="secondary">{t("noSuggestedQuestions")}</Typography.Text>
+              ) : (
+                <div className="agent-question-list">
+                  {questionItems.map((item, index) => (
+                    <div key={item.id} className="agent-question-row">
+                      <Input
+                        aria-label={t("suggestedQuestionN", index + 1)}
+                        value={item.text}
+                        disabled={readOnly}
+                        placeholder={t("suggestedQuestionPlaceholder2")}
+                        onChange={(event) =>
+                          updateQuestionItems((current) =>
+                            current.map((entry) =>
+                              entry.id === item.id ? { ...entry, text: event.target.value } : entry,
+                            ),
+                          )
                         }
-                      >
-                        {t("addQuestion")}
-                      </Button>
-                    )}
-                  </div>
-                  {questionItems.length === 0 ? (
-                    <Typography.Text type="secondary">{t("noSuggestedQuestions")}</Typography.Text>
-                  ) : (
-                    <div className="agent-question-list">
-                      {questionItems.map((item, index) => (
-                        <div key={item.id} className="agent-question-row">
-                          <Input
-                            aria-label={t("suggestedQuestionN", index + 1)}
-                            value={item.text}
-                            disabled={readOnly}
-                            placeholder={t("suggestedQuestionPlaceholder2")}
-                            onChange={(event) =>
-                              updateQuestionItems((current) =>
-                                current.map((entry) =>
-                                  entry.id === item.id
-                                    ? { ...entry, text: event.target.value }
-                                    : entry,
-                                ),
-                              )
-                            }
-                          />
-                          {!readOnly && (
-                            <Button
-                              size="small"
-                              htmlType="button"
-                              onClick={() =>
-                                updateQuestionItems((current) =>
-                                  current.filter((entry) => entry.id !== item.id),
-                                )
-                              }
-                            >
-                              {t("remove")}
-                            </Button>
-                          )}
-                        </div>
-                      ))}
+                      />
+                      {!readOnly && (
+                        <Button
+                          size="small"
+                          htmlType="button"
+                          onClick={() =>
+                            updateQuestionItems((current) =>
+                              current.filter((entry) => entry.id !== item.id),
+                            )
+                          }
+                        >
+                          {t("remove")}
+                        </Button>
+                      )}
                     </div>
-                  )}
+                  ))}
                 </div>
-              </div>
-              <div className="agent-field">
-                <Typography.Text strong>{t("workspaceShowPreview")}</Typography.Text>
-                <AgentWorkbenchPreview
-                  suggestedQuestions={questionItems.map((item) => item.text)}
-                />
-              </div>
+              )}
             </div>
           </Card>
 
@@ -2017,7 +1923,6 @@ export function AgentDefinitionEditor({
             >
               <summary>
                 <strong>{t("advancedSettings")}</strong>
-                <span>{t("agentAdvancedSettingsSummary")}</span>
               </summary>
               <div className="agent-fields">
                 <AgentHarnessPromptEditor
@@ -2095,7 +2000,6 @@ export function AgentDefinitionEditor({
                       onClick={() => change("memory", { mode: "platform_default" })}
                     >
                       <strong>{t("followPlatformSetting")}</strong>
-                      <span>{t("memoryMatchesGlobal")}</span>
                     </button>
                     <button
                       type="button"
@@ -2106,7 +2010,6 @@ export function AgentDefinitionEditor({
                       }
                     >
                       <strong>{t("enable")}</strong>
-                      <span>{t("memorySubjectToPlatform")}</span>
                     </button>
                     <button
                       type="button"
@@ -2117,7 +2020,6 @@ export function AgentDefinitionEditor({
                       }
                     >
                       <strong>{t(t === zh ? "close" : "notEnabledOption")}</strong>
-                      <span>{t("memoryOffHint")}</span>
                     </button>
                   </div>
                   {memoryNotice}
@@ -2125,10 +2027,7 @@ export function AgentDefinitionEditor({
                 {configured && (
                   <>
                     <div className="agent-field">
-                      <div className="agent-field-header-row">
-                        <span>{t("toolCallingMode")}</span>
-                        <span className="agent-muted-text">{t("clientToolsNeedNative")}</span>
-                      </div>
+                      <span>{t("toolCallingMode")}</span>
                       <div className="agent-choice-grid">
                         <button
                           type="button"
@@ -2139,7 +2038,6 @@ export function AgentDefinitionEditor({
                           }
                         >
                           <strong>{t("nativeToolCalling")}</strong>
-                          <span>{t("nativeCallingCompat")}</span>
                         </button>
                         <button
                           type="button"

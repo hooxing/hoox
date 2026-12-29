@@ -245,8 +245,7 @@ describe("运行记录筛选条件", () => {
         ?.querySelector("input");
 
     expect(runApi.listRuns).toHaveBeenLastCalledWith(defaults);
-    expect(hint()).toContain("当前只列出正式运行");
-    expect(hint()).toContain("有已归档对话的运行记录未显示");
+    expect(hint()).toContain("默认只看用户端与 API 运行");
     expect(archivedToggle()?.checked).toBe(false);
 
     act(() => archivedToggle()?.click());

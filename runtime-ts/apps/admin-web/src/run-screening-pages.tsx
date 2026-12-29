@@ -22,7 +22,6 @@ import {
 import type { RunExplorerApiContract } from "./run-explorer-api.js";
 import type { RunScreeningApiContract } from "./run-screening-api.js";
 import {
-  formatScreeningConfidence,
   formatScreeningCostUsd,
   formatScreeningTokens,
   isIssueCategory,
@@ -30,7 +29,6 @@ import {
   screeningCategoryLabel,
   screeningCategoryTone,
   screeningReasonTextLocalized,
-  screeningSourceLabel,
   screeningStatusText,
   screeningSubLabel,
 } from "./run-screening-catalog.js";
@@ -395,7 +393,6 @@ export function RunScreeningListPage({
     <div className="admin-page agent-page-wide workspace-page screening-page">
       <WorkspacePageHead
         title={t("screeningTitle")}
-        description={t("screeningSubtitle")}
         actions={
           <Space wrap>
             <Button onClick={() => setSettingsOpen(true)}>{t("screeningSettingsBtn")}</Button>
@@ -433,14 +430,9 @@ export function RunScreeningListPage({
               >
                 {settings.automatic.enabled ? t("screeningAutoOn") : t("screeningAutoOff")}
                 {settings.automatic.enabled
-                  ? ` · ${
-                      settings.automatic.agentDefinitionIds.length > 0
-                        ? t(
-                            "screeningAutoAgentsCount",
-                            settings.automatic.agentDefinitionIds.length,
-                          )
-                        : t("screeningAutoAllAgents")
-                    }`
+                  ? settings.automatic.agentDefinitionIds.length > 0
+                    ? t("screeningAutoAgentsCount", settings.automatic.agentDefinitionIds.length)
+                    : t("screeningAutoAllAgents")
                   : ""}
               </span>
               {settings.automatic.enabled && settings.automatic.allSpaces === false && (
@@ -927,7 +919,6 @@ export function RunScreeningDetailPage({
                   {issueRate}
                 </span>
               </div>
-              <span className="screening-kpi-foot">{t("screeningFilterHasIssue")}</span>
             </div>
 
             <div className="screening-kpi-card">
@@ -954,15 +945,13 @@ export function RunScreeningDetailPage({
                 </span>
                 <span className="screening-kpi-unit">{formatScreeningCostUsd(estCostUsd)}</span>
               </div>
-              <span className="screening-kpi-foot">{t("screeningKpiCostNote")}</span>
             </div>
           </section>
 
           <section className="eval-redesign-panel">
             <div className="eval-redesign-toolbar">
               <div>
-                <strong>{t("screeningBreakdownTitle")}</strong>{" "}
-                <span className="eval-redesign-muted-line">{t("screeningBreakdownHint")}</span>
+                <strong>{t("screeningBreakdownTitle")}</strong>
               </div>
               {selectedCategory !== "all" && (
                 <Button size="small" onClick={() => setSelectedCategory("all")}>
@@ -1101,8 +1090,7 @@ export function RunScreeningDetailPage({
                     {filteredResults.map((item, idx) => {
                       const cat = item.screening.category;
                       const tone = screeningCategoryTone(cat);
-                      const conf = formatScreeningConfidence(item.screening);
-                      const src = screeningSourceLabel(item.screening.source, t);
+                      const reasonText = screeningReasonTextLocalized(item.screening, t);
                       const promptText =
                         item.run?.userInput || item.run?.threadTitle || t("screeningUnnamedRun");
                       const agentName =
@@ -1139,16 +1127,8 @@ export function RunScreeningDetailPage({
                                   {screeningSubLabel(item.screening.label, t)}
                                 </span>
                               )}
-                              {conf && (
-                                <span className="screening-conf">
-                                  {t("screeningCategoryConfidence", conf)}
-                                </span>
-                              )}
-                              {src && <span className="screening-pill is-muted">{src}</span>}
                             </div>
-                            <p className="screening-reason">
-                              {screeningReasonTextLocalized(item.screening, t)}
-                            </p>
+                            {reasonText && <p className="screening-reason">{reasonText}</p>}
                             {item.screening.evidence && (
                               <button
                                 type="button"

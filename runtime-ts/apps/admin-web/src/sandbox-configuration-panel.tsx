@@ -272,7 +272,6 @@ export function SandboxConfigurationPanel({ api = defaultApi }: { api?: SandboxA
       <header className="admin-page-head">
         <div>
           <h1>{t("navSandboxes")}</h1>
-          <p className="admin-head-meta">{t("newInstanceSettingsHint")}</p>
         </div>
         <div className="admin-head-actions">
           <button
@@ -319,7 +318,7 @@ export function SandboxConfigurationPanel({ api = defaultApi }: { api?: SandboxA
         <>
           <section className="control-panel" aria-label={t("sandboxDistribution")}>
             <h2 className="admin-section-title">{t("newInstanceDistribution")}</h2>
-            <p>{data.routing ? t("existingSessionsKeep") : t("noAdminConfigDeploymentInUse")}</p>
+            {!data.routing && <p>{t("noAdminConfigDeploymentInUse")}</p>}
             <fieldset disabled={busy}>
               <label>
                 {t("distributionMethod")}
@@ -696,14 +695,7 @@ export function SandboxConfigurationPanel({ api = defaultApi }: { api?: SandboxA
                   </div>
                   <div className="sandbox-browser-section">
                     <div className="sandbox-browser-section-head">
-                      <div>
-                        <strong>{t("browserTemplateOptional")}</strong>
-                        <p>
-                          {t("browserTemplateIntro")}
-                          <code>agent-browser</code>
-                          {t("browserTemplateIntro2", " ")}
-                        </p>
-                      </div>
+                      <strong>{t("browserTemplateOptional")}</strong>
                       <span className="sandbox-browser-requirement-pill">{t("minMemory2Gib")}</span>
                     </div>
                     <div className="sandbox-browser-input-row">
@@ -729,19 +721,8 @@ export function SandboxConfigurationPanel({ api = defaultApi }: { api?: SandboxA
                     {browserTemplateLooksDocOnly && (
                       <p className="sandbox-browser-template-warning" role="note">
                         {t("templateLooksDocsOnlyPrefix", browserTemplateDraft.trim())}
-                        <code>hoox-office-base</code>
-                        {t("templateLooksDocsOnlySuffix", " ")}
-                        <code>hoox-office-browser</code>
-                        {t("orOtherPreinstalled")}
-                        <code>agent-browser</code>
-                        {t("preinstalledBrowserTemplate", " ")}
                       </p>
                     )}
-                    <ul className="sandbox-browser-checklist">
-                      <li>{t("memorySpecHint")}</li>
-                      <li>{t("imagePreinstalledHint")}</li>
-                      <li>{t("verifyAutoChecks")}</li>
-                    </ul>
                   </div>
                   <p>{t("savingCreatesVersion")}</p>
                   <div className="admin-sticky-actions">

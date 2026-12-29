@@ -105,21 +105,14 @@ export function AgentCliControls({
         <p>
           {t(
             ownershipAction === "assign"
-              ? "assignAgentCliDescription"
-              : "revokeAgentCliDescription",
-          )}
-        </p>
-        {ownershipAction === "assign" && (
-          <p>
-            {t(
-              liveInUserApp === undefined
+              ? liveInUserApp === undefined
                 ? "assignAgentCliPublishUnknown"
                 : liveInUserApp
                   ? "assignAgentCliPublishLive"
-                  : "assignAgentCliPublishDirect",
-            )}
-          </p>
-        )}
+                  : "assignAgentCliPublishDirect"
+              : "revokeAgentCliDescription",
+          )}
+        </p>
         {changeOwnership.isError && !isWriteDiscarded(changeOwnership.error) && (
           <Alert type="error" title={t("changeAgentCliFailed")} />
         )}

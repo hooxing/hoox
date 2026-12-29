@@ -673,7 +673,7 @@ test.describe("多轮对话评测界面与防溢出验证", () => {
       await page.getByRole("button", { name: "发起运行" }).click();
       await page.getByRole("combobox", { name: "目标 Agent" }).click();
       await page.getByTitle("安禾贷款助手").click();
-      await page.getByRole("combobox", { name: "目标 Revision" }).click();
+      await page.getByRole("combobox", { name: "目标版本" }).click();
       await page.getByRole("option", { name: /第 3 版/ }).click();
       await page.getByRole("button", { name: "+ 加入目标" }).click();
       await expect(page.getByText("Agent 回复上限")).toBeVisible();

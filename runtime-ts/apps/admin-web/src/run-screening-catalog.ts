@@ -200,7 +200,7 @@ export function screeningReasonTextLocalized(
     const text = isEn ? screening.reasonText.en : screening.reasonText.zh;
     if (text.trim()) return text;
   }
-  return t("screeningNoReasonYet");
+  return "";
 }
 
 export function formatScreeningConfidence(

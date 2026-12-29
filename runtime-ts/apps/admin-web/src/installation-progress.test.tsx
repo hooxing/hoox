@@ -45,8 +45,7 @@ describe("首次运行配置进度", () => {
       expect(container.querySelector('a[href="/sandboxes?setup=1"]')).not.toBeNull();
       configured = true;
       act(() => container.querySelector("button")?.click());
-      await waitForAssertion(() => expect(container.textContent).toContain("必需配置已保存"));
-      expect(container.textContent).not.toContain("已就绪");
+      await waitForAssertion(() => expect(container.textContent).toContain("模型与沙箱已就绪"));
       expect(container.querySelector(`a[href="${href}"]`)).not.toBeNull();
       vi.mocked(api.overview).mockRejectedValueOnce(new Error("temporary"));
       act(() => container.querySelector("button")?.click());

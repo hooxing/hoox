@@ -160,7 +160,6 @@ export function AdminAccessTokensPage({ api }: { readonly api: AdminAccessTokenA
       <header className="admin-page-head">
         <div>
           <h1>{t("adminAccessTokens")}</h1>
-          <p className="admin-head-meta">{t("adminTokensDescription")}</p>
         </div>
         <Button
           type={creating ? "default" : "primary"}

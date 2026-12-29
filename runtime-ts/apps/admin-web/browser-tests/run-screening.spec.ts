@@ -823,13 +823,18 @@ test("运行筛查管理后台全流程（运行记录过滤、证据抽屉、�
   await chooseLanguage(page, "English");
   await expect(page.getByRole("heading", { name: "Run screening" })).toBeVisible();
   await page.getByRole("button", { name: "Screening settings" }).click();
-  await expect(page.getByText("External data disclosure")).toBeVisible();
-  await page.getByRole("radio", { name: "Full context" }).check();
-  await expect(page.getByText(/relevant history, agent instructions/)).toBeVisible();
-  await page.getByRole("switch", { name: "Redact user content" }).click();
-  await expect(page.getByText(/may include personal or confidential information/)).toBeVisible();
-  await page.getByRole("switch", { name: "Send attachment and deliverable contents" }).click();
-  await expect(page.getByText(/uploads inspectable text/)).toBeVisible();
+  await expect(page.getByText(/Shared across all workspaces/)).toBeVisible();
+  const fullContextRadio = page.getByRole("radio", { name: "Full context" });
+  await fullContextRadio.check();
+  await expect(fullContextRadio).toBeChecked();
+  const redactSwitch = page.getByRole("switch", { name: "Redact user content" });
+  await redactSwitch.click();
+  await expect(redactSwitch).not.toBeChecked();
+  const filesSwitch = page.getByRole("switch", {
+    name: "Send attachment and deliverable contents",
+  });
+  await filesSwitch.click();
+  await expect(filesSwitch).toBeChecked();
   await saveScreenshot(page, info, "04-settings-en-light.png", false);
   await page.keyboard.press("Escape");
 
@@ -839,7 +844,7 @@ test("运行筛查管理后台全流程（运行记录过滤、证据抽屉、�
   ).toBeVisible();
   await expect(page.getByRole("button", { name: /Version 7/ })).toBeVisible();
   await expect(page.getByRole("combobox", { name: "Question set" })).toBeVisible();
-  await expect(page.getByText("Full context · version 3", { exact: true })).toBeVisible();
+  await expect(page.getByText("v3", { exact: true })).toBeVisible();
   await expect(page.getByRole("columnheader", { name: "Completion abstention" })).toBeVisible();
   await expect(page.getByText("raw_revision_7")).toHaveCount(0);
   await page.getByRole("button", { name: /Version 6/ }).click();
@@ -1143,7 +1148,7 @@ test("发起筛查对话框：0 匹配说明（长空间名 1440/390 中英文�
   const dialog = page.getByRole("dialog");
   await expect(dialog.locator(".ant-select").first()).toContainText("全部空间");
   await pickWorkspace(longWorkspaceName);
-  await expect(dialog.getByRole("status")).toContainText("试跑和评测不计入");
+  await expect(dialog.getByRole("status")).toContainText("不含试跑与评测");
   await expect(dialog.getByRole("status")).toContainText("换一个所属空间");
   await expect(dialog.getByRole("button", { name: "开始筛查" })).toBeDisabled();
   await assertDrawerFitsViewport();
@@ -1152,7 +1157,7 @@ test("发起筛查对话框：0 匹配说明（长空间名 1440/390 中英文�
   // 390px 中文：长空间名 + 0 匹配说明
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(dialog.locator(".ant-select").first()).toContainText(longWorkspaceName);
-  await expect(dialog.getByRole("status")).toContainText("试跑和评测不计入");
+  await expect(dialog.getByRole("status")).toContainText("不含试跑与评测");
   await assertDrawerFitsViewport();
   await assertSegmentsVisible();
   await saveScreenshot(page, info, "launch-zero-zh-390.png");
@@ -1167,9 +1172,7 @@ test("发起筛查对话框：0 匹配说明（长空间名 1440/390 中英文�
   await page.getByRole("button", { name: "Start screening" }).click();
   await pickWorkspace(longWorkspaceName);
   await expect(dialog.locator(".ant-select").first()).toContainText(longWorkspaceName);
-  await expect(dialog.getByRole("status")).toContainText(
-    "playground and evaluation runs are excluded",
-  );
+  await expect(dialog.getByRole("status")).toContainText("excludes playground and evaluations");
   await assertDrawerFitsViewport();
   await saveScreenshot(page, info, "launch-zero-en-1440.png");
 
@@ -1369,12 +1372,11 @@ test("跨空间筛查界面在 1440 与 390 宽度下用长名称可读", async 
     failPreview = false;
     await dialog.getByRole("button", { name: "重试" }).click();
     await expect(dialog.getByRole("button", { name: "开始筛查" })).toBeEnabled();
-    await expect(dialog.getByText("按运行记录统计，不是筛查结论", { exact: false })).toBeVisible();
     await dialog.getByRole("button", { name: "取消" }).click();
     await expect(dialog).toBeHidden();
 
     await page.getByRole("button", { name: "筛查配置" }).click();
-    await expect(dialog.getByText("可能包括所有用户空间的对话", { exact: false })).toBeVisible();
+    await expect(dialog.getByText("所有空间共用此密钥", { exact: false })).toBeVisible();
     await saveScreenshot(page, info, `one-key-settings-${width}.png`);
     await dialog.getByText("只覆盖升级前已开启的空间", { exact: false }).scrollIntoViewIfNeeded();
     await saveScreenshot(page, info, `one-key-settings-auto-${width}.png`);

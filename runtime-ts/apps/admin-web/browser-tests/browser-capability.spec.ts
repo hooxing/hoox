@@ -412,10 +412,12 @@ test("沙箱浏览器模板配置、内存校验状态与 Agent 可选启用开�
   await expect(page.getByText("浏览器就绪 · 2048 MiB")).toBeVisible();
   await expect(page.getByText("仅文档版")).toBeVisible();
   await expect(page.getByText("内存不足（实测 512 MiB < 2048 MiB）")).toBeVisible();
-  const policy = page.locator("details").filter({ has: page.getByText("浏览器版模板（可选）") });
+  const policy = page
+    .locator("details")
+    .filter({ has: page.getByText("浏览器模板", { exact: true }) });
   await expect(policy).not.toHaveAttribute("open", "");
   await policy.locator("summary").click();
-  await expect(page.getByText("浏览器版模板（可选）")).toBeVisible();
+  await expect(page.getByText("浏览器模板", { exact: true })).toBeVisible();
   await expect(page.locator('input[name="browserTemplateId"]')).toHaveValue("hoox-office-browser");
   await saveScreenshot(page, info, "sandbox-browser-config.png");
   // 表单只露出开头时，保存按钮也固定在视口底部。
@@ -432,10 +434,8 @@ test("沙箱浏览器模板配置、内存校验状态与 Agent 可选启用开�
   await page.locator(".agent-edit-advanced summary").click();
   const browserSwitch = page.getByRole("switch", { name: "启用沙箱浏览器" });
   await browserSwitch.click();
-  await expect(page.getByText("内置 Skill：browser")).toBeVisible();
-  await expect(
-    page.getByText("当前生效的沙箱模板未带浏览器，发布前请先配置浏览器版模板"),
-  ).toBeVisible();
+  await expect(browserSwitch).toHaveAttribute("aria-checked", "true");
+  await expect(page.getByText("沙箱未配置浏览器模板，发布前需先配置。")).toBeVisible();
   await page.getByText("沙箱浏览器能力").scrollIntoViewIfNeeded();
   await saveScreenshot(page, info, "agent-browser-missing-template.png", false);
 
@@ -528,10 +528,12 @@ test("沙箱浏览器模板配置、内存校验状态与 Agent 可选启用开�
   await expect(saveDraft).toBeDisabled();
   await expect(page.locator(".agent-edit-advanced")).toHaveAttribute("open", "");
   await expect(
-    page.locator(".agent-notice.is-blocking").filter({ hasText: "PTC conflicts" }),
+    page
+      .locator(".agent-notice.is-blocking")
+      .filter({ hasText: "Programmatic calling cannot be used with client tools" }),
   ).toBeVisible();
   await expect(
-    page.locator(".agent-notice.is-inert").filter({ hasText: "memory is selected" }),
+    page.locator(".agent-notice.is-inert").filter({ hasText: "Platform long-term memory is off" }),
   ).toBeVisible();
   await saveScreenshot(page, info, "admin-trim-1c-unavailable-en-dark.png");
 });

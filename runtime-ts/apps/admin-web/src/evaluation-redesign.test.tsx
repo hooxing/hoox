@@ -331,7 +331,7 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
 
     expect(root.querySelector(".ant-menu-item-selected")?.textContent).toContain("评测");
     expect(root.textContent).toContain("退款回归");
-    expect(root.textContent).toContain("v7");
+    expect(root.textContent).not.toContain("v7");
     expect(root.textContent).toContain("agent_other_target");
 
     // 打开评测集默认落在结果矩阵标签页
@@ -417,12 +417,12 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
     );
     await settle();
 
-    expect(document.body.textContent).toContain("期望：");
     expect(document.body.textContent).toContain("包含「财务」");
     expect(document.body.textContent).toContain(reply);
+    expect(document.body.querySelector(".eval-diff-box.is-actual")).toBeNull();
     const deltaGroup = document.body.querySelector<HTMLDetailsElement>(".eval-traj-delta-group");
     expect(deltaGroup?.open).toBe(false);
-    expect(deltaGroup?.querySelector("summary")?.textContent).toContain("55 条");
+    expect(deltaGroup?.querySelector("summary")?.textContent).toContain("消息增量（55）");
     expect(document.body.querySelectorAll(".eval-traj-entry")).toHaveLength(0);
     expect(deltaGroup?.querySelectorAll(".eval-mono")).toHaveLength(55);
   });
@@ -470,7 +470,7 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
       expect.any(AbortSignal),
     );
     expect(document.body.textContent).toContain("历史批次未记录原始取证");
-    expect(document.body.textContent).toContain("不伪造轨迹");
+    expect(document.body.textContent).toContain("该历史批次未记录轨迹。");
     expect(document.body.textContent).toContain("当前执行记录无可展示的轨迹事件");
     expect(document.body.textContent).toContain("通过");
   });
@@ -1160,7 +1160,7 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
     act(() => button(view, "发布第 2 版").click());
     await settle();
     expect(document.body.textContent).toContain("确认发布第 2 版草稿");
-    expect(document.body.textContent).toContain("评测参考：");
+    expect(document.body.textContent).toContain("最近评测「退款回归」");
     act(() => button(document.body, "确认发布").click());
     await settle();
 
@@ -1292,7 +1292,7 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
       },
       expect.any(AbortSignal),
     );
-    expect(document.body.textContent).toContain("最近一次「归档历史最新评测」全部通过");
+    expect(document.body.textContent).toContain("最近评测「归档历史最新评测」：通过");
     expect(document.body.textContent).not.toContain("尚未运行过评测");
   });
 
@@ -1324,8 +1324,7 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
       await settle();
       act(() => button(root, "发布第 2 版").click());
       await settle();
-      if (state === "查询无权限")
-        expect(document.body.textContent).toContain("未查到该版本的最近评测结果");
+      if (state === "查询无权限") expect(document.body.textContent).toContain("该版本尚未评测");
       expect(document.body.textContent).not.toContain("尚未运行过评测");
       expect(button(document.body, "确认发布").disabled).toBe(false);
       act(() => button(document.body, "确认发布").click());
@@ -1553,7 +1552,7 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
     await settle();
     expect(launchView.textContent).toContain("第 2 版 · 优化退款参数 · 草稿");
     expect(launchView.textContent).not.toContain("rev_draft");
-    const launchRevSelect = launchView.querySelector<HTMLElement>('[aria-label="目标 Revision"]');
+    const launchRevSelect = launchView.querySelector<HTMLElement>('[aria-label="目标版本"]');
     expect(launchRevSelect?.closest(".ant-select")?.textContent).toContain(
       "第 2 版 · 优化退款参数 · 草稿",
     );
@@ -1584,7 +1583,7 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
       (el) => el.textContent?.includes("确认发布第 2 版草稿"),
     );
     if (!publishDialog) throw new Error("未打开发布确认弹窗");
-    expect(publishDialog.textContent).toContain("评测参考：");
+    expect(publishDialog.textContent).toContain("最近评测「退款回归」");
     expect(publishDialog.textContent).toContain("第 2 版 · 优化退款参数 · 草稿");
     expect(publishDialog.textContent).not.toContain("rev_draft");
   });
@@ -1721,8 +1720,7 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
     await settle();
     const drawer2 = document.body.querySelector<HTMLElement>(".ant-drawer-body");
     expect(drawer2?.textContent).toContain("issue_refund");
-    expect(drawer2?.textContent).toContain("当前接口暂未返回实际工具调用明细");
-    expect(drawer2?.textContent).toContain("当前接口暂未返回实际产物明细");
+    expect(drawer2?.textContent).toContain("请在下方「执行轨迹」查看明细。");
   });
 
   it.each(["过期", "证据裁剪", "部分证据且产物为空", "已知为空"])(
@@ -1804,21 +1802,23 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
       await settle();
       const drawer = document.body.querySelector(".ant-drawer-body");
       if (!drawer) throw new Error("未打开结果详情抽屉");
-      expect(drawer.textContent).toContain("产物名称为「summary.txt」");
+      expect(drawer.textContent).toContain("文件「summary.txt」");
+      const assertionCards = [...drawer.querySelectorAll<HTMLElement>(".eval-assertion-card")];
+      const artifactCard = assertionCards[2];
       if (state === "已知为空") {
         expect(drawer.textContent).toContain("本次运行未调用任何工具");
-        expect(drawer.textContent).toContain("本次运行未产出任何交付产物");
+        expect(drawer.textContent).toContain("本次运行未产出文件");
         expect(drawer.textContent).toContain("未调用工具 lookup");
       } else {
-        expect(drawer.textContent).toContain("当前接口暂未返回实际工具参数明细");
+        expect(drawer.textContent).toContain("请在下方「执行轨迹」查看明细。");
         if (limited) {
           expect(drawer.textContent).toContain("超过参数取证上限");
           expect(drawer.textContent).toContain("参数缺口只影响工具参数断言的判定和复核");
-          expect(drawer.textContent).toContain("本次运行未产出任何交付产物");
-          expect(drawer.textContent).not.toContain("当前接口暂未返回实际产物明细");
+          expect(artifactCard?.textContent).toContain("本次运行未产出文件");
+          expect(artifactCard?.textContent).not.toContain("请在下方「执行轨迹」查看明细。");
         } else {
-          expect(drawer.textContent).toContain("当前接口暂未返回实际产物明细");
-          expect(drawer.textContent).not.toContain("本次运行未产出任何交付产物");
+          expect(artifactCard?.textContent).toContain("请在下方「执行轨迹」查看明细。");
+          expect(artifactCard?.textContent).not.toContain("本次运行未产出文件");
         }
         expect(drawer.textContent).not.toContain("本次运行未调用任何工具");
         expect(drawer.textContent).not.toContain("未调用工具 lookup");
@@ -1903,17 +1903,15 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
     const deltaDetails = drawer.querySelector<HTMLDetailsElement>(".eval-traj-delta-group");
     expect(deltaDetails).not.toBeNull();
     expect(deltaDetails?.open).toBe(false);
-    expect(deltaDetails?.textContent).toContain(
-      "流式增量（共 44 条：思考增量 43 条、消息增量 1 条，默认折叠）",
-    );
+    expect(deltaDetails?.textContent).toContain("流式增量（44）");
     expect(drawer.textContent).toContain("关键步骤 (1)");
     expect(drawer.textContent).toContain("含流式增量 (45)");
     expect(deltaDetails?.textContent).toContain("思考片段 1");
 
-    // 失败断言比对容器使用受控宽度与换行类
+    // 断言卡不再重复整段最终回复，回复统一展示在下方 Agent 最终回复区
     expect(drawer.querySelector(".eval-drawer-body-stack")).not.toBeNull();
-    const diffBox = drawer.querySelector<HTMLElement>(".eval-diff-box.is-actual");
-    expect(diffBox?.textContent).toContain(longReply);
+    expect(drawer.querySelector(".eval-diff-box.is-actual")).toBeNull();
+    expect(drawer.textContent).toContain(longReply);
   });
 
   it("评测集列表加载中显示加载状态，不显示「本页 0 个评测集」或空状态", async () => {
@@ -1955,7 +1953,7 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
     });
     await settle();
 
-    expect(root.textContent).toContain("本页 1 个评测集");
+    expect(root.textContent).not.toContain("正在加载评测集");
     expect(root.textContent).toContain("退款回归");
   });
 

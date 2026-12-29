@@ -591,24 +591,6 @@ function AgentInlineEvaluationForm({
 
   return (
     <div className="agent-eval-panel">
-      {/* 草稿温和推荐条（绝不阻挡）；已撤销 Agent 不可普通发布，隐藏此提示 */}
-      {latestDraft && !definitionRevoked && (
-        <section className="agent-eval-guide-bar" aria-label={t("draftEvaluationTipAria")}>
-          <div className="agent-eval-guide-copy">
-            <strong>{t("draftPendingEvaluateFirst", latestDraft.revision)}</strong>
-            <span>{t("evaluationOptionalNote", " ", latestDraft.revision)}</span>
-          </div>
-          <Button
-            size="small"
-            disabled={baselineLocked}
-            title={baselineLockReason}
-            onClick={() => onRequestPublish(latestDraft.id)}
-          >
-            {t("skipEvaluationPublish")}
-          </Button>
-        </section>
-      )}
-
       {/* 区块 A：就地发起评测 */}
       <Card
         title={t("evaluateHere")}
@@ -640,10 +622,6 @@ function AgentInlineEvaluationForm({
           </Space>
         }
       >
-        <Typography.Paragraph type="secondary" style={{ marginTop: 0, marginBottom: 14 }}>
-          {t("suitesIndependentNote")}
-        </Typography.Paragraph>
-
         {activeSuitesError ? (
           <Alert
             type="error"
@@ -927,9 +905,7 @@ function AgentInlineEvaluationForm({
                       </dd>
                     </div>
                   </dl>
-                  {(previewQuery.data.missingTools ?? []).length === 0 ? (
-                    <div className="agent-eval-tool-note is-ok">{t("allToolsAssembled")}</div>
-                  ) : (
+                  {(previewQuery.data.missingTools ?? []).length > 0 && (
                     <div className="agent-eval-tool-note is-warn" role="note">
                       {t("missingToolsWarning")}
                       {(previewQuery.data.missingTools ?? [])
@@ -941,11 +917,7 @@ function AgentInlineEvaluationForm({
                     </div>
                   )}
                 </>
-              ) : (
-                <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                  {t("preflightAutoShown")}
-                </Typography.Text>
-              )}
+              ) : null}
             </aside>
           </div>
         )}
@@ -993,9 +965,6 @@ function AgentInlineEvaluationForm({
           <div className="agent-eval-results-split">
             {/* 左栏：近期评测批次 */}
             <div className="agent-eval-batch-col">
-              <div className="agent-muted-text" style={{ marginBottom: 8 }}>
-                {t("clickBatchHint")}
-              </div>
               <div className="agent-eval-batch-list">
                 {visibleBatches.map((batch) => {
                   const selected = batch.batchId === selectedBatch?.batchId;
@@ -1110,7 +1079,6 @@ function AgentInlineEvaluationForm({
                       {batchWaitText(selectedBatch, t) && (
                         <span className="agent-muted-text">{batchWaitText(selectedBatch, t)}</span>
                       )}
-                      <span className="agent-muted-text">{t("clickCaseDetailsHint")}</span>
                     </div>
                     <Space wrap size={8}>
                       {selectedBatch.canCancel && (
@@ -1536,7 +1504,6 @@ export function AgentPublishModal({
                 targetSummary?.revision ?? "",
                 targetRevisionBatch.suiteName,
               )}
-              description={t("evaluationAdvisoryNote")}
             />
           ) : targetRevisionBatch.status === "completed" &&
             targetRevisionBatch.totalCases > 0 &&
@@ -1551,7 +1518,6 @@ export function AgentPublishModal({
                 targetRevisionBatch.passedCases + targetRevisionBatch.failedCases,
                 formatPassRate(targetRevisionBatch.passRate),
               )}
-              description={t("validationGoodPublishNow")}
               action={
                 onOpenSuite && (
                   <Button
@@ -1582,7 +1548,6 @@ export function AgentPublishModal({
                       formatPassRate(targetRevisionBatch.passRate),
                     )
               }
-              description={t("evaluationAdvisoryNote2")}
               action={
                 onOpenSuite && (
                   <Button
@@ -1604,7 +1569,6 @@ export function AgentPublishModal({
             type="info"
             showIcon
             title={t("noEvaluationForVersion")}
-            description={t("evaluationRecommendedNote")}
             action={
               onGoToEvaluations && (
                 <Button

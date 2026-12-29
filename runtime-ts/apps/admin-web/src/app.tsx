@@ -466,7 +466,6 @@ function CreateSubmissionForm({
         </div>
         <details className="advanced-metadata">
           <summary>{t("advancedProvenance")}</summary>
-          <p>{t("provenanceHint")}</p>
           <div className="form-grid">
             <label className="wide-field">
               {t("upstreamRepoUrl")}
@@ -585,13 +584,11 @@ function StatusActions({
   return (
     <section className="action-panel" aria-label={t("statusActions")}>
       <div>
-        <span className="eyebrow">{t("publish")}</span>
         <h3>{t("availableActions")}</h3>
       </div>
       {["draft", "submitted", "approved"].includes(submission.status) && (
         <div className="publish-actions">
           <p>
-            {t("uploadNotPublishedValidated")}
             {submission.currentPublished === undefined
               ? t("afterPublishUsersCanInstall")
               : t("publishedStaysNewInstalls")}
@@ -608,7 +605,6 @@ function StatusActions({
               <p>
                 {t("unpublishConsequence")}
                 {revokingCurrentUpload ? "" : t("uploadStaysUnpublished")}
-                {t("confirmUnpublishQuestion")}
               </p>
               <button
                 type="button"
@@ -761,10 +757,7 @@ function SubmissionDetail({
 
       <section className="entrypoint-card" aria-label="SKILL.md">
         <div className="section-heading">
-          <div>
-            <span className="eyebrow">{t("entryFile")}</span>
-            <h3>SKILL.md</h3>
-          </div>
+          <h3>SKILL.md</h3>
           <span>
             {formatBytes(new TextEncoder().encode(submission.entrypointMarkdown).byteLength)}
           </span>
@@ -774,10 +767,7 @@ function SubmissionDetail({
 
       <section className="files-card" aria-label={t("fileList")}>
         <div className="section-heading">
-          <div>
-            <span className="eyebrow">{t("packageContents")}</span>
-            <h3>{t("fileList")}</h3>
-          </div>
+          <h3>{t("fileList")}</h3>
           <span>{t("itemCount", submission.files.length)}</span>
         </div>
         <div className="file-table-wrap">
@@ -945,7 +935,7 @@ export function SkillConsole({
                 "publishableNamespaces",
                 publicationAccess.namespaces.join("、") || t("noAccessGranted"),
               )
-            : t("skillsPageHint")
+            : undefined
         }
         actions={
           <>
@@ -2666,7 +2656,6 @@ export function App({
         <section>
           <p className="eyebrow">{branding.productName} Admin</p>
           <h1>{t("signInToAdminConsole", branding.productName)}</h1>
-          <p>{t("adminNoBasicAuth", branding.productName, " ")}</p>
           <a href={adminSignInPath}>{t("goToAdminSignIn")}</a>
         </section>
       </main>

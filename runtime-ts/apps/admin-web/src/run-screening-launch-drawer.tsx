@@ -192,8 +192,6 @@ export function RunScreeningLaunchDrawer({
       : Math.min(estimate.matchedRuns, requestedLimit)
     : 0;
   const overLimit = plannedRuns > maximumRuns;
-  const fewerThanRequested =
-    selection !== "all" && estimate !== undefined && requestedLimit > estimate.matchedRuns;
 
   async function handleLaunch() {
     if (!scope || !estimate) return;
@@ -247,7 +245,6 @@ export function RunScreeningLaunchDrawer({
       }
     >
       <div className="screening-drawer-stack">
-        <p className="screening-form-hint">{t("screeningLaunchDesc")}</p>
         {error && <Alert type="error" showIcon title={error} />}
 
         {stale && (
@@ -449,18 +446,6 @@ export function RunScreeningLaunchDrawer({
                   </strong>
                 </div>
               </div>
-              {estimate.suspiciousRuns > 0 && (
-                <p className="screening-form-hint">{t("screeningEstimateSignalsHint")}</p>
-              )}
-              {fewerThanRequested && estimate.matchedRuns > 0 && (
-                <p className="screening-form-hint" role="status">
-                  {t(
-                    "screeningLimitExceedsMatched",
-                    requestedLimit.toLocaleString(locale),
-                    estimate.matchedRuns.toLocaleString(locale),
-                  )}
-                </p>
-              )}
               {estimate.matchedRuns === 0 && (
                 <p className="screening-form-hint" role="status">
                   {tenantId

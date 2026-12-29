@@ -224,8 +224,11 @@ export function AgentRestoreModal({
         <Alert
           type="warning"
           showIcon
-          title={t("restoreGoesLive")}
-          description={t("restoreApiNote")}
+          title={
+            selectedRevision
+              ? t("restoreConfirmBody", selectedRevision.revision)
+              : t("noNonRevokedVersion")
+          }
         />
 
         {eligibleCount === 0 ? (
@@ -299,12 +302,6 @@ export function AgentRestoreModal({
             </div>
           </div>
         )}
-
-        <p className="agent-restore-footnote">
-          {selectedRevision
-            ? t("restoreConfirmBody", selectedRevision.revision)
-            : t("noNonRevokedVersion")}
-        </p>
 
         {submitError && (
           <Alert

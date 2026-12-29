@@ -1278,10 +1278,6 @@ export function ModelConfigWorkspace({
         .filter((group) => group.models.length > 0),
     [revisions],
   );
-  const totalEnabledModels = useMemo(
-    () => enabledGroups.reduce((sum, group) => sum + group.models.length, 0),
-    [enabledGroups],
-  );
 
   const activeDefaultOptionValue =
     activeModel === undefined
@@ -2198,7 +2194,6 @@ export function ModelConfigWorkspace({
               <div className="mc-field">
                 <label className="mc-field-label" htmlFor={`${scope}-${model.uid}-name`}>
                   <span>{t("displayName")}</span>
-                  <span className="mc-field-label-sub">{t("optional")}</span>
                 </label>
                 <input
                   id={`${scope}-${model.uid}-name`}
@@ -2395,7 +2390,7 @@ export function ModelConfigWorkspace({
 
             <div className="mc-caps-row">
               <div className="mc-caps-checks">
-                <label className="mc-check-label is-locked" title={t("textInputDefault")}>
+                <label className="mc-check-label is-locked">
                   <input type="checkbox" checked disabled readOnly />
                   <span>{t("textInput")}</span>
                 </label>
@@ -2436,7 +2431,7 @@ export function ModelConfigWorkspace({
                 </span>
                 <span>
                   {t("pricing")}
-                  {model.pricingFromCatalog ? t("catalogReferencePriceParen") : t("optionalParen")}
+                  {model.pricingFromCatalog ? t("catalogReferencePriceParen") : ""}
                 </span>
                 {pricingErr !== undefined && (
                   <span className="mc-error-dot" title={t("priceInvalid")} />
@@ -2448,9 +2443,6 @@ export function ModelConfigWorkspace({
               <div className="mc-pricing-subpanel">
                 <div className="mc-pricing-hint">
                   <span>{t("pricingHint")}</span>
-                  {model.pricingFromCatalog && (
-                    <span className="mc-tag mc-tag-brand">{t("catalogPriceEditable")}</span>
-                  )}
                 </div>
                 <div className="mc-form-grid-4">
                   <div className="mc-field">
@@ -2580,7 +2572,6 @@ export function ModelConfigWorkspace({
         <div className="mc-field">
           <div className="mc-field-label">
             <span>API Key</span>
-            <span className="mc-field-label-sub">{t("storedEncryptedNotShown")}</span>
           </div>
           <div className="mc-secret-masked-row">
             <span className="mc-secret-masked-value">
@@ -2678,11 +2669,7 @@ export function ModelConfigWorkspace({
             {draft.showKey ? <EyeOffIcon /> : <EyeIcon />}
           </button>
         </div>
-        {err ? (
-          <FieldError id={`${scope}-apiKey-err`} message={err} />
-        ) : (
-          <p className="mc-field-hint">{t("keyEncryptedNote")}</p>
-        )}
+        {err && <FieldError id={`${scope}-apiKey-err`} message={err} />}
       </div>
     );
   };
@@ -3053,9 +3040,6 @@ export function ModelConfigWorkspace({
                     <PlusIcon />
                     <span>{draft.isCustom ? t("addModelManually") : t("addModel")}</span>
                   </button>
-                  {draft.isCustom && (
-                    <span className="mc-field-hint">{t("manualAddDefaultsNote")}</span>
-                  )}
                 </div>
               </>
             )}
@@ -3215,11 +3199,9 @@ export function ModelConfigWorkspace({
             {testNeedsSave ? (
               <span id={`${scope}-test-hint`}>{t("testNeedsSave")}</span>
             ) : !draft.isNew ? (
-              <span>
-                {isEditingActiveProvider
-                  ? t("saveAppliesUpdatesDefault")
-                  : t("saveAppliesKeepsDefault")}
-              </span>
+              isEditingActiveProvider ? (
+                <span>{t("saveAppliesUpdatesDefault")}</span>
+              ) : null
             ) : options.firstRun || providers.length === 0 ? (
               <span>{t("saveAppliesSetsDefault", firstEnabledLabel)}</span>
             ) : (
@@ -3407,14 +3389,7 @@ export function ModelConfigWorkspace({
         {isDefaultProvider && !sensitive && (
           <div className="mc-current-config">
             <div className="mc-current-field">
-              <strong>API Key</strong>
-              <span>
-                {config.credentialConfigured ? t("apiKeyConfiguredHidden") : t("notConfigured")}
-              </span>
-            </div>
-            <div className="mc-current-field">
               <strong>{t("modelList")}</strong>
-              <span>{modelCountLabel}</span>
             </div>
             <ul className="mc-current-models">
               {config.models.map((model) => (
@@ -3602,7 +3577,6 @@ export function ModelConfigWorkspace({
                   ? modelDiscoveryCopy(t).pickerTitle(modal.items.length)
                   : t("selectFromCatalogTitle", modal.displayName, modal.totalCount)}
               </h3>
-              {!isDiscover && <p className="mc-modal-subtitle">{t("selectModelsHint")}</p>}
             </div>
             <button
               type="button"
@@ -3799,9 +3773,6 @@ export function ModelConfigWorkspace({
             </div>
           </div>
           <div className="mc-modal-foot">
-            <span className="mc-field-hint">
-              {isDiscover ? modelDiscoveryCopy(t).capacityDefault : t("catalogCapabilitiesApplied")}
-            </span>
             <div className="mc-modal-foot-actions">
               <button
                 type="button"
@@ -3852,7 +3823,6 @@ export function ModelConfigWorkspace({
       <header className="mc-page-head">
         <div>
           <h1>{t("navModels")}</h1>
-          <p>{isEmpty ? t("enterProviderKeyNewTasks") : t("enterProviderKeyAllEnabled")}</p>
         </div>
         <div className="admin-head-actions">
           <button
@@ -3913,17 +3883,8 @@ export function ModelConfigWorkspace({
           <div className="mc-default-model-meta">
             <strong>
               <span>{t("platformDefaultModel")}</span>
-              <span className="mc-tag mc-tag-muted">{t("appliesImmediately")}</span>
             </strong>
-            <small className="mc-tnum">
-              {t(
-                "defaultModelSummary",
-                providers.length,
-                locale === "zh-CN"
-                  ? totalEnabledModels
-                  : t("enabledModelCount", totalEnabledModels),
-              )}
-            </small>
+            <small className="mc-tnum">{t("defaultModelSummary")}</small>
           </div>
           <div className="mc-default-model-control">
             <Select<string>

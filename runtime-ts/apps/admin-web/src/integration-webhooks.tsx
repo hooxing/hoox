@@ -230,7 +230,6 @@ function WebhookEditor({
             </tbody>
           </table>
         </div>
-        <p className="credential-list-note">{t("webhookDisabledNote")}</p>
         {!state.items.length && (
           <p role="status">{state.busy ? t("loadingEllipsis2") : t("noWebhooks")}</p>
         )}

@@ -263,7 +263,6 @@ function KeyEditor({
             </tbody>
           </table>
         </div>
-        <p className="credential-list-note">{t("rotateRevokeNote")}</p>
         {!state.items.length && (
           <p role="status">{state.busy ? t("loadingEllipsis2") : t("noApiKeys")}</p>
         )}

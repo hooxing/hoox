@@ -505,8 +505,6 @@ export function EvaluationMatrixPanel({
           </div>
         )}
 
-        <div className="eval-redesign-matrix-hint">{t("evaluationComparisonHint")}</div>
-
         {matrixQuery.isError ? (
           <div className="eval-redesign-state">
             <Alert
@@ -581,7 +579,6 @@ export function EvaluationMatrixPanel({
                         <div className="eval-col-badges">
                           {isBaseline && <Tag>{t("baseline")}</Tag>}
                           {repeatOrder && <Tag>{t("evalMultiTurnRepeatN", repeatOrder.index)}</Tag>}
-                          <Tag className="eval-mono">v{col.suiteVersion}</Tag>
                           <Tag color={col.status === "failed" ? "error" : "default"}>
                             {batchStatusLabels(t)[col.status]}
                           </Tag>
@@ -837,14 +834,16 @@ export function EvaluationMatrixPanel({
                               {cellMultiTurnSummary && (
                                 <div className="eval-cell-multiturn">{cellMultiTurnSummary}</div>
                               )}
-                              {(cell.score !== undefined || cell.changeReason !== undefined) && (
+                              {(cell.score !== undefined ||
+                                (cell.changeReason !== undefined &&
+                                  cell.changeReason !== "status_change")) && (
                                 <div className="eval-cell-bottom">
                                   {cell.score !== undefined && (
                                     <span className="eval-mono">
                                       {t("scoreN", cell.score.toFixed(2))}
                                     </span>
                                   )}
-                                  {cell.changeReason && (
+                                  {cell.changeReason && cell.changeReason !== "status_change" && (
                                     <span className="eval-cell-reason">
                                       {changeReasonLabels(t)[cell.changeReason]}
                                     </span>

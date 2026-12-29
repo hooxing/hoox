@@ -124,7 +124,7 @@ describe("后台访问令牌", () => {
     if (!dialog) throw new Error("缺少命令行授权对话框");
     expect(dialog.textContent).toContain("ABCDEFGH");
     expect(dialog.textContent).toContain("终端用户的真实对话");
-    expect(dialog.textContent).toContain("连续 30 天未使用后到期");
+    expect(dialog.textContent).toContain("连续 30 天未用自动过期");
     expect(api.approveCliLogin).not.toHaveBeenCalled();
     const skill = field<HTMLInputElement>(dialog, "发布平台 Skill");
     const tool = field<HTMLInputElement>(dialog, "注册、探测并发布平台 MCP 工具");

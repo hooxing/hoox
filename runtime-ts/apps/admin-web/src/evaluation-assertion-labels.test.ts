@@ -53,7 +53,7 @@ describe("评测断言说明", () => {
 
   it("文件类断言带上类型限制", () => {
     const assertion = { kind: "artifact_exists", name: "report.pdf", type: "file" } as const;
-    expect(summarizeAssertion(assertion, zh)).toBe("Artifact report.pdf · 类型「file」");
-    expect(summarizeAssertion(assertion, english)).toBe("Artifact report.pdf · Type “file”");
+    expect(summarizeAssertion(assertion, zh)).toBe("文件「report.pdf」 · 类型「file」");
+    expect(summarizeAssertion(assertion, english)).toBe("File “report.pdf” · Type “file”");
   });
 });

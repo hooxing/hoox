@@ -259,7 +259,7 @@ const writes: readonly Write[] = [
     path: "evaluations/report-checks/launch",
     prepare: async (page, say) => {
       await pick(page, say("目标 Agent", "Target agent"));
-      await pick(page, say("目标 Revision", "Target version"));
+      await pick(page, say("目标版本", "Target version"));
       await button(page, say("+ 加入目标", "+ Add target")).click();
       // 只跑一次时发起按钮不等预检，预检结果出来后页面才不再变化。
       await expect(page.locator(".eval-summary-dl")).toBeVisible();
@@ -271,7 +271,7 @@ const writes: readonly Write[] = [
     path: "evaluations/report-checks/launch",
     prepare: async (page, say) => {
       await pick(page, say("目标 Agent", "Target agent"));
-      await pick(page, say("目标 Revision", "Target version"));
+      await pick(page, say("目标版本", "Target version"));
       await button(page, say("+ 加入目标", "+ Add target")).click();
       await page.getByText(say("高级执行参数", "Advanced execution settings")).click();
       await page

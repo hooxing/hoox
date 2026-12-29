@@ -454,9 +454,10 @@ export const outcomeLabels = (
 export const changeReasonLabels = (
   t: AdminTranslate = zh,
 ): Readonly<
-  Record<NonNullable<EvaluationMatrix["rows"][number]["cells"][number]["changeReason"]>, string>
+  Partial<
+    Record<NonNullable<EvaluationMatrix["rows"][number]["cells"][number]["changeReason"]>, string>
+  >
 > => ({
-  status_change: t("statusChange"),
   passed_to_unknown: t("evaluationPassedToUnknown"),
   coverage_change: t("coverageChange"),
 });
@@ -543,7 +544,7 @@ export const evidenceStatusInfo = (
   available: {
     label: t("evidenceComplete"),
     tone: "success",
-    detail: t("evidenceCompleteDetail"),
+    detail: "",
   },
   partial: {
     label: t("evidencePartial"),
@@ -591,7 +592,7 @@ export function summarizeAssertion(
     case "tool_called_args":
       return t("toolArgsLabel", assertion.toolName, Object.keys(assertion.expectedArgs).join(", "));
     case "artifact_exists":
-      return `${assertion.name ? `Artifact ${assertion.name}` : t("anyArtifact")}${
+      return `${assertion.name ? t("artifactNameIs", assertion.name) : t("anyArtifact")}${
         assertion.type ? t("typeSuffix", assertion.type) : ""
       }`;
     case "model_score":

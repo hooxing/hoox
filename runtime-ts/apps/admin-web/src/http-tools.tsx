@@ -120,11 +120,7 @@ export function HttpToolsPage({ api, actorId }: HttpPageProps) {
   const latest = batches.find((b) => b.batchId === receipt && !b.revoked);
   return (
     <section className={pageClass}>
-      <WorkspacePageHead
-        title={t("httpTools")}
-        description={t("httpIntro")}
-        actions={!empty && create}
-      />
+      <WorkspacePageHead title={t("httpTools")} actions={!empty && create} />
       {latest && (
         <Alert
           type="success"
@@ -315,14 +311,13 @@ function DraftPanel({
     setSecret(mode);
   };
   const canPublish = ready && !disabled && !confirm;
-  const hasModelParams = spec.parameters.some((p) => p.source === "model");
   const confirmedRequest = confirm ? bindHttpToolRequest(draft.endpoint, spec, confirm) : undefined;
   const path = draft.endpoint + spec.pathTemplate;
   return (
     <section className={pageClass}>
       <WorkspacePageHead
         title={draft.displayName}
-        description={t("draftRevisionLabel", `http__${draft.serverName}`, draft.generation)}
+        description={`http__${draft.serverName}`}
         parent={{ label: t("httpTools"), onBack: back, disabled: action.pending }}
         actions={
           batch ? (
@@ -454,15 +449,11 @@ function DraftPanel({
                         required
                         disabled={action.pending}
                       />
-                      <small>
-                        {t(
-                          spec.auth.kind === "header"
-                            ? "httpHeaderHint"
-                            : spec.auth.kind === "bearer"
-                              ? "httpBearerHint"
-                              : "httpHmacHint",
-                        )}
-                      </small>
+                      {spec.auth.kind !== "hmac_v1" && (
+                        <small>
+                          {t(spec.auth.kind === "header" ? "httpHeaderHint" : "httpBearerHint")}
+                        </small>
+                      )}
                     </label>
                     <Space>
                       <Button type="primary" htmlType="submit" loading={action.pending}>
@@ -512,7 +503,7 @@ function DraftPanel({
           action={<Button onClick={() => void refresh()}>{t("refreshDraft")}</Button>}
         />
       )}
-      <Card title={t("httpTry")} extra={<small>{t("httpPublishHint")}</small>}>
+      <Card title={t("httpTry")}>
         {ready ? (
           <form
             onSubmit={tryOnce}
@@ -522,7 +513,6 @@ function DraftPanel({
             }}
           >
             <fieldset className="tool-form-fields" disabled={disabled}>
-              {!hasModelParams && <small>{t("httpNoTrialParams")}</small>}
               {spec.parameters.map((p) =>
                 p.source === "fixed" ? null : (
                   <label className="agent-field" key={p.name} htmlFor={`${fieldId}-${p.name}`}>
@@ -680,9 +670,7 @@ function Version({
           <strong>{batch.displayName}</strong>
           <span className="http-batch-tags">
             <Tag>{t(batch.tools[0]?.sideEffect === "read_only" ? "readOnly" : "writesData")}</Tag>
-            <Tag className={batch.revoked ? "" : "http-ok"}>
-              {t(batch.revoked ? "revoked" : "published")}
-            </Tag>
+            {batch.revoked && <Tag>{t("revoked")}</Tag>}
           </span>
         </span>
       </summary>

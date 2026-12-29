@@ -159,12 +159,7 @@ export function RuntimeConfigTransfer({ api }: { api: AdminControlApiContract })
             {t(notice)}
           </div>
         )}
-        {!preview && !notice && (
-          <>
-            <p>{t("transferHint")}</p>
-            <p className="workspace-page-meta">{t("transferScope")}</p>
-          </>
-        )}
+        {!preview && !notice && <p className="workspace-page-meta">{t("transferScope")}</p>}
         {preview && (
           <>
             <ul>

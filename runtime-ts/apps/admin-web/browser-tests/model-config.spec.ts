@@ -688,7 +688,7 @@ test("模型配置改版：桌面与窄屏全场景交互与截图", async ({ pa
   // 3. 桌面端：展开供应商 + 展开模型行 + 单价 + 高级设置
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.getByRole("button", { name: "编辑", exact: true }).first().click();
-  await expect(page.getByText("已加密保存（••••••••）")).toBeVisible();
+  await expect(page.getByText("已保存（••••••••）")).toBeVisible();
   await expect(page.locator(".mc-editor-head .mc-provider-avatar img")).toBeVisible();
   await page.locator(".mc-model-row-trigger").first().click();
   await page.getByRole("button", { name: /单价设置/u }).click();
@@ -799,7 +799,7 @@ test("模型配置改版：桌面与窄屏全场景交互与截图", async ({ pa
   saveConflictMode = "concurrency";
   await page.getByRole("button", { name: "编辑", exact: true }).first().click();
   await page.getByRole("button", { name: "保存", exact: true }).click();
-  await expect(page.getByText("配置已被其他管理员改动（并发冲突）")).toBeVisible();
+  await expect(page.getByText("配置已被他人更新", { exact: true })).toBeVisible();
   saveConflictMode = "compaction";
   await page.getByRole("combobox", { name: "选择平台默认模型" }).click();
   const defaultOption = page.locator('.ant-select-item-option[title="DeepSeek / DeepSeek V4 Pro"]');

@@ -636,7 +636,7 @@ test("概览瞬态失败切到模型服务自动重试，模型保存失败切�
   // 2. 模型保存触发 409 后切到概览再切回模型服务，旧并发冲突提示不重现
   await page.getByRole("button", { name: "编辑", exact: true }).click();
   await page.getByRole("button", { name: "保存", exact: true }).click();
-  await expect(page.locator(".mc-inline-alert.is-warning")).toContainText("并发冲突");
+  await expect(page.locator(".mc-inline-alert.is-warning")).toContainText("配置已被他人更新");
 
   await openPlatformMenu(page, "运营");
   await expect(page.getByText("DeepSeek / deepseek-chat")).toBeVisible();

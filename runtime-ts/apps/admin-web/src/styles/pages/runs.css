@@ -1079,6 +1079,10 @@
 .run-detail .run-process {
   min-width: 0;
 }
+/* 提问卡隐藏时，执行过程紧接指标分隔线，需要自带间距。 */
+.run-detail .run-detail-metrics + .run-process {
+  margin-top: 20px;
+}
 .run-meta-line span:first-child {
   flex-shrink: 0;
   max-width: 75%;

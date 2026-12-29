@@ -202,8 +202,6 @@ function SessionSuitesPage({
     ],
   });
   const canCreate = suitesQuery.data?.canCreate === true;
-  const activeCount = items.filter((item) => item.status === "active").length;
-  const totalCaseCount = items.reduce((sum, item) => sum + item.caseCount, 0);
   const contextAgentName = contextAgent
     ? (agentNameById.get(contextAgent.definitionId) ?? contextAgent.definitionId)
     : undefined;
@@ -216,13 +214,7 @@ function SessionSuitesPage({
       <WorkspacePageHead
         title={t("evaluationSuites")}
         titleId="eval-suites-title"
-        description={
-          suitesQuery.isPending ? (
-            <>{t("loadingSuites2")}</>
-          ) : suitesQuery.isError ? undefined : (
-            <>{t("suitesPageSummary", items.length, activeCount, totalCaseCount)}</>
-          )
-        }
+        description={suitesQuery.isPending ? <>{t("loadingSuites2")}</> : undefined}
         actions={
           <Space wrap>
             {canCreate && (
@@ -250,7 +242,6 @@ function SessionSuitesPage({
                 showCopy={false}
               />
             )}
-            <span className="eval-context-strip-hint">{t("contextAgentHint")}</span>
           </div>
           <Space wrap size={8}>
             {onOpenAgent && (
@@ -382,7 +373,6 @@ function SessionSuitesPage({
                           >
                             {suite.name}
                           </button>
-                          <Tag className="eval-mono">v{suite.contentVersion}</Tag>
                           {suite.status === "archived" && <Tag>{t("archived")}</Tag>}
                         </div>
                         {suite.description && (
@@ -565,8 +555,7 @@ function SessionSuitesPage({
         >
           <Space orientation="vertical" style={{ width: "100%" }} size={12}>
             <Typography.Paragraph style={{ margin: 0 }}>
-              {t("archiveConsequence", " ")}
-              <code className="eval-mono">v{archiveTarget.contentVersion}</code>。
+              {t("archiveConsequence")}
             </Typography.Paragraph>
             {archiveError && <Alert type="error" showIcon title={archiveError} />}
           </Space>

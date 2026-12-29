@@ -211,13 +211,6 @@ function CustomOidcSettingsPanel({
         }
       >
         <div className="user-app-stack">
-          <Alert
-            type="info"
-            showIcon
-            title={t("notNeededForApiOnly")}
-            description={t("apiOnlyExplain")}
-          />
-
           <div className={`user-app-switch-row${enabled ? " is-enabled" : ""}`}>
             <div className="user-app-switch-copy">
               <strong>{t("enableCustomOidc")}</strong>
@@ -257,7 +250,6 @@ function CustomOidcSettingsPanel({
                     placeholder={t("loginButtonNameExample")}
                     onChange={(event) => setDisplayName(event.target.value)}
                   />
-                  <small>{t("loginButtonNameHint")}</small>
                 </label>
                 <label className="user-app-field" htmlFor={`${formId}-protocol`}>
                   <span>{t("protocolMethod")}</span>
@@ -286,11 +278,6 @@ function CustomOidcSettingsPanel({
                     placeholder="https://sso.company.cn"
                     onChange={(event) => setIssuerUrl(event.target.value)}
                   />
-                  <small>
-                    {t("serverReadsPrefix")}
-                    <code>/.well-known/openid-configuration</code>
-                    {t("serverReadsSuffix")}
-                  </small>
                 </label>
               ) : (
                 <div className="user-app-field-grid-3">
@@ -351,7 +338,6 @@ function CustomOidcSettingsPanel({
                       onChange={(event) => setClientSecret(event.target.value)}
                     />
                   </span>
-                  <small>{t("secretEncryptedRoot")}</small>
                 </label>
                 <label className="user-app-field" htmlFor={`${formId}-scopes`}>
                   <span>Scopes</span>
@@ -418,7 +404,6 @@ function CustomOidcSettingsPanel({
                     <code>/admin</code>
                     {t("developerLoginOnlyDescTail")}
                   </p>
-                  <p>{t("customOidcSignUpNote")}</p>
                 </div>
                 <button
                   type="button"
@@ -717,7 +702,6 @@ export function UserAppSettingsPage({
         <header className="admin-page-head">
           <div>
             <h1>{t("userAppSettings")}</h1>
-            <p className="admin-head-meta">{t("userAppSettingsSubtitle")}</p>
           </div>
           <div className="admin-head-actions" ref={setActionTarget} />
         </header>
@@ -793,9 +777,7 @@ export function UserAppSettingsPage({
                       <strong>
                         {effectiveSettings.enabled ? t("userAppIsOn") : t("userAppIsOffTitle")}
                       </strong>
-                      <p>
-                        {effectiveSettings.enabled ? t("userAppOnHint") : t("userAppOffDetail")}
-                      </p>
+                      {!effectiveSettings.enabled && <p>{t("userAppOffDetail")}</p>}
                     </div>
                     <button
                       type="button"
@@ -976,13 +958,6 @@ export function UserAppSettingsPage({
                   {draftAgents.length > 0 && (
                     <p className="user-app-muted">
                       {t("unpublishedDraftsPrefix", draftAgents.length)}
-                      {draftAgents
-                        .map(
-                          (item) =>
-                            `「${item.revision?.displayName ?? (t === zh ? item.definition.id : t("agentNameUnavailable"))}」`,
-                        )
-                        .join("、")}
-                      {t("unpublishedDraftsSuffix")}
                     </p>
                   )}
                 </div>
@@ -1006,7 +981,6 @@ export function UserAppSettingsPage({
                     {t("builtinSignIn")}
                   </strong>
                 </div>
-                <p>{t("builtinSignInHint")}</p>
               </button>
 
               <button
@@ -1022,7 +996,6 @@ export function UserAppSettingsPage({
                   </strong>
                   <Tag>OIDC / OAuth 2.0</Tag>
                 </div>
-                <p>{t("developerSignInHint")}</p>
               </button>
             </fieldset>
 

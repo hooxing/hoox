@@ -165,15 +165,11 @@ export function AdminAccessGate({ children }: { readonly children: ReactNode }) 
           </a>
           <AccessSwitch />
         </div>
-        <p className="installation-eyebrow">
-          {status.initialized ? t("adminConsole") : t("setupStep1")}
-        </p>
+        {!status.initialized && <p className="installation-eyebrow">{t("setupStep1")}</p>}
         <h1 id="installation-title">
           {status.initialized ? t("adminSignIn") : t("welcomeTo", branding.productName)}
         </h1>
-        <p className="installation-description">
-          {status.initialized ? t("signInHint") : t("setupHint")}
-        </p>
+        {!status.initialized && <p className="installation-description">{t("setupHint")}</p>}
         <form
           onSubmit={(event) => {
             void submit(event);
@@ -223,7 +219,6 @@ export function AdminAccessGate({ children }: { readonly children: ReactNode }) 
             {busy ? t("processing") : status.initialized ? t("login") : t("createAdminContinue")}
           </button>
         </form>
-        {!status.initialized && <p className="installation-note">{t("setupFootnote")}</p>}
       </section>
     </main>
   );

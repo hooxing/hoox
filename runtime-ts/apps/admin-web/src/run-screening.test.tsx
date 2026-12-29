@@ -795,7 +795,7 @@ describe("运行筛查管理后台前端", () => {
 
     expect(root.textContent).toContain("华东单车运营空间");
     expect(root.textContent).toContain("华东单车调度助手");
-    expect(root.textContent).toContain("全量自动筛查：已关闭");
+    expect(root.textContent).toContain("自动筛查已关闭");
     expect(root.textContent).not.toContain("batch_dec_peak");
 
     // 打开筛查配置抽屉，确认展示外发 Google 提示，输入 Key 并开启全量筛查可保存
@@ -804,7 +804,7 @@ describe("运行筛查管理后台前端", () => {
     });
     await settle();
     expect(document.body.textContent).toContain("发送给 Google 的上下文");
-    expect(document.body.textContent).toContain("平台凭据、内部地址和签名链接始终排除");
+    expect(document.body.textContent).toContain("筛查会将所选对话发给 Google");
 
     const keyInput = document.body.querySelector<HTMLInputElement>(
       'input[aria-label="Gemini Decision API Key"]',
@@ -882,8 +882,8 @@ describe("运行筛查管理后台前端", () => {
     const zhDialog = document.body.querySelector('[role="dialog"]');
     expect(zhDialog?.textContent).toContain("所属空间");
     expect(zhDialog?.textContent).toContain("全部空间");
-    expect(zhDialog?.textContent).toContain("用户的真实对话");
-    expect(zhDialog?.textContent).toContain("试跑和评测不计入");
+    expect(zhDialog?.textContent).toContain("未匹配到已结束的用户端或 API 对话");
+    expect(zhDialog?.textContent).toContain("不含试跑与评测");
     // 只有一个空间时不提示切换。
     expect(zhDialog?.textContent).not.toContain("换一个所属空间");
     expect(findButton(zhDialog as ParentNode, "开始筛查").disabled).toBe(true);
@@ -906,7 +906,7 @@ describe("运行筛查管理后台前端", () => {
     const enDialog = document.body.querySelector('[role="dialog"]');
     expect(enDialog?.textContent).toContain("Workspace");
     expect(enDialog?.textContent).toContain("All workspaces");
-    expect(enDialog?.textContent).toContain("playground and evaluation runs are excluded");
+    expect(enDialog?.textContent).toContain("excludes playground and evaluations");
     expect(enDialog?.textContent).not.toContain("pick another workspace");
   });
 
@@ -965,7 +965,7 @@ describe("运行筛查管理后台前端", () => {
     expect(submit().disabled).toBe(false);
 
     await typeLimit(dialog, "900");
-    expect(dialog.textContent).toContain("超过匹配数，本次按匹配的 842 条计算");
+    expect(dialog.textContent).toContain("842");
     expect(submit().disabled).toBe(false);
 
     // 匹配数不超过单批上限时，填得再大也可以发起。
@@ -1090,7 +1090,7 @@ describe("运行筛查管理后台前端", () => {
     });
     await settle();
     expect(document.body.textContent).toContain("只覆盖升级前已开启的空间");
-    expect(document.body.textContent).toContain("可能包括所有用户空间的对话");
+    expect(document.body.textContent).toContain("所有空间共用此密钥，筛查会将所选对话发给 Google");
 
     const allAgents = Array.from(document.body.querySelectorAll("label")).find(
       (label) => label.textContent === "全部 Agent",

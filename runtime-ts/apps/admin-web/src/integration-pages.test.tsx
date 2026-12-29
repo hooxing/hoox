@@ -344,12 +344,12 @@ describe("后台接入页面", () => {
     expect(root.textContent).toContain("已复制");
 
     for (const explanation of [
-      "查看已发布 Agent 列表与对话（Thread）",
-      "创建新对话（Thread）",
-      "读取运行状态、流式事件与交付物（Artifact）",
+      "查看已发布 Agent 列表与对话",
+      "创建新对话",
+      "读取运行状态、流式事件与交付物",
       "发起或取消运行、上传附件与提交反馈",
       "允许通过 Hoox-End-User 代表终端用户调用",
-      "提交客户端工具调用结果（requires_action）",
+      "提交客户端工具调用结果",
     ]) {
       expect(root.textContent).toContain(explanation);
     }
@@ -428,7 +428,7 @@ describe("后台接入页面", () => {
     await rowAction(root, "吊销");
     dialog = activeDialog();
     expect(dialog.textContent).toContain("吊销 API Key「业务系统」？");
-    expect(dialog.textContent).toContain("吊销后使用它的服务会立即停止，且不能恢复");
+    expect(dialog.textContent).toContain("吊销后立即失效、撤销空间成员资格，且不可恢复");
     expect(document.activeElement).toBe(button(dialog, "取消"));
     act(() => {
       dialog.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
@@ -461,8 +461,8 @@ describe("后台接入页面", () => {
     await rowAction(enRoot, "Revoke");
     const enDialog = activeDialog();
     expect(enDialog.textContent).toContain("Revoke API key “业务系统”?");
-    expect(enDialog.textContent).toContain("Services using this key will stop immediately");
-    expect(enDialog.textContent).toContain("can’t be undone");
+    expect(enDialog.textContent).toContain("removes workspace membership");
+    expect(enDialog.textContent).toContain("cannot be undone");
     expect(document.activeElement).toBe(button(enDialog, "Cancel"));
   });
 
@@ -486,7 +486,7 @@ describe("后台接入页面", () => {
     await rowAction(root, "删除");
     let dialog = activeDialog();
     expect(dialog.textContent).toContain("删除 Webhook「业务回调」？");
-    expect(dialog.textContent).toContain("不能恢复");
+    expect(dialog.textContent).toContain("不可恢复");
     expect(document.activeElement).toBe(button(dialog, "取消"));
     act(() => button(dialog, "取消").click());
     await settle();
@@ -496,7 +496,7 @@ describe("后台接入页面", () => {
     await rowAction(root, "轮换密钥");
     dialog = activeDialog();
     expect(dialog.textContent).toContain("轮换 Webhook「业务回调」密钥？");
-    expect(dialog.textContent).toContain("旧密钥将失效");
+    expect(dialog.textContent).toContain("旧密钥立即失效");
     await confirmDialog("确认轮换");
     expect(rotateCalls).toBe(1);
     expect(activeDialog().textContent).toContain("无法确认操作结果");

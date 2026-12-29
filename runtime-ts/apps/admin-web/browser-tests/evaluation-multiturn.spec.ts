@@ -595,6 +595,13 @@ test.describe("多轮对话评测界面与防溢出验证", () => {
       expect(tableOverflow).toBeLessThanOrEqual(2);
       await assertNoHorizontalOverflow(page, width);
 
+      // 第一句话和目标的输入框要够宽，长目标不挤成窄条。
+      for (const name of ["用户输入", "用户想办成什么"]) {
+        const field = await firstRow.getByRole("textbox", { name }).boundingBox();
+        expect(field?.width ?? 0).toBeGreaterThanOrEqual(width === 1470 ? 340 : 280);
+      }
+      await maybeShot(page, `1-edit-${width}-zh-light.png`, false);
+
       await editBtn.click();
       await expect(page.getByText("检查看整段对话")).toBeVisible();
       // 「回复包含文本」的类型选择、输入框、移除断言按钮应在同一行。
@@ -609,8 +616,6 @@ test.describe("多轮对话评测界面与防溢出验证", () => {
       expect(containsRemoveBox).not.toBeNull();
       expect(Math.abs((containsInputBox?.y ?? 0) - (containsRemoveBox?.y ?? 0))).toBeLessThan(12);
       await assertNoHorizontalOverflow(page, width);
-      if (width === 1280) await maybeShot(page, "1-edit-1280-zh-light.png");
-      if (width === 1470) await maybeShot(page, "1-edit-1470-zh-light.png");
 
       // 有未保存修改时保存栏固定在底部；滚到底后它排在最后一项之后，不盖住内容。
       await page.getByRole("textbox", { name: "用户想办成什么" }).first().fill("改过的目标");

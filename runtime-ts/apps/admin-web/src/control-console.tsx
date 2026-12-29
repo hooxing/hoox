@@ -1,8 +1,3 @@
-import { CopyIdButton, UserName } from "./identifier.js";
-import { adminNotice, useAdminNotice, apiErrorNotice } from "./i18n/notice.js";
-import { localeOf, legacy, type AdminTranslate, zh, useAdminCopy } from "./i18n/copy.js";
-import { adminRuntimeTools } from "./runtime-tool-catalog.js";
-import { PageAction, PageActionTarget, PlatformDate } from "./platform-page.js";
 import type {
   AdminControlOverviewDto,
   ControlAuditEventDto,
@@ -15,10 +10,13 @@ import { type FormEvent, type ReactNode, useState } from "react";
 import { adminErrorMessage } from "./admin-error-message.js";
 import {
   type AdminControlActor,
-  adminControlOverviewQueryKey,
   AdminControlApi,
   type AdminControlApiContract,
+  adminControlOverviewQueryKey,
 } from "./control-api.js";
+import { type AdminTranslate, legacy, localeOf, useAdminCopy, zh } from "./i18n/copy.js";
+import { adminNotice, apiErrorNotice, useAdminNotice } from "./i18n/notice.js";
+import { CopyIdButton, UserName } from "./identifier.js";
 import { IdentityConfigurationPanel } from "./identity-configuration-panel.js";
 import { isSecretLikeProviderKey } from "./model-config-helpers.js";
 import { ModelConfigWorkspace } from "./model-config-workspace.js";
@@ -30,6 +28,8 @@ import {
   UserManagementWorkspace,
 } from "./operations-console.js";
 import { listLocalPiModelCatalogProviders } from "./pi-model-catalog.js";
+import { PageAction, PageActionTarget, PlatformDate } from "./platform-page.js";
+import { adminRuntimeTools } from "./runtime-tool-catalog.js";
 
 export type ControlView =
   | "operations"

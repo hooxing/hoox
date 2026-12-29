@@ -995,7 +995,7 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
     // 默认关键步骤视图过滤 message.delta
     expect(drawer.textContent).toContain("关键步骤 (1)");
     expect(drawer.textContent).toContain("含流式增量 (2)");
-    // 跳转到运行记录调试（点击后会自动关闭抽屉）
+    // 跳转到运行详情；抽屉留在当前历史记录里，返回时还能看到这道题。
     act(() => button(document.body, "看执行过程").click());
     expect(onOpenRun).toHaveBeenCalledWith("tenant_acme", "run_eval_42");
     await settle();
@@ -1022,7 +1022,7 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
     await settle();
     act(() => firstCaseButton(degradedRoot).click());
     await settle();
-    const drawer2 = document.body.querySelector<HTMLElement>(".ant-drawer-body");
+    const drawer2 = [...document.body.querySelectorAll<HTMLElement>(".ant-drawer-body")].at(-1);
     expect(drawer2?.textContent).toContain("issue_refund");
     expect(drawer2?.textContent).toContain("请在下方「执行轨迹」查看明细。");
   });

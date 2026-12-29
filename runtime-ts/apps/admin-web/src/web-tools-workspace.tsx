@@ -1,5 +1,3 @@
-import { type AdminTranslate, zh, useAdminCopy } from "./i18n/copy.js";
-import { WorkspacePageHead } from "./workspace-page-head.js";
 import {
   type SaveWebToolsConfiguration,
   WEB_DEFAULT_RESULT_COUNT,
@@ -18,6 +16,7 @@ import {
   type WebToolsApiContract,
   type WebToolsTestErrorCode,
 } from "./control-api.js";
+import { type AdminTranslate, useAdminCopy, zh } from "./i18n/copy.js";
 import {
   formatWebProviderKeyOptionStatus,
   formatWebTestErrorBadge,
@@ -29,6 +28,7 @@ import {
   WEB_RESULT_COUNT_CHIPS,
   webProviderDisplayName,
 } from "./web-tools-helpers.js";
+import { WorkspacePageHead } from "./workspace-page-head.js";
 
 const defaultWebToolsApi = new AdminControlApi();
 export const WEB_TOOLS_QUERY_KEY = ["admin-control", "web-tools"] as const;

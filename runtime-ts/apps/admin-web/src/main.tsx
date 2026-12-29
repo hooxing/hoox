@@ -1,9 +1,9 @@
 import "@fontsource-variable/geist";
 import "@fontsource-variable/jetbrains-mono";
 import { showHooxAttribution } from "@hoox/ui-theme/attribution";
+import { BrandingFooter, BrandingProvider } from "@hoox/ui-theme/branding";
 import { UiLocaleProvider } from "@hoox/ui-theme/locale";
 import { useAdminCopy } from "./i18n/copy.js";
-import { BrandingFooter, BrandingProvider } from "@hoox/ui-theme/branding";
 import "@hoox/ui-theme/user-avatar.css";
 import "antd/dist/reset.css";
 import "@hoox/ui-theme/theme.css";

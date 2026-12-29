@@ -1,7 +1,7 @@
-import { type AdminTranslate, zh, useAdminCopy } from "./i18n/copy.js";
 import { EllipsisOutlined } from "@ant-design/icons";
 import type { AdminAgentRevisionHistory } from "@hoox/protocol";
-import { Dropdown, Tooltip, message } from "antd";
+import { Dropdown, message, Tooltip } from "antd";
+import { type AdminTranslate, useAdminCopy, zh } from "./i18n/copy.js";
 
 export type AgentRevisionSummaryItem = AdminAgentRevisionHistory["items"][number];
 export type RevisionStatus = AgentRevisionSummaryItem["status"];

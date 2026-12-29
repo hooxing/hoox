@@ -92,21 +92,21 @@ import {
   AgentAvatar,
   type AgentListItemWithSummary,
   formatRelativeAgentTime,
+  RevisionSelect,
   readAgentListDescription,
   readPendingDraftSummary,
-  RevisionSelect,
   VersionBadge,
   versionKindFor,
 } from "./agent-ui.js";
 import { AgentWorkspaceShellContext } from "./agent-workspace-shell.js";
+import { AgentWorkspaceTopbar, type WorkspaceTabKey } from "./agent-workspace-topbar.js";
+import { AdminApiError, isWriteDiscarded, type SkillAdminApiContract } from "./api.js";
+import type { AgentDefinitionApiContract } from "./control-api.js";
 import {
   AgentEvaluationTab,
   type EvaluationView,
   isEvaluationSubview,
 } from "./evaluation-agent-tab.js";
-import { AgentWorkspaceTopbar, type WorkspaceTabKey } from "./agent-workspace-topbar.js";
-import { AdminApiError, isWriteDiscarded, type SkillAdminApiContract } from "./api.js";
-import type { AgentDefinitionApiContract } from "./control-api.js";
 import {
   defaultEvaluationRedesignApi,
   type EvaluationRedesignApiContract,
@@ -261,6 +261,7 @@ type AgentDefinitionsPageProps = {
   readonly onOpenApiKeys?: (() => void) | undefined;
   readonly apiExample?: AgentApiExample | undefined;
   readonly onOpenSuite?: ((suiteId: string) => void) | undefined;
+  readonly onOpenSuiteRecords?: ((suiteId: string) => void) | undefined;
   readonly onOpenLaunch?:
     | ((suiteId: string, definitionId: string, revisionId?: string) => void)
     | undefined;
@@ -311,6 +312,7 @@ function SessionAgentDefinitionsPage({
   onOpenApiKeys,
   apiExample,
   onOpenSuite,
+  onOpenSuiteRecords,
   onOpenRun,
   session,
   sessionToken,
@@ -629,6 +631,7 @@ function SessionAgentDefinitionsPage({
         onOpenApiKeys={onOpenApiKeys}
         apiExample={apiExample}
         onOpenSuite={onOpenSuite}
+        onOpenSuiteRecords={onOpenSuiteRecords}
         onOpenRun={onOpenRun}
       />
     );
@@ -1742,6 +1745,7 @@ function AgentHistory({
   onOpenApiKeys,
   apiExample,
   onOpenSuite,
+  onOpenSuiteRecords,
   onOpenRun,
   evaluationNav,
 }: {
@@ -1786,6 +1790,7 @@ function AgentHistory({
   readonly onOpenApiKeys?: (() => void) | undefined;
   readonly apiExample?: AgentApiExample | undefined;
   readonly onOpenSuite?: ((suiteId: string) => void) | undefined;
+  readonly onOpenSuiteRecords?: ((suiteId: string) => void) | undefined;
   readonly onOpenRun?: ((tenantId: string, runId: string) => void) | undefined;
 }) {
   const { t } = useAdminCopy();
@@ -2674,7 +2679,10 @@ function AgentHistory({
             ? undefined
             : (evaluationNav?.back ??
               (isEvaluationSubview(evaluationView)
-                ? { label: t("evrBackToHistory"), onClick: () => setEvaluationView({}) }
+                ? {
+                    label: t("evrBackToHistory"),
+                    onClick: () => setEvaluationView(evaluationView.list ?? {}),
+                  }
                 : undefined))
         }
         onSelectTab={setActiveTab}
@@ -2917,6 +2925,7 @@ function AgentHistory({
                 view={evaluationView}
                 onView={setEvaluationView}
                 onOpenSuite={(suiteId) => guardedOpenSuite?.(suiteId)}
+                onOpenSuiteRecords={(suiteId) => onOpenSuiteRecords?.(suiteId)}
                 onOpenAgent={(next, view) => evaluationNav?.onOpenAgent(next, view)}
                 onPublish={isRevoked ? undefined : requestPublish}
                 onOpenRun={guardedOpenRun}

@@ -8,12 +8,12 @@ import { act } from "react";
 import { describe, expect, it, vi } from "vitest";
 import type { AgentDefinitionApiContract } from "./control-api.js";
 import { EvaluationLaunchPage } from "./evaluation-launch-page.js";
-import { type EvaluationStopReason } from "./evaluation-multiturn.js";
+import type { EvaluationStopReason } from "./evaluation-multiturn.js";
 import type { EvaluationRedesignApiContract } from "./evaluation-redesign-api.js";
 import { EvaluationResultDrawer } from "./evaluation-result-drawer.js";
-import { EvaluationRunHarness } from "./testing/evaluation-run.js";
 import { EvaluationSuiteDetailPage } from "./evaluation-suite-detail-page.js";
 import { button, enter, field, render, trackQueryClient } from "./testing/admin-component.js";
+import { EvaluationRunHarness } from "./testing/evaluation-run.js";
 import { waitForAssertion } from "./testing/wait-for-assertion.js";
 
 const timestamp = "2026-12-29T01:00:00.000Z";

@@ -63,8 +63,8 @@ import {
   useAdminTheme,
 } from "./admin-theme.js";
 import { AgentBreadcrumbTarget, AgentDefinitionsPage } from "./agent-definitions.js";
-import { AgentWorkspaceShellContext, type LeaveGuardFn } from "./agent-workspace-shell.js";
 import type { AgentOnboardingApi } from "./agent-next-step.js";
+import { AgentWorkspaceShellContext, type LeaveGuardFn } from "./agent-workspace-shell.js";
 import {
   AdminApiError,
   type CreateSkillSubmissionInput,
@@ -92,17 +92,18 @@ import {
   readEvaluationView,
   writeEvaluationView,
 } from "./evaluation-agent-tab.js";
-import {
-  evaluationRedesignKey,
-  useEvaluationSessionIdentity,
-} from "./evaluation-redesign-session.js";
 import { EvaluationLaunchPage } from "./evaluation-launch-page.js";
 import {
   defaultEvaluationRedesignApi,
   type EvaluationRedesignApiContract,
 } from "./evaluation-redesign-api.js";
+import {
+  evaluationRedesignKey,
+  useEvaluationSessionIdentity,
+} from "./evaluation-redesign-session.js";
 import { EvaluationSuiteDetailPage } from "./evaluation-suite-detail-page.js";
 import { EvaluationSuitesPage } from "./evaluation-suites-page.js";
+import { baselineFirst } from "./evaluation-view-shared.js";
 import { ExternalToolsPage } from "./external-tools.js";
 import { HttpToolsPage } from "./http-tools.js";
 import { type AdminTranslate, legacy, localeOf, useAdminCopy, zh } from "./i18n/copy.js";
@@ -1395,10 +1396,12 @@ function EvaluationSuitesListRoute({
 /** 旧结果矩阵网址 `?batchIds=`：一个批次到那次评测，两个到对比，更多到 Agent 评测记录。 */
 function LegacyBatchesRoute({
   api,
+  agents,
   suiteId,
   batchIds,
 }: {
   readonly api: EvaluationRedesignApiContract;
+  readonly agents: AgentDefinitionApiContract;
   readonly suiteId: string;
   readonly batchIds: readonly string[];
 }) {
@@ -1406,15 +1409,25 @@ function LegacyBatchesRoute({
   const { session } = useEvaluationSessionIdentity(api);
   const batches = useQuery({
     queryKey: evaluationRedesignKey(session, "legacy-batches", batchIds.join(",")),
-    queryFn: () => Promise.all(batchIds.slice(0, 2).map((id) => api.getBatch(suiteId, id))),
+    queryFn: async () => {
+      const found = await Promise.all(batchIds.slice(0, 2).map((id) => api.getBatch(suiteId, id)));
+      return Promise.all(
+        found.map(async (batch) => {
+          // 版本号只用来定基线，读不到时按时间排。
+          const versions = await agents
+            .listAgentRevisions(batch.target.definitionId)
+            .catch(() => undefined);
+          const version = versions?.items.find((item) => item.id === batch.target.revisionId);
+          return { ...batch, revision: version?.revision };
+        }),
+      );
+    },
     gcTime: 0,
     retry: false,
   });
   if (batches.isError) return <Navigate to={suitePath(suiteId, "/records")} replace />;
   if (!batches.data) return <Spin aria-label={t("loading")} />;
-  const [base, other] = [...batches.data].sort((left, right) =>
-    left.createdAt.localeCompare(right.createdAt),
-  );
+  const [base, other] = [...batches.data].sort(baselineFirst);
   if (!base) return <Navigate to={suitePath(suiteId)} replace />;
   const view: EvaluationView =
     batchIds.length === 1
@@ -1441,7 +1454,7 @@ function EvaluationSuiteDetailRoute({
   if (suiteId === undefined) return <Navigate to="/evaluations" replace />;
   const batchIds = searchParams.get("batchIds")?.split(",").filter(Boolean) ?? [];
   if (batchIds.length > 0) {
-    return <LegacyBatchesRoute api={api} suiteId={suiteId} batchIds={batchIds} />;
+    return <LegacyBatchesRoute api={api} agents={agents} suiteId={suiteId} batchIds={batchIds} />;
   }
   const definitionId = searchParams.get("definitionId");
   if (definitionId) {
@@ -1905,6 +1918,7 @@ function AgentDefinitionsRoute({
       playgroundRunApi={playgroundRunApi}
       onOpenApiKeys={() => navigate("/integrations")}
       onOpenSuite={(suiteId) => navigate(suitePath(suiteId))}
+      onOpenSuiteRecords={(suiteId) => navigate(suitePath(suiteId, "/records"), { replace: true })}
       onOpenRun={(tenantId, runId) =>
         navigate(`/runs/${encodeURIComponent(tenantId)}/${encodeURIComponent(runId)}`, {
           // 从某一题进运行详情时，详情页返回到这道题。

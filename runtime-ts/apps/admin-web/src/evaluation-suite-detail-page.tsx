@@ -1,11 +1,8 @@
-import { adminNotice, useAdminNotice, errorNotice } from "./i18n/notice.js";
-import { displayError } from "./admin-error-message.js";
-import { useAdminCopy } from "./i18n/copy.js";
-import { WorkspacePageHead } from "./workspace-page-head.js";
 import type { EvaluationReviewerModelOption, EvaluationSuiteDetail } from "@hoox/protocol";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Alert, Button, Input, Modal, Select, Space, Spin, Tabs, Tooltip } from "antd";
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { displayError } from "./admin-error-message.js";
 import { EvaluationCasesPanel } from "./evaluation-cases-panel.js";
 import type {
   EvaluationRedesignAgentApiContract,
@@ -21,6 +18,9 @@ import {
   usePurgeEvaluationSession,
 } from "./evaluation-redesign-session.js";
 import { EvaluationSuiteRecords } from "./evaluation-suite-records.js";
+import { useAdminCopy } from "./i18n/copy.js";
+import { adminNotice, errorNotice, useAdminNotice } from "./i18n/notice.js";
+import { WorkspacePageHead } from "./workspace-page-head.js";
 
 export interface EvaluationSuiteDetailPageProps {
   readonly api: EvaluationRedesignApiContract;
@@ -272,6 +272,7 @@ function SessionSuiteDetail({
             children: (
               <EvaluationSuiteRecords
                 api={api}
+                agents={agents}
                 session={session}
                 suiteId={suiteId}
                 onAccessRevoked={revokeSession}

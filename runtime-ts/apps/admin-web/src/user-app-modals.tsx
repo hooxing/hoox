@@ -1,5 +1,5 @@
-import { useAdminCopy } from "./i18n/copy.js";
 import { Alert, Modal } from "antd";
+import { useAdminCopy } from "./i18n/copy.js";
 
 export function RebindUserAppModal({
   open,

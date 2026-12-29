@@ -1,16 +1,16 @@
-import { useAdminCopy, zh } from "./i18n/copy.js";
-import { PageAction, PlatformDate } from "./platform-page.js";
-import type { ReactNode } from "react";
 import type { WebhookEventType } from "@hoox/protocol";
 import { Alert, Button, Dropdown, Input } from "antd";
+import type { ReactNode } from "react";
 import { useCallback, useId, useState } from "react";
-import { integrationApi, type IntegrationApi } from "./integration-api.js";
+import { useAdminCopy, zh } from "./i18n/copy.js";
+import { type IntegrationApi, integrationApi } from "./integration-api.js";
 import {
   IntegrationConfirmModal,
   IntegrationSecret,
   IntegrationTenant,
   useIntegrationItems,
 } from "./integration-shared.js";
+import { PageAction, PlatformDate } from "./platform-page.js";
 
 const events: readonly WebhookEventType[] = [
   "run.waiting",

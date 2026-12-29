@@ -1,5 +1,3 @@
-import { errorNotice, adminNotice, useAdminNotice } from "./i18n/notice.js";
-import { useAdminCopy } from "./i18n/copy.js";
 import type { AgentDefinitionDto, EvaluationBatchSummary } from "@hoox/protocol";
 import { useMutation, useQueries, useQuery } from "@tanstack/react-query";
 import { Alert, Button, Input, Modal, Space, Spin, Typography } from "antd";
@@ -13,6 +11,8 @@ import {
   lookupRevisionLabel,
   RevisionLabel,
 } from "./evaluation-revision-labels.js";
+import { useAdminCopy } from "./i18n/copy.js";
+import { adminNotice, errorNotice, useAdminNotice } from "./i18n/notice.js";
 
 type AgentRequest = <T>(request: () => Promise<T>) => Promise<T>;
 

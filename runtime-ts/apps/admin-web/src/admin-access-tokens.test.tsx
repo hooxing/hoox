@@ -4,8 +4,8 @@ import { act } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 import { AdminAccessTokensPage } from "./admin-access-tokens.js";
-import { App } from "./app.js";
 import type { SkillAdminApiContract } from "./api.js";
+import { App } from "./app.js";
 import type {
   AdminAccessTokenApiContract,
   AdminAccessTokenDto,

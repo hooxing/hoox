@@ -5,11 +5,11 @@ import { act } from "react";
 import { describe, expect, it, vi } from "vitest";
 import {
   type AgentRevisionSummaryItem,
-  RevisionLabel,
   buildRevisionLabelMap,
   formatRevisionLabel,
   formatRevisionTooltip,
   lookupRevisionLabel,
+  RevisionLabel,
   truncateVersionNotes,
 } from "./evaluation-revision-labels.js";
 import { render, settle } from "./testing/admin-component.js";

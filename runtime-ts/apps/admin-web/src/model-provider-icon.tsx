@@ -1,4 +1,3 @@
-import { useAdminCopy } from "./i18n/copy.js";
 import cerebras from "../../../vendor/lobe-provider-icons/cerebras.svg?url";
 import claude from "../../../vendor/lobe-provider-icons/claude-color.svg?url";
 import cloudflare from "../../../vendor/lobe-provider-icons/cloudflare-color.svg?url";
@@ -22,6 +21,7 @@ import vercel from "../../../vendor/lobe-provider-icons/vercel.svg?url";
 import xai from "../../../vendor/lobe-provider-icons/xai.svg?url";
 import xiaomi from "../../../vendor/lobe-provider-icons/xiaomimimo.svg?url";
 import zai from "../../../vendor/lobe-provider-icons/zai.svg?url";
+import { useAdminCopy } from "./i18n/copy.js";
 
 const colorIcons: ReadonlyMap<string, string> = new Map([
   ["ant-ling", ling],

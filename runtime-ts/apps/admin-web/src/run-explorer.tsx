@@ -3,12 +3,14 @@ import type { RunScreeningDetail, RunScreeningLabel } from "@hoox/protocol";
 import { Alert, Button, Checkbox, Select, Space } from "antd";
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AddRunsToSuiteModal, type SuiteRun } from "./add-runs-to-suite-modal.js";
+import type { RevisionSummaryItem } from "./agent-harness.js";
 import {
   type AgentOption,
   agentOptionLabel,
   historyAgentOptions,
   toAgentOption,
 } from "./agent-options.js";
+import { RevisionSelect } from "./agent-ui.js";
 import type { AgentDefinitionApiContract } from "./control-api.js";
 import type { EvaluationRedesignApiContract } from "./evaluation-redesign-api.js";
 import {
@@ -50,8 +52,6 @@ import {
 import { RunScreeningEvidenceDrawer } from "./run-screening-evidence-drawer.js";
 import { RunScreeningLaunchDrawer } from "./run-screening-launch-drawer.js";
 import { RunScreeningSettingsDrawer } from "./run-screening-settings-drawer.js";
-import { type RevisionSummaryItem } from "./agent-harness.js";
-import { RevisionSelect } from "./agent-ui.js";
 import { runUserName, workspaceOptions, workspacePopupClassNames } from "./workspace-label.js";
 import { WorkspacePageHead } from "./workspace-page-head.js";
 

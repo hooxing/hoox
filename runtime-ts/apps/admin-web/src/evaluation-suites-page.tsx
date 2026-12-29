@@ -1,10 +1,4 @@
 import { RightOutlined } from "@ant-design/icons";
-import { AgentAvatar } from "./agent-ui.js";
-import { adminNotice, errorNotice, useAdminNotice } from "./i18n/notice.js";
-import { displayError } from "./admin-error-message.js";
-import { agentOptionLabel, historyAgentOptions, toAgentOption } from "./agent-options.js";
-import { zh, useAdminCopy } from "./i18n/copy.js";
-import { WorkspacePageHead } from "./workspace-page-head.js";
 import type { EvaluationReviewerModelOption, EvaluationSuiteSummary } from "@hoox/protocol";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -22,6 +16,9 @@ import {
   Typography,
 } from "antd";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { displayError } from "./admin-error-message.js";
+import { agentOptionLabel, historyAgentOptions, toAgentOption } from "./agent-options.js";
+import { AgentAvatar } from "./agent-ui.js";
 import type {
   EvaluationRedesignAgentApiContract,
   EvaluationRedesignApiContract,
@@ -35,7 +32,10 @@ import {
   useEvaluationSessionIdentity,
   usePurgeEvaluationSession,
 } from "./evaluation-redesign-session.js";
+import { useAdminCopy, zh } from "./i18n/copy.js";
+import { adminNotice, errorNotice, useAdminNotice } from "./i18n/notice.js";
 import { PlatformDate } from "./platform-page.js";
+import { WorkspacePageHead } from "./workspace-page-head.js";
 
 export interface EvaluationSuitesPageProps {
   readonly api: EvaluationRedesignApiContract;

@@ -12,15 +12,17 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { AgentDefinitionsPage } from "./agent-definitions.js";
 import { AdminApiError, type SkillAdminApiContract } from "./api.js";
 import { App } from "./app.js";
-import { AgentDefinitionsPage } from "./agent-definitions.js";
 import {
   AdminControlApi,
   type AdminControlApiContract,
   type AgentDefinitionApiContract,
 } from "./control-api.js";
 import type { EvaluationRedesignApiContract } from "./evaluation-redesign-api.js";
+import { settle } from "./testing/query-client-registry.js";
+import { waitForAssertion } from "./testing/wait-for-assertion.js";
 import {
   CUSTOM_OIDC_CALLBACK_PATH,
   serializeUserAppUpdatePayload,
@@ -28,8 +30,6 @@ import {
   type UserAppSettingsDto,
 } from "./user-app-api.js";
 import { UserAppSettingsPage } from "./user-app-settings.js";
-import { waitForAssertion } from "./testing/wait-for-assertion.js";
-import { settle } from "./testing/query-client-registry.js";
 
 const roots: Root[] = [];
 const clients: QueryClient[] = [];

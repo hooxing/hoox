@@ -1,8 +1,8 @@
 import type {
   RunScreeningCategory,
   RunScreeningDetail,
-  RunScreeningResultPage,
   RunScreeningLabel,
+  RunScreeningResultPage,
 } from "@hoox/protocol";
 import { Alert, Button, Drawer, Select, Space, Spin } from "antd";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -10,10 +10,6 @@ import { adminErrorMessage } from "./admin-error-message.js";
 import { localeOf, useAdminCopy } from "./i18n/copy.js";
 import type { RunDetailDto, RunExplorerApiContract } from "./run-explorer-api.js";
 import type { RunScreeningApiContract } from "./run-screening-api.js";
-import {
-  RunScreeningAssessmentDetails,
-  RunScreeningMetricsPanel,
-} from "./run-screening-metrics.js";
 import {
   formatScreeningConfidence,
   isIssueCategory,
@@ -26,6 +22,10 @@ import {
   screeningStatusText,
   screeningSubLabel,
 } from "./run-screening-catalog.js";
+import {
+  RunScreeningAssessmentDetails,
+  RunScreeningMetricsPanel,
+} from "./run-screening-metrics.js";
 import { runUserName } from "./workspace-label.js";
 
 export interface RunScreeningEvidenceDrawerProps {

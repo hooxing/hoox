@@ -273,7 +273,11 @@ function SessionEvaluationRunPage({
                   <Score passed={sample.passedCases} total={sample.totalCases} />
                   <ScoreBar
                     passed={sample.passedCases}
-                    failed={sample.totalCases - sample.passedCases}
+                    // 样本摘要没有未通过数；运行中、取消和无法判定的题不能算进去。
+                    failed={
+                      history.data?.items.find((item) => item.batchId === sample.batchId)
+                        ?.failedCases ?? 0
+                    }
                     total={sample.totalCases}
                   />
                 </button>

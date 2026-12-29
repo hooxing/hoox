@@ -26,6 +26,7 @@ import {
 } from "./evaluation-redesign-session.js";
 import type { AgentRevisionSummaryItem } from "./evaluation-revision-labels.js";
 import {
+  baselineFirst,
   RevokedNotice,
   Score,
   ScoreBar,
@@ -180,9 +181,7 @@ function SessionAgentEvaluationHistory({
           disabled={!sameSuite}
           title={t("evrPickTwo")}
           onClick={() => {
-            const [first, second] = [...picked].sort((left, right) =>
-              left.createdAt.localeCompare(right.createdAt),
-            );
+            const [first, second] = [...picked].sort(baselineFirst);
             if (first && second) onCompare(first, second);
           }}
         >

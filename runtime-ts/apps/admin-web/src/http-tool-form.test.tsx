@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { act } from "react";
-import { describe, it, expect, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { HttpToolForm } from "./http-tool-form.js";
-import { render, button, field, enter, select, settle } from "./testing/admin-component.js";
+import { button, enter, field, render, select, settle } from "./testing/admin-component.js";
 
 describe("HTTP 工具表单", () => {
   it("地址拆出路径和查询，切换方法保留固定查询，只提供两种来源", async () => {

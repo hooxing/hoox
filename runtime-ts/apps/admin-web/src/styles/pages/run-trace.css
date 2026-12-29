@@ -1,0 +1,715 @@
+/* 运行轨迹：整页不滚动，步骤列表和右侧详情各自滚动。 */
+.run-trace {
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  height: calc(100dvh - var(--topbar-h) - 32px);
+  min-height: 480px;
+  overflow: hidden;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-card);
+  background: var(--surface-card);
+  color: var(--ink-body);
+  font-size: 13px;
+}
+
+.run-trace.is-embedded {
+  height: auto;
+  min-height: 0;
+}
+
+.trace-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--border-hairline);
+}
+
+.trace-head h1 {
+  overflow: hidden;
+  min-width: 0;
+  max-width: 640px;
+  margin: 0;
+  color: var(--ink-body);
+  font-size: 14px;
+  font-weight: var(--weight-semibold);
+  line-height: 1.6;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.run-trace:not(.is-embedded) .trace-head {
+  flex-wrap: nowrap;
+}
+
+.trace-head > :not(h1, .trace-people) {
+  flex: none;
+}
+
+.trace-head-actions {
+  display: flex;
+  gap: 8px;
+  margin-inline-start: auto;
+}
+
+.trace-people {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ink-subtle);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.trace-meta,
+.trace-muted,
+.trace-state,
+.trace-version {
+  color: var(--ink-subtle);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.trace-state.is-succeeded {
+  color: var(--trace-ok);
+}
+
+.trace-state.is-succeeded::before {
+  content: "✓ ";
+}
+
+.trace-state.is-failed {
+  padding: 1px 8px;
+  border-radius: 6px;
+  background: var(--trace-error-soft);
+  color: var(--trace-error);
+}
+
+.trace-version {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink-secondary);
+}
+
+.trace-version::before {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--ink-subtle);
+  content: "";
+}
+
+.trace-version.is-draft::before {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px var(--ink-subtle);
+}
+
+.trace-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  margin: 0;
+  padding: 6px 14px;
+  border-bottom: 1px solid var(--border-hairline);
+  color: var(--ink-secondary);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+
+.trace-bad,
+.trace-note.trace-bad {
+  color: var(--trace-error);
+}
+
+.trace-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  border: 0;
+  border-radius: 4px;
+  padding: 0 6px;
+  background: var(--surface-subtle);
+  color: var(--ink-secondary);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: var(--weight-semibold);
+  white-space: nowrap;
+}
+
+button.trace-chip {
+  cursor: pointer;
+}
+
+.trace-chip.is-input {
+  background: var(--trace-user-soft);
+  color: var(--trace-user);
+}
+
+.trace-chip.is-model {
+  background: var(--trace-model-soft);
+  color: var(--trace-model);
+}
+
+.trace-chip.is-tool {
+  background: var(--trace-tool-soft);
+  color: var(--trace-tool);
+}
+
+.trace-chip.is-error {
+  background: var(--trace-error-soft);
+  color: var(--trace-error);
+}
+
+/* 时间轨 */
+.trace-track {
+  padding: 6px 14px 2px;
+  border-bottom: 1px solid var(--border-hairline);
+}
+
+.trace-lane {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 16px;
+}
+
+.trace-lane > span {
+  width: 36px;
+  color: var(--ink-subtle);
+  font-size: 11px;
+  line-height: 1;
+}
+
+.trace-lane-bars {
+  position: relative;
+  flex: 1;
+  height: 100%;
+}
+
+.trace-bar {
+  position: absolute;
+  top: 4px;
+  height: 8px;
+  min-width: 3px;
+  border: 0;
+  border-radius: 2px;
+  padding: 0;
+  cursor: pointer;
+}
+
+.trace-bar.is-input {
+  background: var(--trace-user-bar);
+}
+
+.trace-bar.is-model {
+  background: var(--trace-model-bar);
+}
+
+.trace-bar.is-tool {
+  background: var(--trace-tool-bar);
+}
+
+.trace-bar.is-error {
+  background: var(--trace-error-bar);
+}
+
+.trace-bar.is-selected {
+  z-index: 2;
+  outline: 1.5px solid var(--ink-body);
+  outline-offset: 1.5px;
+}
+
+.trace-bar.is-running {
+  animation: trace-pulse 1s ease-in-out infinite alternate;
+}
+
+@keyframes trace-pulse {
+  to {
+    opacity: 0.3;
+  }
+}
+
+.trace-axis {
+  height: 14px;
+}
+
+.trace-axis i {
+  position: absolute;
+  top: 1px;
+  color: var(--ink-subtle);
+  font-size: 10.5px;
+  font-style: normal;
+  transform: translateX(-50%);
+  white-space: nowrap;
+}
+
+.trace-axis i:first-child {
+  transform: none;
+}
+
+.trace-axis i:last-child {
+  transform: translateX(-100%);
+}
+
+/* 步骤列表与详情 */
+.trace-split {
+  display: grid;
+  flex: 1;
+  grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  min-height: 0;
+}
+
+.trace-left,
+.trace-side-wrap,
+.trace-side {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.trace-side {
+  flex: 1;
+}
+
+.trace-side-wrap {
+  border-inline-start: 1px solid var(--border-hairline);
+}
+
+.trace-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 14px;
+  min-height: 38px;
+  padding: 4px 12px 4px 14px;
+  border-bottom: 1px solid var(--border-hairline);
+  color: var(--ink-subtle);
+  font-size: 12px;
+}
+
+.trace-tools .ant-checkbox-wrapper {
+  align-items: center;
+  color: inherit;
+  font-size: 12px;
+  line-height: 1;
+}
+
+.trace-tools .ant-checkbox {
+  align-self: center;
+}
+
+.trace-tools .ant-checkbox,
+.trace-tools .ant-checkbox-inner,
+.trace-tools .ant-checkbox-input {
+  width: 14px;
+  height: 14px;
+}
+
+.trace-tools .trace-search {
+  width: 200px;
+  margin-inline-start: auto;
+}
+
+.trace-list {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.trace-list:focus-visible {
+  outline: 2px solid var(--focus-outline);
+  outline-offset: -2px;
+}
+
+.trace-row,
+.trace-label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  overflow: hidden;
+  border-bottom: 1px solid var(--border-hairline);
+  white-space: nowrap;
+}
+
+/* 行高固定，长列表按它计算要渲染的范围。 */
+.trace-row {
+  height: 30px;
+  padding: 0 12px 0 8px;
+  cursor: pointer;
+}
+
+.trace-row:hover {
+  background: var(--surface-subtle);
+}
+
+.trace-row.is-selected {
+  background: var(--surface-hover);
+}
+
+.trace-row-kind {
+  display: flex;
+  flex: 0 0 42px;
+  justify-content: flex-end;
+}
+
+.trace-row-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+code.trace-row-text,
+.trace-call code {
+  color: var(--ink-secondary);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.trace-call code b,
+.trace-row code.trace-row-text b {
+  color: var(--ink-body);
+}
+
+.trace-arrow,
+.trace-row-calls {
+  color: var(--ink-subtle);
+}
+
+.trace-row-calls {
+  margin-inline-start: 10px;
+  font-size: 12px;
+}
+
+.trace-row-time,
+.trace-evidence {
+  color: var(--ink-subtle);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.trace-row-time {
+  flex: 0 0 56px;
+  text-align: end;
+}
+
+.trace-label {
+  height: 26px;
+  padding: 0 14px;
+  color: var(--ink-subtle);
+  font-size: 11.5px;
+  font-weight: var(--weight-semibold);
+  text-overflow: ellipsis;
+}
+
+.trace-label::after {
+  flex: 1;
+  border-top: 1px solid var(--border-hairline);
+  content: "";
+}
+
+.trace-end {
+  margin: 0;
+  padding: 10px 14px 16px 60px;
+  color: var(--ink-subtle);
+  font-size: 12px;
+}
+
+/* 步骤很少时展开正文，页面不显得空。 */
+.trace-list.is-short .trace-row {
+  align-items: flex-start;
+  height: auto;
+  padding-block: 12px;
+  white-space: normal;
+}
+
+.trace-list.is-short .trace-row-text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 8;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+
+.trace-side > header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 38px;
+  padding: 0 14px;
+  border-bottom: 1px solid var(--border-hairline);
+}
+
+.trace-side > header strong {
+  overflow: hidden;
+  min-width: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.trace-side > header > span:last-child {
+  margin-inline-start: auto;
+  color: var(--ink-subtle);
+  font-size: 12px;
+}
+
+.trace-failure {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--border-hairline);
+  color: var(--trace-error);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+
+.trace-tabs {
+  display: flex;
+  gap: 18px;
+  padding: 0 14px;
+  border-bottom: 1px solid var(--border-hairline);
+}
+
+.trace-tabs button {
+  border: 0;
+  border-bottom: 2px solid transparent;
+  padding: 7px 0 6px;
+  background: transparent;
+  color: var(--ink-subtle);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.trace-tabs button[aria-selected="true"] {
+  border-bottom-color: var(--ink-body);
+  color: var(--ink-body);
+  font-weight: var(--weight-semibold);
+}
+
+.trace-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 12px 14px 20px;
+  overflow-wrap: anywhere;
+}
+
+.trace-body h4,
+.trace-menu h4 {
+  margin: 14px 0 4px;
+  color: var(--ink-subtle);
+  font-size: 11.5px;
+}
+
+.trace-body dl,
+.trace-menu dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 5px 16px;
+  margin: 0;
+  font-size: 12.5px;
+}
+
+.trace-body dt,
+.trace-menu dt {
+  color: var(--ink-subtle);
+}
+
+.trace-body dd,
+.trace-menu dd {
+  margin: 0;
+}
+
+.trace-prose {
+  font-size: 13.5px;
+  line-height: 1.75;
+  white-space: pre-wrap;
+}
+
+.trace-reply {
+  font-size: 13.5px;
+  line-height: 1.75;
+}
+
+.trace-reply table {
+  border-collapse: collapse;
+}
+
+.trace-reply :is(th, td) {
+  border: 1px solid var(--border-hairline);
+  padding: 4px 8px;
+}
+
+.trace-reply pre {
+  overflow: auto;
+  border-radius: var(--radius-input);
+  padding: 8px 10px;
+  background: var(--surface-subtle);
+}
+
+.trace-thinking {
+  margin-bottom: 12px;
+}
+
+.trace-thinking summary {
+  color: var(--ink-subtle);
+  font-size: 12px;
+  font-weight: var(--weight-semibold);
+  cursor: pointer;
+}
+
+.trace-thinking div {
+  margin-top: 6px;
+  padding-inline-start: 12px;
+  border-inline-start: 2px solid var(--border-control);
+  color: var(--ink-secondary);
+  line-height: 1.7;
+  white-space: pre-wrap;
+}
+
+.trace-call {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  border: 0;
+  border-bottom: 1px solid var(--border-hairline);
+  padding: 7px 4px;
+  background: transparent;
+  text-align: start;
+  cursor: pointer;
+}
+
+.trace-call:hover {
+  background: var(--surface-hover);
+}
+
+.trace-call.trace-bad b {
+  color: var(--trace-error);
+}
+
+.trace-call code {
+  flex: 1;
+  overflow: hidden;
+  min-width: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.trace-call > span {
+  color: var(--ink-subtle);
+  font-size: 11.5px;
+}
+
+.trace-copy {
+  display: block;
+  margin-inline-start: auto;
+}
+
+.trace-json {
+  margin: 0;
+  color: var(--ink-body);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.7;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.trace-json-key {
+  color: var(--trace-user);
+}
+
+.trace-json-string {
+  color: var(--trace-string);
+}
+
+.trace-json-literal {
+  color: var(--trace-model);
+}
+
+.trace-side .playground-artifacts {
+  max-height: 35%;
+  overflow: auto;
+  padding: 8px 14px;
+  border-top: 1px solid var(--border-hairline);
+}
+
+.trace-side .playground-artifacts h3 {
+  margin: 0 0 4px;
+  font-size: 12px;
+}
+
+.trace-side .playground-artifacts ul {
+  margin: 0;
+  padding-inline-start: 18px;
+}
+
+.trace-menu {
+  width: min(340px, 80vw);
+  max-height: 70dvh;
+  overflow: auto;
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+
+.trace-menu-actions {
+  display: flex;
+  flex-direction: column;
+}
+
+.trace-menu-actions button {
+  border: 0;
+  border-radius: 6px;
+  padding: 6px 8px;
+  background: transparent;
+  color: var(--ink-body);
+  font-size: 13px;
+  text-align: start;
+  cursor: pointer;
+}
+
+.trace-menu-actions button:hover {
+  background: var(--surface-hover);
+}
+
+.trace-comment {
+  display: block;
+  color: var(--ink-secondary);
+}
+
+/* 窄容器（试跑侧栏、小屏）上下排，不再固定高度。 */
+@container (max-width: 760px) {
+  .trace-split {
+    display: flex;
+    flex-direction: column;
+    overflow: auto;
+  }
+
+  .trace-list {
+    flex: none;
+    max-height: 320px;
+  }
+
+  .trace-side-wrap {
+    flex: none;
+    min-height: 240px;
+    border-inline-start: 0;
+    border-top: 1px solid var(--border-hairline);
+  }
+}
+
+/* 详情页独占视口：收紧外框留白，页面本身不出现滚动条。 */
+.platform-content:has(.run-trace:not(.is-embedded)) {
+  width: 100%;
+  max-width: none;
+  padding: 16px;
+}

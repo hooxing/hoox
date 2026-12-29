@@ -297,8 +297,8 @@ describe("运行记录筛选条件", () => {
 
     act(() => container.querySelector<HTMLElement>("tbody tr.run-row-clickable")?.click());
     await settle();
-    expect(names(".run-people")).toEqual(expected);
-    expect(container.querySelector(".run-people")?.closest("details")).toBeNull();
+    const people = container.querySelector(".trace-head .trace-people")?.textContent;
+    for (const part of expected.flat()) expect(people).toContain(part);
   });
 
   it("网址参数忽略非法值，也不写入邮箱、姓名和搜索原文", () => {

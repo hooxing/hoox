@@ -1,5 +1,21 @@
-import { domainInvariant } from "./errors.js";
+import { DomainError, domainInvariant } from "./errors.js";
 import { ExternalToolSchemaKeywordError, normalizeExternalToolSchema } from "./external-tool.js";
+
+export class AgentClientToolSchemaError extends DomainError {
+  readonly schemaError: ExternalToolSchemaKeywordError | undefined;
+
+  constructor(
+    readonly index: number,
+    cause: unknown,
+  ) {
+    const schemaError = cause instanceof ExternalToolSchemaKeywordError ? cause : undefined;
+    super(
+      "INVALID_ARGUMENT",
+      `content.tools.clientTools[${index}].inputSchema ${schemaError?.hint ?? "必须使用受支持的封闭对象 Schema。"}`,
+    );
+    this.schemaError = schemaError;
+  }
+}
 
 /** Revision 内容保持 JSON 兼容；规范化边界负责拒绝凭据与请求级动态值。 */
 export interface AgentRevisionContent {
@@ -209,12 +225,7 @@ export function validateAgentRevisionContent(
           }),
         );
       } catch (error) {
-        const field = `content.tools.clientTools[${index}].inputSchema`;
-        domainInvariant(
-          false,
-          "INVALID_ARGUMENT",
-          `${field} ${error instanceof ExternalToolSchemaKeywordError ? error.hint : "必须使用受支持的封闭对象 Schema。"}`,
-        );
+        throw new AgentClientToolSchemaError(index, error);
       }
       clientNames.add(item.name);
     }

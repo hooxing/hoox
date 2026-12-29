@@ -39,7 +39,7 @@ const LIMITS = Object.freeze({
   maxSchemaBytes: 16_384,
   maxResponseBytes: 1_048_576,
 });
-const SUPPORTED = new Set([
+export const externalToolSchemaKeywords = Object.freeze([
   "type",
   "description",
   "properties",
@@ -48,6 +48,8 @@ const SUPPORTED = new Set([
   "items",
   "enum",
 ]);
+
+const SUPPORTED = new Set<string>(externalToolSchemaKeywords);
 
 // Schema 关键字可能来自远端。只在诊断中回显已知的 JSON Schema 关键字。
 const knownUnsupportedKeywords = new Set([

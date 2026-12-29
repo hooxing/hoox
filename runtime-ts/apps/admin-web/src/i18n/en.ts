@@ -2005,7 +2005,6 @@ export const en = {
   mcpDrafts: "MCP drafts",
   noMcpServers: "No connected MCP servers",
   credentialConfigured: "Credential configured",
-  credentialNotConfigured: "No credential configured",
   manageDraft: "Manage draft",
   publishedBatches: "Published batches",
   noPublishedToolVersions: "No published tool versions yet.",

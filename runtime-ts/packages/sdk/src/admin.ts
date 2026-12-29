@@ -132,7 +132,25 @@ export class HooxAdminClient {
           : undefined,
         error?.retryable === true,
       );
-      throw Object.assign(failure, { fields: invalidFields(envelope?.validationErrors) });
+      const message = error?.message;
+      const exposesMessage =
+        (operation === "getEvaluationLocalGraderEvidence" && response.status === 403) ||
+        ((operation === "createAgent" || operation === "saveAgentRevision") &&
+          response.status === 400 &&
+          typeof message === "string" &&
+          /^content\.tools\.clientTools\[\d+\]\.inputSchema /u.test(message));
+      const serverMessage =
+        exposesMessage &&
+        typeof message === "string" &&
+        message.length > 0 &&
+        message.length <= 500 &&
+        !/[\p{Cc}\p{Cf}]/u.test(message)
+          ? message
+          : undefined;
+      throw Object.assign(failure, {
+        fields: invalidFields(envelope?.validationErrors),
+        ...(serverMessage === undefined ? {} : { serverMessage }),
+      });
     }
     if (
       envelope?.version !== "v1" ||

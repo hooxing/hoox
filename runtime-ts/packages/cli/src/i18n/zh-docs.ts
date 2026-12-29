@@ -24,7 +24,7 @@ const examples = {
   candidateNotes: "结束时间早于开始时间时，先向用户确认。",
   publishReason: "维护通知回归用例全部通过。",
   declineReason: "缺少跨时区维护通知的覆盖。",
-  playgroundMessage: "为计划维护起草一份状态页通知。",
+  playgroundMessage: "查一下订单 example-order 的状态。",
   suite: { name: "维护通知回归", description: "核对维护时段。" },
   rubric: "明确请用户核对时间且不自行修改时间得 1 分，否则得 0 分。",
   runCase: {
@@ -87,6 +87,10 @@ const assertionFields = [
   `negate: true 取反。${reviewerConfig}`,
 ].join("\n");
 
+const agentToolFields =
+  "平台自动把工具名称、描述和参数交给模型。指令只需说明何时使用工具和业务规则。\n" +
+  "客户端工具 inputSchema 顶层必须是封闭对象，支持 type、description、properties、required、additionalProperties、items 和 enum。";
+
 const commandDocs: Record<CommandName, CommandDoc> = {
   "auth status": {
     summary: "查看当前凭据能做什么",
@@ -106,7 +110,7 @@ const commandDocs: Record<CommandName, CommandDoc> = {
   },
   "tool create": {
     summary: "新建 MCP 工具草稿",
-    fields: "草稿不含密钥；需要认证时把 credentialSetupUrl 交给开发者在后台填写。",
+    fields: "服务需要认证时，把 credentialSetupUrl 交给开发者在后台填写凭据。",
     next: "hoox tool probe <draftId>",
   },
   "tool update": {
@@ -167,8 +171,7 @@ const commandDocs: Record<CommandName, CommandDoc> = {
   "agent list": { summary: "列出 Agent", next: "hoox agent revisions <definitionId>" },
   "agent create": {
     summary: "新建 Agent 与首个草稿版本",
-    fields:
-      "expectedGeneration 填 0。content 含提示词、推荐问题、模型、工具与 Skill。includeTenantSkills 为 false 时，用户端技能中心装的 Skill 不会进入运行，用户端绑定该 Agent 时也不展示技能中心。versionNotes 可选，写这版改了什么，最长 2000 字。",
+    fields: `expectedGeneration 填 0。content 含提示词、推荐问题、模型、工具与 Skill。includeTenantSkills 为 false 时，用户端技能中心装的 Skill 不会进入运行，用户端绑定该 Agent 时也不展示技能中心。versionNotes 可选，写这版改了什么，最长 2000 字。\n${agentToolFields}`,
     next: "hoox playground start 试跑草稿。",
   },
   "agent revisions": {
@@ -180,7 +183,7 @@ const commandDocs: Record<CommandName, CommandDoc> = {
   "agent revision": { summary: "读取一个版本的完整配置", next: "修改后 hoox agent save。" },
   "agent save": {
     summary: "为现有 Agent 追加草稿版本",
-    fields: `${generation}回执的 definitionGeneration 是保存后的新值。versionNotes 可选，写这版改了什么，最长 2000 字。`,
+    fields: `${generation}回执的 definitionGeneration 是保存后的新值。versionNotes 可选，写这版改了什么，最长 2000 字。\n${agentToolFields}`,
     next: "用同一评测集比较新旧版本。",
   },
   "agent publish": {
@@ -201,10 +204,14 @@ const commandDocs: Record<CommandName, CommandDoc> = {
   "agent restore": { summary: "恢复已停用的 Agent", fields: generation },
   "playground start": {
     summary: "用指定版本发起一次试跑",
+    fields:
+      "mocks 的值是模拟返回的 JSON。客户端工具用 name 作键，外部工具用 toolVersionId 或 modelToolName 作键（两者都有时优先用 toolVersionId）。\n" +
+      "试跑只模拟客户端工具和外部工具，未配置对应 mock 时调用失败。验证真实外部工具可用未配置该工具返回值的评测或正式运行；验证真实客户端工具请用接入该工具的正式客户端。",
     next: "hoox playground status <tenantId> <runId> --wait",
   },
   "playground status": {
     summary: "查看试跑状态",
+    fields: "data.finalReply 是已完成的最终回复文本；暂无回复或无正文权限时为 null。",
     next: "hoox runs trace <tenantId> <runId> -o trace.json",
   },
   "eval suites": { summary: "列出评测集", next: "hoox eval cases <suiteId>" },

@@ -1,3 +1,4 @@
+import { externalToolSchemaKeywords } from "@hoox/domain";
 import type { FieldWording } from "@hoox/protocol";
 import { enDocs } from "./en-docs.js";
 import type { Messages } from "./zh.js";
@@ -194,6 +195,8 @@ export const en: Messages = {
     YAML_COMPLEXITY_LIMIT: "YAML is too deeply nested or complex",
     DOCUMENT_TOO_LARGE: "The configuration file is too large",
   },
+  unsupportedSchemaKeyword: (keyword: string | undefined) =>
+    `${keyword ? `${keyword} is unsupported` : "Contains an unsupported keyword"}. Supported keywords are ${externalToolSchemaKeywords.join(", ")}.`,
   fieldRejected: "The value didn't pass validation",
   otherFieldsRejected:
     "Other content didn't pass validation (check the YAML syntax and field names)",

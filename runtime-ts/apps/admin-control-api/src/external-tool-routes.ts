@@ -23,7 +23,6 @@ import {
   AdminHttpToolPreviewRequestSchema,
   AdminHttpToolPreviewSchema,
   AdminMcpDraftDtoSchema,
-  type AdminMcpDraftDto,
   AdminMcpProbeReportSchema,
   type AdminRevokeExternalToolBatch,
   AdminRevokeExternalToolBatchSchema,
@@ -70,7 +69,7 @@ export function registerExternalToolRoutes(
     idempotencyKey: (request: FastifyRequest) => string;
     responseSchemas: (schema: object) => object;
     isCliRequest?: (request: FastifyRequest) => boolean;
-    adminWebUrl?: string;
+    adminWebUrl: string;
   },
 ): void {
   const { principal, success, requireJson, idempotencyKey, responseSchemas } = helpers;
@@ -85,12 +84,16 @@ export function registerExternalToolRoutes(
     actorUserId: await actor(request),
     idempotencyKey: idempotencyKey(request),
   });
-  const draftDto = (request: FastifyRequest, draft: AdminMcpDraftDto) =>
+
+  const withCredentialSetupUrl = <Draft extends { draftId: string; credentialConfigured: boolean }>(
+    request: FastifyRequest,
+    draft: Draft,
+    page = "external-tools",
+  ) =>
     helpers.isCliRequest?.(request) && !draft.credentialConfigured
       ? {
           ...draft,
-          credentialStatus: "pending_credential" as const,
-          credentialSetupUrl: `${helpers.adminWebUrl ?? "/admin/"}external-tools?draft=${encodeURIComponent(draft.draftId)}`,
+          credentialSetupUrl: `${helpers.adminWebUrl}${page}?draft=${encodeURIComponent(draft.draftId)}`,
         }
       : draft;
 
@@ -104,7 +107,7 @@ export function registerExternalToolRoutes(
       );
       return success(request, {
         ...overview,
-        drafts: overview.drafts.map((draft) => draftDto(request, draft)),
+        drafts: overview.drafts.map((draft) => withCredentialSetupUrl(request, draft)),
       });
     },
   );
@@ -119,7 +122,7 @@ export function registerExternalToolRoutes(
     },
     async (request, reply) => {
       const draft = await service.createMcpDraft({ ...(await command(request)), ...request.body });
-      return reply.code(201).send(success(request, draftDto(request, draft)));
+      return reply.code(201).send(success(request, withCredentialSetupUrl(request, draft)));
     },
   );
   app.put<{ Params: DraftPath; Body: AdminUpdateMcpDraft }>(
@@ -132,18 +135,14 @@ export function registerExternalToolRoutes(
         response: response(AdminMcpDraftDtoSchema),
       },
     },
-    async (request) =>
-      success(
-        request,
-        draftDto(
-          request,
-          await service.updateMcpDraft({
-            ...(await command(request)),
-            ...request.params,
-            ...request.body,
-          }),
-        ),
-      ),
+    async (request) => {
+      const draft = await service.updateMcpDraft({
+        ...(await command(request)),
+        ...request.params,
+        ...request.body,
+      });
+      return success(request, withCredentialSetupUrl(request, draft));
+    },
   );
   app.put<{ Params: DraftPath; Body: AdminSetMcpDraftCredential }>(
     `${base}/mcp-drafts/:draftId/credential`,

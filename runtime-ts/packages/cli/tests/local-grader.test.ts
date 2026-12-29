@@ -246,6 +246,57 @@ describe("eval run 本地脚本评分", () => {
     );
   });
 
+  it("评分材料被拒绝时保留旧判定，输出 HTTP 状态及 API 错误", async () => {
+    const message = "凭据无权执行此操作";
+    const fetcher = vi.fn<typeof fetch>(async (url) => {
+      const { pathname } = new URL(String(url));
+      if (pathname === batch) return receipt({ status: "completed" });
+      if (pathname === `${suite}/matrix`)
+        return receipt({
+          rows: [
+            {
+              name: "查询订单",
+              caseId: "case_order",
+              cells: [{ batchId: "batch_loans", outcome: "passed", score: 1 }],
+            },
+          ],
+        });
+      expect(pathname).toBe(`${batch}/cases/case_order/grader-evidence`);
+      return Response.json(
+        {
+          version: "v1",
+          requestId: "req_denied",
+          error: {
+            code: "FORBIDDEN",
+            message,
+            retryable: false,
+          },
+        },
+        { status: 403 },
+      );
+    });
+    const stdout = vi.fn();
+    const stderr = vi.fn();
+    expect(
+      await runCli(
+        ["eval", "run", "suite_loans", "--batch", "batch_loans", "--json", "--", "unused-command"],
+        { env, fetcher, stdout, stderr },
+      ),
+    ).toBe(7);
+    expect(JSON.parse(stdout.mock.calls[0]?.[0]).data.items).toEqual([
+      {
+        name: "查询订单",
+        caseId: "case_order",
+        outcome: "passed",
+        score: 1,
+        scriptOutcome: "unknown",
+        evidenceError: { status: 403, code: "FORBIDDEN", message },
+      },
+    ]);
+    expect(stderr).toHaveBeenCalledWith(expect.stringContaining(`HTTP 403 FORBIDDEN · ${message}`));
+    expect(fetcher).toHaveBeenCalledTimes(3);
+  });
+
   it.each([
     ["--agent", "agent_loan"],
     ["--agent", "agent_loan", "--batch", "batch_loans", "--", "node"],

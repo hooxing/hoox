@@ -105,16 +105,36 @@ export async function gradeEvaluationBatch(
           })
           .catch((error: unknown) => {
             const status = errorStatus(error);
-            if (status === 404 || status === 409 || status === 403) return status;
+            if (status === 403 && error instanceof Error) {
+              return {
+                status,
+                code: "code" in error && typeof error.code === "string" ? error.code : "HTTP_403",
+                ...("serverMessage" in error && typeof error.serverMessage === "string"
+                  ? { message: error.serverMessage }
+                  : {}),
+              };
+            }
+            if (status === 404 || status === 409) return status;
             throw error;
           });
-        if (typeof evidence === "number") {
-          if (evidence !== 404) {
-            notify(messages().graderNoEvidence(row.name));
-            ungraded += 1;
-            if (cell.outcome === "passed" || cell.outcome === "failed") keptPrevious += 1;
-          }
-          items.push(evidence === 404 ? previous : { ...previous, scriptOutcome: "unknown" });
+        if (evidence === 404) {
+          items.push(previous);
+          continue;
+        }
+        if (evidence === 409 || "status" in evidence) {
+          const notice = messages().graderNoEvidence(row.name);
+          notify(
+            evidence === 409
+              ? notice
+              : `${notice} · HTTP ${evidence.status} ${evidence.code}${evidence.message ? ` · ${evidence.message}` : ""}`,
+          );
+          ungraded += 1;
+          if (cell.outcome === "passed" || cell.outcome === "failed") keptPrevious += 1;
+          items.push({
+            ...previous,
+            scriptOutcome: "unknown",
+            ...(evidence === 409 ? {} : { evidenceError: evidence }),
+          });
           continue;
         }
         const run = await runCliGrader(command, args, JSON.stringify(evidence.data), env);

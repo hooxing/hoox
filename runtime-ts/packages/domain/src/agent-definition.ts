@@ -1,5 +1,20 @@
-import { domainInvariant } from "./errors.js";
-import { normalizeExternalToolSchema } from "./external-tool.js";
+import { DomainError, domainInvariant } from "./errors.js";
+import { ExternalToolSchemaKeywordError, normalizeExternalToolSchema } from "./external-tool.js";
+
+export class AgentClientToolSchemaError extends DomainError {
+  readonly index: number;
+  readonly schemaError: ExternalToolSchemaKeywordError | undefined;
+
+  constructor(index: number, cause: unknown) {
+    const schemaError = cause instanceof ExternalToolSchemaKeywordError ? cause : undefined;
+    super(
+      "INVALID_ARGUMENT",
+      `content.tools.clientTools[${index}].inputSchema ${schemaError?.hint ?? "必须使用受支持的封闭对象 Schema。"}`,
+    );
+    this.index = index;
+    this.schemaError = schemaError;
+  }
+}
 
 /** Revision 内容保持 JSON 兼容；规范化边界负责拒绝凭据与请求级动态值。 */
 export interface AgentRevisionContent {
@@ -182,7 +197,7 @@ export function validateAgentRevisionContent(
     for (const item of value.tools.externalTools)
       exactKeys(item, ["kind", "versionId"], "AgentRevision external tool");
     const clientNames = new Set<string>();
-    for (const item of value.tools.clientTools) {
+    for (const [index, item] of value.tools.clientTools.entries()) {
       exactKeys(
         item,
         ["name", "description", "inputSchema", "waitTimeoutMs"],
@@ -208,8 +223,8 @@ export function validateAgentRevisionContent(
             inputSchema: normalizeExternalToolSchema(item.inputSchema).schema,
           }),
         );
-      } catch {
-        domainInvariant(false, "INVALID_ARGUMENT", "客户端工具参数必须使用受支持的封闭对象 Schema");
+      } catch (error) {
+        throw new AgentClientToolSchemaError(index, error);
       }
       clientNames.add(item.name);
     }

@@ -11,7 +11,7 @@ export function WorkspacePageHead({
   titleId,
 }: {
   readonly title: string;
-  readonly description: ReactNode;
+  readonly description?: ReactNode;
   readonly actions?: ReactNode;
   readonly titleId?: string;
   readonly parent?: { label: string; onBack: () => void; disabled?: boolean } | undefined;
@@ -40,7 +40,7 @@ export function WorkspacePageHead({
         <Typography.Title level={1} {...(titleId ? { id: titleId, tabIndex: -1 } : {})}>
           {title}
         </Typography.Title>
-        <div className="workspace-page-meta">{description}</div>
+        {description && <div className="workspace-page-meta">{description}</div>}
       </div>
       {actions && (
         <Space wrap className="workspace-page-actions">

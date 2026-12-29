@@ -493,7 +493,7 @@ describe("技能发布管理界面", () => {
     await act(async () => button(revokeContainer, "下架技能").click());
     expect(revokeSubmission).not.toHaveBeenCalled();
     expect(revokeContainer.querySelector('[aria-label="下架确认"]')?.textContent).toContain(
-      "已安装的此包也无法继续执行",
+      "已安装的也无法继续执行",
     );
     await act(async () => button(revokeContainer, "取消").click());
     expect(revokeSubmission).not.toHaveBeenCalled();
@@ -598,9 +598,7 @@ describe("技能发布管理界面", () => {
       expect(
         container.querySelector('[aria-label="发布申请列表"]')?.querySelectorAll(".submission"),
       ).toHaveLength(1);
-      expect(container.querySelector(".detail-panel")?.textContent).toContain(
-        "当前上传内容尚未发布",
-      );
+      expect(container.querySelector(".detail-panel")?.textContent).toContain("校验已通过");
     },
   );
 

@@ -21,7 +21,6 @@ export interface WebProviderMeta {
   readonly avatarClass: string;
   readonly supportsSearch: boolean;
   readonly supportsFetch: boolean;
-  readonly summary: string;
   readonly keyPlaceholder: string;
 }
 
@@ -34,7 +33,6 @@ export const WEB_PROVIDER_CATALOG = (t: AdminTranslate = zh): readonly WebProvid
       avatarClass: "is-deepseek",
       supportsSearch: true,
       supportsFetch: true,
-      summary: t("tavilyOrSearchFetchHint"),
       keyPlaceholder: t("pasteDeepseekKey"),
     },
     {
@@ -44,7 +42,6 @@ export const WEB_PROVIDER_CATALOG = (t: AdminTranslate = zh): readonly WebProvid
       avatarClass: "is-baidu",
       supportsSearch: true,
       supportsFetch: false,
-      summary: t("baiduSearchOnlyHint"),
       keyPlaceholder: t("pasteBaiduKey"),
     },
     {
@@ -54,7 +51,6 @@ export const WEB_PROVIDER_CATALOG = (t: AdminTranslate = zh): readonly WebProvid
       avatarClass: "is-tavily",
       supportsSearch: true,
       supportsFetch: true,
-      summary: t("searchExtractHint"),
       keyPlaceholder: t("pasteTavilyKey"),
     },
   ] as const;

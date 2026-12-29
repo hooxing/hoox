@@ -530,7 +530,7 @@ describe("后台 Agent 管理", () => {
     const disabledRow = [...view.querySelectorAll("tbody tr")].find((row) =>
       row.textContent?.includes("已停用助手"),
     );
-    expect(disabledRow?.textContent).toContain("已停用，无法绑定");
+    expect(disabledRow?.textContent).toContain("—");
     expect(disabledRow?.textContent).not.toContain("发布后可绑定");
     act(() => pill("未停用").click());
     expect(view.textContent).toContain("用户端使用");
@@ -569,12 +569,7 @@ describe("后台 Agent 管理", () => {
         onCancel={vi.fn()}
       />,
     );
-    act(() =>
-      button(
-        view,
-        "显式选择工具在平台内置工具上限内裁剪（含网页工具），并按需勾选外部工具与声明客户端工具。",
-      ).click(),
-    );
+    act(() => button(view, "显式选择工具").click());
     const advanced = view.querySelector<HTMLDetailsElement>(".agent-edit-advanced");
     if (!advanced) throw new Error("未找到高级设置");
     advanced.open = true;
@@ -640,7 +635,7 @@ describe("后台 Agent 管理", () => {
       />,
     );
     await settle();
-    expect(list.textContent).toContain("可通过 API Key 调用");
+    expect(list.textContent).toContain("未绑定");
     expect(list.textContent).toContain("第 2 版");
     expect(list.textContent).not.toContain("新建 Agent");
     act(() => button(list, "查看详情").click());
@@ -706,7 +701,7 @@ describe("后台 Agent 管理", () => {
     expect(view.querySelector(".agent-summary-grid")?.textContent).toContain("新版指令");
     expect(view.querySelector(".agent-summary-grid")?.textContent).toContain("Model A");
     expect(view.querySelector("[data-notice-tone=inert]")?.textContent).toContain(
-      "长期记忆跟随平台",
+      "平台长期记忆未开启，当前不生效。",
     );
     expect(view.querySelector("form")).toBeNull();
     expect(
@@ -781,7 +776,7 @@ describe("后台 Agent 管理", () => {
     );
     expect(
       view.querySelector('[role="alert"][data-notice-tone="blocking"]')?.textContent,
-    ).toContain("PTC 与 1 个客户端工具冲突");
+    ).toContain("程序化调用不能与客户端工具同时使用");
     expect(view.querySelectorAll('[role="status"][data-notice-tone="inert"]')).toHaveLength(2);
     const save = button(view, "保存新草稿");
     expect(save.disabled).toBe(true);
@@ -836,14 +831,14 @@ describe("后台 Agent 管理", () => {
     );
     expect(page.textContent).not.toContain("回复语言");
     expect(page.textContent).not.toContain("可用范围");
-    const name = field<HTMLInputElement>(page, "显示名称（必填）");
-    const instructions = field<HTMLTextAreaElement>(page, "Agent 指令（必填）");
+    const name = field<HTMLInputElement>(page, "显示名称");
+    const instructions = field<HTMLTextAreaElement>(page, "Agent 指令");
     enter(name, "订单助手");
     act(() => button(page, "保存新草稿").click());
     expect(instructions.getAttribute("aria-invalid")).toBe("true");
     expect(instructions.parentElement?.textContent).toContain("请填写 Agent 指令");
     expect(onSave).not.toHaveBeenCalled();
-    const description = field<HTMLTextAreaElement>(page, "简介（必填）");
+    const description = field<HTMLTextAreaElement>(page, "简介");
     expect(description.getAttribute("aria-invalid")).toBe("true");
     expect(description.parentElement?.textContent).toContain("请填写简介");
     enter(description, "提供订单信息");
@@ -881,15 +876,7 @@ describe("后台 Agent 管理", () => {
         onCancel={vi.fn()}
       />,
     );
-    const preview = page.querySelector('[aria-label="工作台展示预览"]');
-    expect(
-      [...(preview?.querySelectorAll(".agent-wb-question-item") ?? [])].map(
-        (item) => item.textContent,
-      ),
-    ).toEqual(questions);
-    expect(preview?.textContent).not.toContain(current.content.displayName);
-    expect(preview?.textContent).not.toContain(current.content.description);
-    expect(preview?.textContent).not.toContain(welcomeMessage);
+    expect(page.querySelector('[aria-label="工作台展示预览"]')).toBeNull();
     const welcomeField = field<HTMLTextAreaElement>(page, "欢迎语");
     const advanced = page.querySelector<HTMLDetailsElement>("details.agent-edit-advanced");
     expect(advanced?.open).toBe(false);
@@ -898,9 +885,9 @@ describe("后台 Agent 管理", () => {
     const welcomeHintId = welcomeField.getAttribute("aria-describedby");
     if (!welcomeHintId) throw new Error("缺少欢迎语说明关联");
     expect(document.getElementById(welcomeHintId)?.textContent).toBe(
-      "供通过 API 接入的自建界面使用，Hoox 用户端不显示",
+      "仅 API 自建界面使用，自带用户端不显示。",
     );
-    enter(field<HTMLInputElement>(page, "显示名称（必填）"), "入库单助手");
+    enter(field<HTMLInputElement>(page, "显示名称"), "入库单助手");
     act(() => button(page, "保存新草稿").click());
     await settle();
     expect(onSave).toHaveBeenCalledWith(
@@ -932,7 +919,7 @@ describe("后台 Agent 管理", () => {
     await settle();
 
     const harnessInput = view.querySelector<HTMLTextAreaElement>(
-      'textarea[aria-label="基础运行规则（Harness Prompt）"]',
+      'textarea[aria-label="基础运行规则"]',
     );
     if (!harnessInput) throw new Error("未呈现基础运行规则（Harness Prompt）输入框");
     expect(harnessInput.value).toBe(defaultHarnessPrompt);
@@ -961,7 +948,7 @@ describe("后台 Agent 管理", () => {
     act(() => button(view, "编辑为新草稿").click());
     await settle();
     const harnessInputAgain = view.querySelector<HTMLTextAreaElement>(
-      'textarea[aria-label="基础运行规则（Harness Prompt）"]',
+      'textarea[aria-label="基础运行规则"]',
     );
     if (!harnessInputAgain) throw new Error("未呈现 Harness 输入框");
     enter(harnessInputAgain, "临时自定义文本");
@@ -1019,7 +1006,7 @@ describe("后台 Agent 管理", () => {
     select(field<HTMLSelectElement>(view, "对比版本"), current.id);
     await settle();
 
-    expect(view.textContent).toContain("基础运行规则（Harness Prompt）");
+    expect(view.textContent).toContain("基础运行规则");
     expect(view.textContent).toContain("1. 先核验再回答。");
     expect(view.textContent).toContain("使用平台默认");
 
@@ -1174,21 +1161,21 @@ describe("后台 Agent 管理", () => {
     await settle();
     expect(view.textContent).toContain("新建 Agent");
     expect(view.textContent).not.toContain("创建就绪检查");
-    expect(view.textContent).toContain("工作台展示预览");
-    expect(view.textContent).toContain("这是 Agent 的基础行为说明，修改会影响所有对话");
+    expect(view.textContent).not.toContain("工作台展示预览");
+    expect(view.textContent).toContain("修改会影响所有对话。");
     expect(view.textContent).not.toContain("回复语言");
     expect(view.textContent).not.toContain("业务场景模板");
 
-    enter(field<HTMLInputElement>(view, "显示名称（必填）"), "仓储助手");
-    enter(field<HTMLTextAreaElement>(view, "简介（必填）"), "核查入库异常");
-    enter(field<HTMLTextAreaElement>(view, "Agent 指令（必填）"), "使用中文核对入库单");
+    enter(field<HTMLInputElement>(view, "显示名称"), "仓储助手");
+    enter(field<HTMLTextAreaElement>(view, "简介"), "核查入库异常");
+    enter(field<HTMLTextAreaElement>(view, "Agent 指令"), "使用中文核对入库单");
 
     const advanced = view.querySelector<HTMLDetailsElement>(".agent-edit-advanced");
     expect(advanced?.open).toBe(false);
     act(() => advanced?.querySelector("summary")?.click());
     expect(advanced?.open).toBe(true);
     const harnessInput = view.querySelector<HTMLTextAreaElement>(
-      'textarea[aria-label="基础运行规则（Harness Prompt）"]',
+      'textarea[aria-label="基础运行规则"]',
     );
     if (!harnessInput) throw new Error("未展开 Harness 输入框");
     expect(harnessInput.value).toBe(defaultHarnessPrompt);
@@ -1226,12 +1213,7 @@ describe("后台 Agent 管理", () => {
       field<HTMLTextAreaElement>(container, "版本说明（可选，最多 2000 字符）"),
       "补充了新行为",
     );
-    act(() =>
-      button(
-        container,
-        "显式选择工具在平台内置工具上限内裁剪（含网页工具），并按需勾选外部工具与声明客户端工具。",
-      ).click(),
-    );
+    act(() => button(container, "显式选择工具").click());
     expect(container.textContent).not.toContain("执行命令");
     expect(field<HTMLInputElement>(container, "读取文件").checked).toBe(true);
     act(() => button(container, "保存新草稿").click());
@@ -1267,12 +1249,7 @@ describe("后台 Agent 管理", () => {
         onCancel={vi.fn()}
       />,
     );
-    act(() =>
-      button(
-        container,
-        "显式选择工具在平台内置工具上限内裁剪（含网页工具），并按需勾选外部工具与声明客户端工具。",
-      ).click(),
-    );
+    act(() => button(container, "显式选择工具").click());
     expect(container.textContent).toContain("MCP · mcp__docs__search · 文档 MCP");
     expect(container.textContent).not.toContain("inputSchema");
     expect(container.textContent).not.toContain("凭据");
@@ -1356,7 +1333,7 @@ describe("后台 Agent 管理", () => {
     const choice = Array.from(model.options).find((option) => option.text === "model-a · main");
     if (!choice) throw new Error("未找到固定模型选项");
     select(model, choice.value);
-    act(() => button(container, "关闭不读取也不写入长期记忆。").click());
+    act(() => button(container, "关闭").click());
     act(() => button(container, "保存新草稿").click());
     await settle();
     expect(onSave).toHaveBeenLastCalledWith(
@@ -1624,7 +1601,7 @@ describe("后台 Agent 管理", () => {
     await settle();
     const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
     if (!dialog) throw new Error("未打开改绑确认弹窗");
-    expect(dialog.textContent).toContain("所有对话（含老对话）都跟随新 Agent");
+    expect(dialog.textContent).toContain("所有新旧对话将改由");
     act(() => button(dialog, `确认切换为「${current.content.displayName}」`).click());
     await settle();
     expect(onUpdateUserApp).toHaveBeenCalledWith(
@@ -1654,7 +1631,7 @@ describe("后台 Agent 管理", () => {
     await settle();
     const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
     if (!dialog) throw new Error("未打开撤销确认");
-    expect(dialog.textContent).toContain("将在下一个安全点失败关闭");
+    expect(dialog.textContent).toContain("撤销不可恢复，运行中任务会中止。");
     expect(dialog.textContent).toContain("不再接受新运行");
     expect(button(dialog, "确认撤销").disabled).toBe(true);
     expect(api.revokeAgentRevision).not.toHaveBeenCalled();
@@ -2145,7 +2122,7 @@ describe("后台 Agent 管理", () => {
     enter(questionInput, "如何查询工单状态？");
 
     const harnessTextarea = container.querySelector<HTMLTextAreaElement>(
-      'textarea[aria-label="基础运行规则（Harness Prompt）"]',
+      'textarea[aria-label="基础运行规则"]',
     );
     if (!harnessTextarea) throw new Error("未找到 Harness 输入框");
     enter(harnessTextarea, "临时自定义 Harness 规则");
@@ -2309,7 +2286,7 @@ describe("后台 Agent 管理", () => {
     await settle();
 
     const harnessDiffSection = container.querySelector<HTMLElement>(
-      '[aria-label="基础运行规则（Harness Prompt）差异"]',
+      '[aria-label="基础运行规则差异"]',
     );
     if (!harnessDiffSection) throw new Error("未找到 Harness 差异区");
     const initialRows = harnessDiffSection.querySelectorAll(
@@ -2333,14 +2310,12 @@ describe("后台 Agent 管理", () => {
     act(() => button(container, "查看单版全文").click());
     await settle();
     const fullTextPre = container.querySelector<HTMLElement>(
-      '[aria-label="基础运行规则（Harness Prompt）第 2 版全文"]',
+      '[aria-label="基础运行规则第 2 版全文"]',
     );
     expect(fullTextPre?.textContent).toContain("target-line-260");
     act(() => button(container, "返回差异视图").click());
     await settle();
-    expect(
-      container.querySelector('[aria-label="基础运行规则（Harness Prompt）差异"]'),
-    ).not.toBeNull();
+    expect(container.querySelector('[aria-label="基础运行规则差异"]')).not.toBeNull();
   });
 
   it("生产路径定期与聚焦重验权限：授权有效时后台重刷不闪烁不丢输入，降权后自动卸载草稿并清除缓存", async () => {
@@ -2618,7 +2593,7 @@ describe("后台 Agent 管理", () => {
 
     enter(field<HTMLInputElement>(container, "显示名称"), "保留中的草稿名称");
     const harnessTextarea = container.querySelector<HTMLTextAreaElement>(
-      'textarea[aria-label="基础运行规则（Harness Prompt）"]',
+      'textarea[aria-label="基础运行规则"]',
     );
     if (!harnessTextarea) throw new Error("未找到 Harness 输入框");
     enter(harnessTextarea, "保留中的自定义 Harness");
@@ -2645,9 +2620,7 @@ describe("后台 Agent 管理", () => {
     await settle();
     expect(field<HTMLInputElement>(container, "显示名称").value).toBe("保留中的草稿名称");
     expect(
-      container.querySelector<HTMLTextAreaElement>(
-        'textarea[aria-label="基础运行规则（Harness Prompt）"]',
-      )?.value,
+      container.querySelector<HTMLTextAreaElement>('textarea[aria-label="基础运行规则"]')?.value,
     ).toBe("保留中的自定义 Harness");
 
     clickTab(container, "验证");
@@ -2710,9 +2683,9 @@ describe("后台 Agent 管理", () => {
       );
       await settle();
 
-      enter(field<HTMLInputElement>(container, "显示名称（必填）"), "待创建的草稿");
-      enter(field<HTMLTextAreaElement>(container, "简介（必填）"), "测试迟到创建响应");
-      enter(field<HTMLTextAreaElement>(container, "Agent 指令（必填）"), "指令正文");
+      enter(field<HTMLInputElement>(container, "显示名称"), "待创建的草稿");
+      enter(field<HTMLTextAreaElement>(container, "简介"), "测试迟到创建响应");
+      enter(field<HTMLTextAreaElement>(container, "Agent 指令"), "指令正文");
       act(() => button(container, "保存为第 1 版草稿").click());
       await settle();
       expect(api.createAgentDefinition).toHaveBeenCalledTimes(1);
@@ -2726,7 +2699,7 @@ describe("后台 Agent 管理", () => {
         });
       });
       await settle();
-      expect(container.textContent).toContain("当前账号只有已发布版本的读取权限");
+      expect(container.textContent).toContain("当前账号只读，无法编辑。");
 
       // 旧会话创建响应迟到：必须被丢弃，不得调用 onOpen 改变新会话路由。
       await act(async () => {
@@ -2805,7 +2778,7 @@ describe("后台 Agent 管理", () => {
       const nameInput = field<HTMLInputElement>(container, "显示名称");
       enter(nameInput, "断网不丢的草稿名称");
       const harnessInput = container.querySelector<HTMLTextAreaElement>(
-        'textarea[aria-label="基础运行规则（Harness Prompt）"]',
+        'textarea[aria-label="基础运行规则"]',
       );
       if (!harnessInput) throw new Error("未找到 Harness 输入框");
       enter(harnessInput, "断网不丢的自定义 Harness");
@@ -2813,7 +2786,7 @@ describe("后台 Agent 管理", () => {
       // 周期复核遇到 503：保留同一编辑器 DOM 与草稿内容，提示正在重新连接并禁用保存。
       mode = "503";
       await flush(AGENT_PERMISSION_REAUTHORIZE_INTERVAL_MS);
-      expect(container.textContent).toContain("正在重新连接");
+      expect(container.textContent).toContain("连接中断，暂禁写入，草稿已保留。");
       expect(field<HTMLInputElement>(container, "显示名称")).toBe(nameInput);
       expect(nameInput.value).toBe("断网不丢的草稿名称");
       expect(harnessInput.value).toBe("断网不丢的自定义 Harness");
@@ -2831,7 +2804,7 @@ describe("后台 Agent 管理", () => {
       mode = "ok";
       act(() => button(container, "立即重连").click());
       await flush(10);
-      expect(container.textContent).not.toContain("正在重新连接");
+      expect(container.textContent).not.toContain("连接中断，暂禁写入，草稿已保留。");
       expect(field<HTMLInputElement>(container, "显示名称")).toBe(nameInput);
       expect(button(container, "保存新草稿").disabled).toBe(false);
 
@@ -2996,7 +2969,7 @@ describe("后台 Agent 管理", () => {
     await waitForAssertion(() => {
       // 这里读不到用户端设置，两种情况都要说明。
       expect(document.body.textContent).toContain(
-        "如果此 Agent 正在用户端使用，CLI 发布或回滚需要你在后台确认后才生效",
+        "授权后可用 CLI 编辑此 Agent；涉及用户端上线仍需在后台确认（15 分钟内有效）。",
       );
       expect(update).not.toHaveBeenCalled();
     });
@@ -3099,11 +3072,11 @@ describe("后台 Agent 管理", () => {
       if (!signal) throw new Error("权限探针未传入取消信号");
       expect(signal.aborted).toBe(false);
       expect(submit.disabled).toBe(true);
-      expect(view.textContent).not.toContain("权限复核暂时失败");
+      expect(view.textContent).not.toContain("连接中断，暂禁写入，草稿已保留");
 
       await advanceAgentTimers(20);
       expect(signal.aborted).toBe(true);
-      expect(view.textContent).toContain("权限复核暂时失败");
+      expect(view.textContent).toContain("连接中断，暂禁写入，草稿已保留");
       expect(reason.value).toBe("等待后台恢复的撤销原因");
       await act(async () => lateBody.resolve({ data: permissions }));
       await advanceAgentTimers(29_000);
@@ -3673,9 +3646,9 @@ describe("后台 Agent 管理", () => {
         />,
       );
       await settle();
-      enter(field<HTMLInputElement>(container, "显示名称（必填）"), "同令牌降权测试");
-      enter(field<HTMLTextAreaElement>(container, "简介（必填）"), "验证复核实际返回值门禁");
-      enter(field<HTMLTextAreaElement>(container, "Agent 指令（必填）"), "指令正文");
+      enter(field<HTMLInputElement>(container, "显示名称"), "同令牌降权测试");
+      enter(field<HTMLTextAreaElement>(container, "简介"), "验证复核实际返回值门禁");
+      enter(field<HTMLTextAreaElement>(container, "Agent 指令"), "指令正文");
       act(() => button(container, "保存为第 1 版草稿").click());
       await settle();
       expect(downgradeApi.createAgentDefinition).toHaveBeenCalledTimes(1);
@@ -3695,7 +3668,7 @@ describe("后台 Agent 管理", () => {
       );
       await settle();
       expect(onOpenDowngraded).not.toHaveBeenCalled();
-      expect(container.textContent).toContain("当前账号只有已发布版本的读取权限");
+      expect(container.textContent).toContain("当前账号只读，无法编辑。");
 
       // 场景二：同一令牌，创建后复核返回 403 失权（不得被 invalidateQueries 吞掉而错误跳转）。
       const onOpenForbidden = vi.fn();
@@ -3720,9 +3693,9 @@ describe("后台 Agent 管理", () => {
         />,
       );
       await settle();
-      enter(field<HTMLInputElement>(forbiddenContainer, "显示名称（必填）"), "同令牌 403 测试");
-      enter(field<HTMLTextAreaElement>(forbiddenContainer, "简介（必填）"), "验证 403 不跳转");
-      enter(field<HTMLTextAreaElement>(forbiddenContainer, "Agent 指令（必填）"), "指令正文");
+      enter(field<HTMLInputElement>(forbiddenContainer, "显示名称"), "同令牌 403 测试");
+      enter(field<HTMLTextAreaElement>(forbiddenContainer, "简介"), "验证 403 不跳转");
+      enter(field<HTMLTextAreaElement>(forbiddenContainer, "Agent 指令"), "指令正文");
       act(() => button(forbiddenContainer, "保存为第 1 版草稿").click());
       await settle();
       expect(forbiddenApi.createAgentDefinition).toHaveBeenCalledTimes(1);
@@ -3811,11 +3784,11 @@ describe("后台 Agent 管理", () => {
     expect(versionsTab).toBeDefined();
     act(() => versionsTab?.click());
     await settle();
-    expect(container.textContent).toContain("已收起 1 个已被取代的早期草稿");
+    expect(container.textContent).toContain("已收起 1 个早期草稿");
 
     // 展开已被取代的旧草稿：显示「已被取代」标记与回退维护人「管理员」，且仍保留「发布」按钮
     const expandSupersededBtn = [...container.querySelectorAll<HTMLButtonElement>("button")].find(
-      (node) => node.textContent?.includes("已收起 1 个已被取代的早期草稿"),
+      (node) => node.textContent?.includes("已收起 1 个早期草稿"),
     );
     expect(expandSupersededBtn).toBeDefined();
     act(() => expandSupersededBtn?.click());
@@ -4291,8 +4264,7 @@ describe("已撤销 Agent 的独立恢复", () => {
     await settle();
 
     expect(view.textContent).toContain("已撤销");
-    expect(view.textContent).toContain("已撤销，不可调用");
-    expect(view.textContent).toContain("恢复后可绑定");
+    expect(view.textContent).toContain("需先恢复");
     act(() => button(view, "恢复").click());
     expect(onOpen).toHaveBeenCalledExactlyOnceWith(revokedDef.id, {
       tab: "delivery",
@@ -4408,7 +4380,7 @@ describe("已撤销 Agent 的独立恢复", () => {
 
     // 自动拉起恢复确认弹窗
     expect(document.body.textContent).toContain("确认恢复「新版助手」？");
-    expect(document.body.textContent).toContain("恢复后，所选版本将立即上线生效");
+    expect(document.body.textContent).toContain("将立即上线并可被 API 调用，已撤销版本保持撤销");
     expect(document.body.textContent).toContain("已撤销 · 不可选");
 
     const radios = [...document.body.querySelectorAll<HTMLInputElement>('input[type="radio"]')];
@@ -4425,7 +4397,7 @@ describe("已撤销 Agent 的独立恢复", () => {
     act(() => radioById(draftRev.id).click());
     await settle();
     expect(document.body.textContent).toContain(
-      "确认后将把「第 4 版」设为当前线上版本并恢复 Agent 上线",
+      "恢复后第 4 版将立即上线并可被 API 调用，已撤销版本保持撤销。",
     );
 
     act(() => button(document.body, "确认恢复并上线").click());
@@ -4594,8 +4566,8 @@ describe("已撤销 Agent 的独立恢复", () => {
     act(() => browserSwitch.click());
     await settle();
     expect(browserSwitch.getAttribute("aria-checked")).toBe("true");
-    expect(container.textContent).toContain("内置 Skill：browser");
-    expect(container.textContent).toContain("当前生效的沙箱模板未带浏览器");
+    expect(container.textContent).toContain("允许在沙箱中打开网页、点击填表和下载文件");
+    expect(container.textContent).toContain("沙箱未配置浏览器模板，发布前需先配置");
     expect(container.textContent).toContain("沙箱内存 ≥ 2 GiB");
 
     act(() => button(container, "前往沙箱服务").click());
@@ -4631,7 +4603,7 @@ describe("已撤销 Agent 的独立恢复", () => {
     const welcomeHintId = welcomeField.getAttribute("aria-describedby");
     if (!welcomeHintId) throw new Error("Missing welcome message hint association");
     expect(document.getElementById(welcomeHintId)?.textContent).toBe(
-      "For custom UIs integrated via the API; not shown in the Hoox user app",
+      "For custom API frontends only; hidden in the built-in user app.",
     );
 
     const api = fixture(true);
@@ -4660,8 +4632,7 @@ describe("已撤销 Agent 的独立恢复", () => {
     await settle();
     const headingText = listPage.querySelector(".agent-list-heading")?.textContent ?? "";
     expect(headingText).toContain(
-      "User app is connected to Operations review assistant (version 3) Open user app User app settings",
+      "User app: Operations review assistant Open user app User app settings",
     );
-    expect(headingText).not.toContain("(version 3)Open user app");
   });
 });

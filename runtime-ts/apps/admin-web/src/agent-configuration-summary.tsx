@@ -209,7 +209,7 @@ export function AgentConfigurationSummary({
         </Card>
         <Card title={t("advancedSettings")}>
           <dl className="agent-summary-rows">
-            <SummaryRow label="Harness">
+            <SummaryRow label={t("harnessPrompt")}>
               {content.harnessPrompt === undefined ? (
                 t("harnessPlatformDefaultLabel")
               ) : (

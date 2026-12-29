@@ -32,7 +32,7 @@ function MetricCard({
 }: {
   readonly label: string;
   readonly value: number | string;
-  readonly note: string;
+  readonly note?: string;
   readonly tone?: "default" | "positive" | "warning";
 }) {
   const { t } = useAdminCopy();
@@ -40,7 +40,7 @@ function MetricCard({
     <article className={`operation-metric ${tone}`}>
       <span>{label}</span>
       <strong>{typeof value === "number" ? value.toLocaleString(localeOf(t)) : value}</strong>
-      <small>{note}</small>
+      {note && <small>{note}</small>}
     </article>
   );
 }
@@ -138,7 +138,6 @@ export function OperationsDashboard({
               <h3 className="admin-section-title" id="model-usage-title">
                 {t("modelUsageThroughput")}
               </h3>
-              <p>{t("modelUsageHint")}</p>
             </span>
           </div>
           <span className="metric-window">{t("last24Hours")}</span>
@@ -176,11 +175,7 @@ export function OperationsDashboard({
             value={usage?.inputTokens ?? 0}
             note={t("inputTokensHint")}
           />
-          <MetricCard
-            label={t("outputTokens")}
-            value={usage?.outputTokens ?? 0}
-            note={t("outputTokensHint")}
-          />
+          <MetricCard label={t("outputTokens")} value={usage?.outputTokens ?? 0} />
           <MetricCard
             label={t("cacheReadTokens")}
             value={usage?.cacheReadTokens ?? 0}
@@ -206,21 +201,11 @@ export function OperationsDashboard({
           </div>
         </div>
         <div className="operation-metric-grid">
-          <MetricCard
-            label={t("totalProductAccounts")}
-            value={stats.users.total}
-            note={t("allProductSignInAccounts")}
-          />
-          <MetricCard
-            label={t("newIn24h")}
-            value={stats.users.registered24h}
-            note={t("registeredLast24h")}
-            tone="positive"
-          />
+          <MetricCard label={t("totalProductAccounts")} value={stats.users.total} />
+          <MetricCard label={t("newIn24h")} value={stats.users.registered24h} tone="positive" />
           <MetricCard
             label={t("disabledAccounts")}
             value={stats.users.disabled}
-            note={t("cannotSignInSessionsRevoked")}
             tone={stats.users.disabled > 0 ? "warning" : "default"}
           />
         </div>
@@ -235,32 +220,19 @@ export function OperationsDashboard({
           </div>
         </div>
         <div className="operation-metric-grid">
-          <MetricCard
-            label={t("totalConversations")}
-            value={stats.conversations.total}
-            note={t("allConversations")}
-          />
+          <MetricCard label={t("totalConversations")} value={stats.conversations.total} />
           <MetricCard
             label={t("newConversations24h")}
             value={stats.conversations.created24h}
-            note={t("createdLast24h")}
             tone="positive"
           />
-          <MetricCard
-            label={t("activeConversations24h")}
-            value={stats.conversations.active24h}
-            note={t("updatedLast24h")}
-          />
+          <MetricCard label={t("activeConversations24h")} value={stats.conversations.active24h} />
           <MetricCard
             label={t("activeCreators7d")}
             value={stats.users.active7d}
             note={t("dedupedByCreator")}
           />
-          <MetricCard
-            label={t("archivedConversations")}
-            value={stats.conversations.archived}
-            note={t("archivedByUsers")}
-          />
+          <MetricCard label={t("archivedConversations")} value={stats.conversations.archived} />
         </div>
       </section>
 
@@ -273,22 +245,13 @@ export function OperationsDashboard({
           </div>
         </div>
         <div className="operation-metric-grid dense">
-          <MetricCard
-            label={t("totalRuns")}
-            value={stats.runs.total}
-            note={t("allExecutionRecords")}
-          />
+          <MetricCard label={t("totalRuns")} value={stats.runs.total} />
           <MetricCard
             label={t("queuedAndRunning")}
             value={stats.runs.queued + stats.runs.running}
             note={t("queuedRunningCounts", stats.runs.queued, stats.runs.running)}
           />
-          <MetricCard
-            label={t("succeeded24h")}
-            value={stats.runs.succeeded24h}
-            note={t("completedLast24h")}
-            tone="positive"
-          />
+          <MetricCard label={t("succeeded24h")} value={stats.runs.succeeded24h} tone="positive" />
           <MetricCard
             label={t("failed24h")}
             value={stats.runs.failed24h}
@@ -340,22 +303,6 @@ export function OperationsDashboard({
           <div>
             <dt>{t("activeCreators7d")}</dt>
             <dd>{t("activeCreatorsExplain")}</dd>
-          </div>
-          <div>
-            <dt>{t("activeConversations")}</dt>
-            <dd>{t("activeConversationsExplain")}</dd>
-          </div>
-          <div>
-            <dt>{t("memoryBacklog")}</dt>
-            <dd>{t("memoryBacklogExplain")}</dd>
-          </div>
-          <div>
-            <dt>{t("statsIsolation")}</dt>
-            <dd>{t("statsIsolationExplain")}</dd>
-          </div>
-          <div>
-            <dt>{t("tokensPerSecondAndCache")}</dt>
-            <dd>{t("tokensPerSecondExplain")}</dd>
           </div>
         </dl>
       </details>
@@ -576,13 +523,6 @@ export function AgentMetricsDashboard({ api }: { readonly api: AdminControlApiCo
       height: (count / maximum) * 100,
     }));
   }, [items]);
-  const hasUnappliedFilters =
-    filters.from !== isoToLocalInput(appliedQuery.from) ||
-    filters.to !== isoToLocalInput(appliedQuery.to) ||
-    filters.agentDefinitionId !== (appliedQuery.agentDefinitionId ?? "") ||
-    filters.agentRevisionId !== (appliedQuery.agentRevisionId ?? "") ||
-    filters.tenantId !== (appliedQuery.tenantId ?? "") ||
-    filters.origin !== (appliedQuery.origin ?? "");
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const from = localInputToIso(filters.from);
@@ -622,14 +562,12 @@ export function AgentMetricsDashboard({ api }: { readonly api: AdminControlApiCo
       <section className="operations-summary">
         <div>
           <h2 className="admin-section-title">{t("agentMetrics")}</h2>
-          <p>{t("agentMetricsSubtitle")}</p>
         </div>
       </section>
       <section className="metric-section">
         <div className="metric-section-heading">
           <div>
             <h3 className="admin-section-title">{t("versionComparisonDetails")}</h3>
-            <p>{t("metricsDefinitions")}</p>
           </div>
         </div>
         <div className="table-scroll">
@@ -737,11 +675,6 @@ export function AgentMetricsDashboard({ api }: { readonly api: AdminControlApiCo
             {busy ? t("loadingEllipsis") : t("applyFilters")}
           </button>
         </form>
-        {hasUnappliedFilters && (
-          <p role="status" className="muted-note">
-            {t("filtersChangedApply")}
-          </p>
-        )}
         {error && (
           <p role="alert" className="empty-state">
             {error}

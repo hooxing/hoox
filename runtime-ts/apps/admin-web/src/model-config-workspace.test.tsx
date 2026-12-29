@@ -541,7 +541,7 @@ describe("ModelConfigWorkspace 改版交互", () => {
 
     act(() => setControlValue(input("apiKey"), "placeholder-replacement-key"));
     expect(testButton().disabled).toBe(true);
-    expect(container.textContent).toContain("连接测试只检查已保存的配置，请先保存");
+    expect(container.textContent).toContain("请先保存再测试连接");
     await act(async () => testButton().click());
     expect(onProbeProvider).not.toHaveBeenCalled();
 

@@ -296,7 +296,7 @@ describe("运行详情", () => {
       "调用次数（模型 / 工具）",
     );
     expect(container.querySelector(".run-detail-metrics")?.textContent).not.toContain("等待恢复");
-    expect(container.textContent).toContain("运行尚未结束，以下数字是打开页面时的值");
+    expect(container.textContent).toContain("运行中，数值为打开时的快照。");
   });
 
   it("非管理员详情只展示结构且不含正文", async () => {
@@ -775,8 +775,8 @@ describe("运行详情", () => {
     const partialView = render(
       <DeepSeekTrajectoryDebugger trajectory={trajectory} usage={summary.usage} />,
     );
-    expect(partialView.textContent).toContain("超大事件仅显示有界占位");
-    expect(partialView.textContent).toContain("轨迹不完整");
+    expect(partialView.textContent).toContain("1 条超大事件已省略内容");
+    expect(partialView.textContent).toContain("轨迹缺少 2 条事件");
     expect(partialView.textContent).toContain("汇总仅覆盖已加载部分");
   });
 
@@ -1169,7 +1169,7 @@ describe("运行详情", () => {
     });
     await settle();
 
-    expect(container.textContent).toContain("已显示 1 条记录");
+    expect(container.querySelectorAll("tbody tr")).toHaveLength(1);
   });
 });
 

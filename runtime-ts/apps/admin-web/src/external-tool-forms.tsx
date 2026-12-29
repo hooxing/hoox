@@ -70,7 +70,6 @@ export function McpSettingsForm({
     <section className="admin-page agent-page-wide workspace-page external-page external-form-page">
       <WorkspacePageHead
         title={draft ? t("editMcpDraft") : t("newMcpDraft")}
-        description={t("mcpDraftFormHint")}
         parent={{
           label: draft?.displayName ?? t("navExternalTools"),
           onBack: onCancel,
@@ -157,7 +156,6 @@ export function McpSettingsForm({
                 <option value="write">{t("writesData")}</option>
                 <option value="destructive">{t("deletesData")}</option>
               </select>
-              <small>{t("capabilitiesHint")}</small>
             </label>
             <label>
               <input type="checkbox" name="idempotent" defaultChecked={draft?.idempotent} />

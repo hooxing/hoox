@@ -320,9 +320,6 @@ export function RunScreeningTrendsPanel({
       ) : (
         <>
           <p className="screening-trend-note screening-form-hint">{t("screeningTrendScopeNote")}</p>
-          <p className="screening-trend-note screening-form-hint">
-            {t("screeningTrendCompletionHelp")}
-          </p>
           {data.totalVersions > versions.length && (
             <p className="screening-trend-note screening-form-hint">
               {t("screeningTrendVersionLimit", versions.length, data.totalVersions)}

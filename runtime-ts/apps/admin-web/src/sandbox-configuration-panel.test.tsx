@@ -277,13 +277,13 @@ describe("后台沙箱配置界面", () => {
       setter?.call(browserInput, "hoox-office-base");
       browserInput.dispatchEvent(new Event("input", { bubbles: true }));
     });
-    expect(container.textContent).toContain("疑似文档版");
+    expect(container.textContent).toContain("可能是文档版模板");
     act(() => {
       const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
       setter?.call(browserInput, "hoox-office-browser");
       browserInput.dispatchEvent(new Event("input", { bubbles: true }));
     });
-    expect(container.textContent).not.toContain("疑似文档版");
+    expect(container.textContent).not.toContain("可能是文档版模板");
     const form = element<HTMLFormElement>(container, "form");
     await act(async () =>
       form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })),

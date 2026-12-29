@@ -195,24 +195,18 @@ describe("网页工具后台配置界面", () => {
     });
 
     expect(saveWebToolsConfiguration).not.toHaveBeenCalled();
-    expect(deepseekCard.textContent).toContain(
-      "启用状态下已选「DeepSeek」用于网页搜索与网页抓取，请先填写 API Key。",
-    );
+    expect(deepseekCard.textContent).toContain("请先填写密钥。");
 
-    // 仅保留搜索选择 DeepSeek 时，提示仅提及网页搜索
+    // 仅保留搜索选择 DeepSeek 时，仍提示填写密钥
     act(() => setControlValue(fetchSelect, ""));
     await act(async () => {
       findButton(container, "保存并生效").click();
     });
-    expect(deepseekCard.textContent).toContain(
-      "启用状态下已选「DeepSeek」用于网页搜索，请先填写 API Key。",
-    );
+    expect(deepseekCard.textContent).toContain("请先填写密钥。");
 
     // 切换搜索供应商后，原未选中供应商的缺失密钥校验提示自动清除
     act(() => setControlValue(searchSelect, ""));
-    expect(deepseekCard.textContent).not.toContain(
-      "启用状态下已选「DeepSeek」用于网页搜索，请先填写 API Key。",
-    );
+    expect(deepseekCard.textContent).not.toContain("请先填写密钥。");
   });
 
   it("测试连接进行中修改密钥时立即解除加载态并忽略过期响应", async () => {
@@ -336,7 +330,7 @@ describe("网页工具后台配置界面", () => {
       apiKeys: { deepseek: "sk-good-deepseek-key" },
     });
     expect(searchSelect.selectedOptions[0]?.textContent).toBe("DeepSeek（已配 Key）");
-    expect(deepseekCard.textContent).toContain("已加密保存（••••••••）");
+    expect(deepseekCard.textContent).toContain("已保存（••••••••）");
     expect(deepseekCard.textContent).toContain("搜索连接测试通过");
     expect(deepseekCard.textContent).toContain("抓取连接测试通过");
     expect(deepseekCard.textContent).not.toContain("未保存密钥");
@@ -370,7 +364,7 @@ describe("网页工具后台配置界面", () => {
     await settle();
 
     const tavilyCard = providerCard(container, "Tavily");
-    expect(tavilyCard.textContent).toContain("已加密保存（••••••••）");
+    expect(tavilyCard.textContent).toContain("已保存（••••••••）");
 
     // 直接测试抓取：不传 apiKey，复用服务端已保存密钥
     await act(async () => {
@@ -387,7 +381,7 @@ describe("网页工具后台配置界面", () => {
     act(() => findButton(tavilyCard, "更换").click());
     expect(tavilyCard.querySelector("#wt-key-tavily")).not.toBeNull();
     act(() => findButton(tavilyCard, "保留原密钥").click());
-    expect(tavilyCard.textContent).toContain("已加密保存（••••••••）");
+    expect(tavilyCard.textContent).toContain("已保存（••••••••）");
 
     // 清除 DeepSeek 密钥并保存：测试按钮随即禁用，下拉显示「待清除 Key」，保存发送 apiKeys: { deepseek: null }
     const deepseekCard = providerCard(container, "DeepSeek");

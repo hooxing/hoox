@@ -160,7 +160,7 @@ describe("后台 Playground", () => {
     const helpId = mocksField.getAttribute("aria-describedby");
     expect(helpId).toBeTruthy();
     expect(document.getElementById(helpId ?? "")?.textContent).toContain(
-      "Sandbox 命令（含 Skill 脚本）仍可联网，可能产生真实外部副作用。",
+      "沙箱命令和 Skill 脚本仍会真实联网执行。",
     );
   });
 

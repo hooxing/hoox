@@ -170,9 +170,6 @@ export function IntegrationTenant({
                   : "webhooksTitle",
             )}
           </h1>
-          <p className="admin-head-meta">
-            {t(kind === "api-keys" ? "apiKeysSubtitle" : "webhooksSubtitle")}
-          </p>
         </div>
         <div className="admin-head-actions">
           <div ref={setHeaderAction} />

@@ -205,7 +205,6 @@ export function RunScreeningSettingsDrawer({
         </div>
       ) : (
         <div className="screening-drawer-stack">
-          <p className="screening-form-hint">{t("screeningSettingsDesc")}</p>
           {error && <Alert type="error" showIcon title={error} />}
 
           <section className="screening-settings-section">
@@ -246,9 +245,8 @@ export function RunScreeningSettingsDrawer({
                   }
                   onChange={(event) => setApiKeyInput(event.target.value)}
                 />
-                <div className="screening-auto-row">
-                  <p className="screening-form-hint">{t("screeningKeyOptionalNote")}</p>
-                  {settings?.credentialConfigured && (
+                {settings?.credentialConfigured && (
+                  <div>
                     <Button
                       size="small"
                       danger
@@ -260,8 +258,8 @@ export function RunScreeningSettingsDrawer({
                     >
                       {t("screeningKeyClearBtn")}
                     </Button>
-                  )}
-                </div>
+                  </div>
+                )}
               </div>
             )}
           </section>
@@ -316,31 +314,6 @@ export function RunScreeningSettingsDrawer({
                 checked={currentProfile.includeFiles}
                 onChange={(includeFiles) => updateProfile({ includeFiles })}
               />
-            </div>
-            <div className="screening-disclosure-box" role="note">
-              <strong>{t("screeningDisclosureTitle")}</strong>
-              <span>
-                {t(
-                  currentProfile.mode === "full"
-                    ? "screeningContextFullDisclosure"
-                    : "screeningContextSummaryDisclosure",
-                )}
-              </span>
-              <span>
-                {t(
-                  currentProfile.redact
-                    ? "screeningContextRedactedDisclosure"
-                    : "screeningContextRawDisclosure",
-                )}
-              </span>
-              <span>
-                {t(
-                  currentProfile.includeFiles
-                    ? "screeningContextFilesDisclosure"
-                    : "screeningContextNoFilesDisclosure",
-                )}
-              </span>
-              <span>{t("screeningContextGoogleUse")}</span>
             </div>
           </section>
 

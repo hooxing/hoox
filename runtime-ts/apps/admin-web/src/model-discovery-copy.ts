@@ -15,6 +15,5 @@ export const modelDiscoveryCopy = (t: AdminTranslate = zh) => ({
   addedToDraft: (count: number) => t("addedModelsSaveToApply", count),
   showMore: t("showMore"),
   matchCount: (count: number) => t("matchesCount", count),
-  capacityDefault: t("missingLimitsDefault"),
   limit: (maximum: number, slots: number) => t("providerModelLimit", maximum, slots),
 });

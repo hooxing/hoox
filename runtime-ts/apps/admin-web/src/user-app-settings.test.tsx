@@ -303,7 +303,9 @@ describe("P3 后台用户端设置与导航收敛", () => {
     const rebindDialog = document.querySelector<HTMLElement>('[role="dialog"]');
     if (!rebindDialog) throw new Error("未打开改绑确认弹窗");
     expect(rebindDialog.textContent).toContain("确认更换用户端绑定的 Agent");
-    expect(rebindDialog.textContent).toContain("旧 Agent 的工具调用记录会自动转为普通文字");
+    expect(rebindDialog.textContent).toContain(
+      "所有新旧对话将改由「客户支持工程师」回复，历史记录保留，进行中的任务会中止。",
+    );
     act(() => findButton(rebindDialog, "确认切换为「客户支持工程师」").click());
     await settle();
     expect(updateUserAppSettings).toHaveBeenCalledWith(
@@ -326,9 +328,7 @@ describe("P3 后台用户端设置与导航收敛", () => {
     await settle();
     const disableDialog = document.querySelector<HTMLElement>('[role="dialog"]');
     if (!disableDialog) throw new Error("未打开关闭用户端确认弹窗");
-    expect(disableDialog.textContent).toContain(
-      "用户端页面（/app）与产品介绍首页（/）将直接返回 HTTP 404",
-    );
+    expect(disableDialog.textContent).toContain("关闭后 /app 与首页将返回 404");
     act(() => findButton(disableDialog, "确认关闭用户端").click());
     await settle();
     expect(updateUserAppSettings).toHaveBeenLastCalledWith(
@@ -399,7 +399,7 @@ describe("P3 后台用户端设置与导航收敛", () => {
     act(() => showSettings?.click());
     act(() => enableToggle?.click());
     await settle();
-    expect(container.textContent).toContain("新员工首次用公司账号登录需要打开开放注册");
+    expect(container.textContent).toContain("首次登录新员工需开启「开放注册」");
 
     const issuerInput = container.querySelector<HTMLInputElement>(
       'input[placeholder="https://sso.company.cn"]',
@@ -784,7 +784,7 @@ describe("P3 后台用户端设置与导航收敛", () => {
       </MemoryRouter>,
     );
     await settle();
-    expect(container.textContent).toContain("用户端暂不展示技能中心");
+    expect(container.textContent).toContain("用户端不会展示技能中心");
     expect(
       container.querySelector(`a[href="/agent-definitions/${legalDefinition.id}"]`),
     ).not.toBeNull();

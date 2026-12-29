@@ -219,7 +219,7 @@ describe("HTTP 工具管理页面", () => {
     await click("试一次");
     expect(root.textContent).toContain("请求成功 · 142 毫秒");
     expect(root.textContent).toContain("运输中");
-    expect(root.textContent).toContain("接口返回的内容会交给 Agent，请不要让接口返回密钥。");
+    expect(root.textContent).toContain("响应内容会交给 Agent，勿返回密钥。");
 
     fetcher
       .mockResolvedValueOnce(ok(publishedBatch))

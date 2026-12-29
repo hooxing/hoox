@@ -44,10 +44,10 @@ const defaultControlApi = new AdminControlApi();
 const controlHeadings = (t: AdminTranslate = zh) =>
   ({
     operations: [t("navOperations"), undefined],
-    users: [t("navUsers"), t("usersSubtitle")],
-    memory: [t("navMemory"), t("memorySubtitle")],
-    settings: [t("navRunSettings"), t("runSettingsSubtitle")],
-    audits: [t("navAuditLog"), t("auditSubtitle")],
+    users: [t("navUsers"), undefined],
+    memory: [t("navMemory"), undefined],
+    settings: [t("navRunSettings"), undefined],
+    audits: [t("navAuditLog"), undefined],
     identity: [t("identityAndSignIn"), t("identitySubtitle")],
   }) as const;
 
@@ -328,9 +328,7 @@ function MemoryProviderWorkspace({
             <input name="enabled" type="checkbox" defaultChecked={enabled} />
             {t("turnOnLongTermMemory")}
           </label>
-          <p className="wide boundary-note">
-            {ready ? t("keyConfiguredKeepHint") : t("mem0EnableHint")}
-          </p>
+          {ready && <p className="wide boundary-note">{t("keyConfiguredKeepHint")}</p>}
           <label className="wide">
             Mem0 API Key
             <input
@@ -341,7 +339,6 @@ function MemoryProviderWorkspace({
               onChange={() => setValidationError("")}
               placeholder={ready ? t("leaveBlankKeepKey") : t("enterMem0Key")}
             />
-            <small>{t("keyStoredEncrypted")}</small>
           </label>
           {validationError && (
             <p role="alert" className="wide">
@@ -440,9 +437,8 @@ function RuntimeToolSelection({
         </div>
       </div>
       <p id="runtime-tools-description" className="runtime-tool-description">
-        {t("toolListSharedNote")}
+        {t("toolSelectionNotIsolation")}
       </p>
-      <p className="runtime-tool-description">{t("toolSelectionNotIsolation")}</p>
       <div className="runtime-tool-groups" aria-describedby="runtime-tools-description">
         {runtimeToolGroups(t).map((group) => (
           <fieldset key={group} className="runtime-tool-group">
@@ -540,13 +536,11 @@ function RuntimeSettingsWorkspace({
           <select
             id="runtime-tool-calling-mode"
             name="toolCallingMode"
-            aria-describedby="runtime-tool-calling-mode-description"
             defaultValue={configuration?.toolCallingMode ?? "native"}
           >
             <option value="native">{t("nativeMode")}</option>
             <option value="ptc">{t("ptcModeExperimental")}</option>
           </select>
-          <p id="runtime-tool-calling-mode-description">{t("toolModeFixedNote")}</p>
 
           <div className="form-grid">
             {runtimeSettingFields(t)

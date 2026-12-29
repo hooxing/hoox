@@ -72,7 +72,7 @@ describe("HTTP 工具表单", () => {
     if (!nested) throw new Error("缺少内层参数");
     enter(field(nested, "参数名"), "amount");
     select(field(nested, "类型"), "integer");
-    enter(field(nested, "参数说明"), "申请金额");
+    enter(field(nested, "说明"), "申请金额");
     act(() => button(root, "保存草稿").click());
     await settle();
     const settings = save.mock.calls[0]?.[0];

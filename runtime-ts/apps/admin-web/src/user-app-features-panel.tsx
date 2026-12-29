@@ -5,7 +5,6 @@ import {
   AppstoreOutlined,
   ArrowRightOutlined,
   CalendarOutlined,
-  CheckCircleOutlined,
   CloudOutlined,
   ControlOutlined,
   ExclamationCircleOutlined,
@@ -32,35 +31,30 @@ const SECONDARY_FEATURES = (
   readonly key: Exclude<keyof UserAppFeatures, "teams">;
   readonly title: string;
   readonly icon: ReactNode;
-  readonly onDescription: string;
   readonly offDescription: string;
 }[] => [
   {
     key: "personalization",
     title: t(USER_APP_FEATURE_LABELS.personalization),
     icon: <ControlOutlined />,
-    onDescription: t("personalizationOn"),
     offDescription: t("personalizationOff"),
   },
   {
     key: "cloudDrive",
     title: t(USER_APP_FEATURE_LABELS.cloudDrive),
     icon: <CloudOutlined />,
-    onDescription: t("driveOn"),
     offDescription: t("driveOff"),
   },
   {
     key: "scheduledTasks",
     title: t(USER_APP_FEATURE_LABELS.scheduledTasks),
     icon: <CalendarOutlined />,
-    onDescription: t("scheduledTasksOn"),
     offDescription: t("scheduledTasksOff"),
   },
   {
     key: "skillCenter",
     title: t(USER_APP_FEATURE_LABELS.skillCenter),
     icon: <AppstoreOutlined />,
-    onDescription: t("skillsCenterOn"),
     offDescription: t("skillsCenterOff"),
   },
 ];
@@ -314,7 +308,7 @@ export function UserAppFeaturesPanel({
                   <strong>{t(USER_APP_FEATURE_LABELS.teams)}</strong>
                   <Tag>{features.teams ? t("statusOn") : t("statusOff")}</Tag>
                 </div>
-                <p>{features.teams ? t("teamsOn") : t("teamsOff")}</p>
+                {!features.teams && <p>{t("teamsOff")}</p>}
               </div>
             </div>
             <button
@@ -332,26 +326,18 @@ export function UserAppFeaturesPanel({
 
           {features.teams && (
             <section className="user-app-team-subpanel" aria-label={t("teamSettings")}>
-              {!isDegraded &&
-                (!settings.mail.configured ? (
-                  <div className="user-app-mail-callout is-warning" role="status">
-                    <ExclamationCircleOutlined className="user-app-mail-callout-icon" />
-                    <div className="user-app-mail-callout-copy">
-                      <strong>{t("emailInviteNeedsSender")}</strong>
-                    </div>
-                    <Button size="small" onClick={onGoToMailSettings}>
-                      {t("goConfigureSender")}
-                      <ArrowRightOutlined />
-                    </Button>
+              {!isDegraded && !settings.mail.configured && (
+                <div className="user-app-mail-callout is-warning" role="status">
+                  <ExclamationCircleOutlined className="user-app-mail-callout-icon" />
+                  <div className="user-app-mail-callout-copy">
+                    <strong>{t("emailInviteNeedsSender")}</strong>
                   </div>
-                ) : (
-                  <div className="user-app-mail-callout is-ready" role="status">
-                    <CheckCircleOutlined className="user-app-mail-callout-icon" />
-                    <div className="user-app-mail-callout-copy">
-                      <strong>{t("senderReady")}</strong>
-                    </div>
-                  </div>
-                ))}
+                  <Button size="small" onClick={onGoToMailSettings}>
+                    {t("goConfigureSender")}
+                    <ArrowRightOutlined />
+                  </Button>
+                </div>
+              )}
 
               <details>
                 <summary>{t("teamCreationAndLimits")}</summary>
@@ -369,7 +355,6 @@ export function UserAppFeaturesPanel({
                         <strong>{t("allUsersCanCreate")}</strong>
                         <Tag>{t("default")}</Tag>
                       </div>
-                      <p>{t("allUsersCanCreateHint")}</p>
                     </button>
                     <button
                       type="button"
@@ -393,7 +378,6 @@ export function UserAppFeaturesPanel({
                     >
                       <div className="user-app-creator-picker-head">
                         <strong>{t("teamCreatorsSelected", creatorUserIds.length)}</strong>
-                        <span className="user-app-muted">{t("unselectedNoCreate")}</span>
                       </div>
 
                       <section className="user-app-chip-wrap" aria-label={t("selectedCreatorList")}>
@@ -548,7 +532,7 @@ export function UserAppFeaturesPanel({
                       <strong>{item.title}</strong>
                       <Tag>{isOn ? t("statusOn") : t("statusOff")}</Tag>
                     </div>
-                    <p>{isOn ? item.onDescription : item.offDescription}</p>
+                    {!isOn && <p>{item.offDescription}</p>}
                   </div>
                 </div>
                 <button

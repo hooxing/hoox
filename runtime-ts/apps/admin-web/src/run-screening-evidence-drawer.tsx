@@ -346,9 +346,11 @@ export function RunScreeningEvidenceDrawer({
                 )}
               </div>
 
-              <p className="screening-verdict-reason">
-                {screeningReasonTextLocalized(screening, t)}
-              </p>
+              {screeningReasonTextLocalized(screening, t) && (
+                <p className="screening-verdict-reason">
+                  {screeningReasonTextLocalized(screening, t)}
+                </p>
+              )}
               {screening.providerError && (
                 <p className="screening-form-hint">
                   {t("screeningProviderHttpStatus", screening.providerError.httpStatus)}
@@ -425,10 +427,7 @@ export function RunScreeningEvidenceDrawer({
           )}
           <section className="screening-review-card" hidden={snapshot !== undefined}>
             <div className="screening-auto-row">
-              <div>
-                <strong>{t("screeningReviewHeading")}</strong>
-                <p className="screening-form-hint">{t("screeningReviewHint")}</p>
-              </div>
+              <strong>{t("screeningReviewHeading")}</strong>
               <Button
                 size="small"
                 loading={savingReview}
@@ -490,14 +489,20 @@ export function RunScreeningEvidenceDrawer({
 
           <section className="screening-drawer-stack">
             <strong>{t("screeningTraceSectionTitle")}</strong>
-            {run?.userInput && (
-              <article className="screening-trace-item">
-                <div className="screening-trace-item-head">
-                  <strong>{t("question")}</strong>
-                </div>
-                <p className="screening-verdict-reason">{run.userInput}</p>
-              </article>
-            )}
+            {run?.userInput &&
+              !(
+                timelineRecords[0] &&
+                (timelineRecords[0].kind === "user" ||
+                  timelineRecords[0].detail?.text === run.userInput ||
+                  timelineRecords[0].summary === run.userInput)
+              ) && (
+                <article className="screening-trace-item">
+                  <div className="screening-trace-item-head">
+                    <strong>{t("question")}</strong>
+                  </div>
+                  <p className="screening-verdict-reason">{run.userInput}</p>
+                </article>
+              )}
             {timelineRecords.length === 0 ? (
               <p className="screening-form-hint">{t("screeningTraceEmpty")}</p>
             ) : (

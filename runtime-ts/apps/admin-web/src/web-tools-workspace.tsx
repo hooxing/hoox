@@ -21,7 +21,6 @@ import {
 import {
   formatWebProviderKeyOptionStatus,
   formatWebTestErrorBadge,
-  formatWebToolsActiveSummary,
   validateDefaultResultCount,
   validateWebApiKeyInput,
   WEB_API_KEY_MAX_LENGTH,
@@ -96,12 +95,11 @@ function providerWillHaveKey(
 }
 
 function formatProviderRouteHint(
-  role: WebToolOperation,
   provider: WebProvider,
   savedConfigured: boolean,
   keyDraft: ProviderKeyDraft,
   t: AdminTranslate = zh,
-): string {
+): string | undefined {
   const name = webProviderDisplayName(provider, t);
   if (keyDraft.clearing) {
     return t("keyMarkedClearedBlocked", name);
@@ -110,7 +108,7 @@ function formatProviderRouteHint(
     return savedConfigured ? t("keyWillBeReplaced", name) : t("keyEnteredWillEnable", name);
   }
   if (savedConfigured) {
-    return role === "search" ? t("searchToolWith", name) : t("fetchToolWith", name);
+    return undefined;
   }
   return t("keyRequiredToEnable", name);
 }
@@ -433,6 +431,13 @@ export function WebToolsWorkspace({
     nextSearch: WebProvider | null,
     nextFetch: WebFetchProvider | null,
   ) => {
+    const isEnabledRouteError = (provider: WebProvider, message: string): boolean => {
+      const name = webProviderDisplayName(provider, t);
+      return (
+        message === t("keyRequiredWhileEnabled") ||
+        message === t("keyCannotClearWhileEnabled", name)
+      );
+    };
     setErrors((current) => {
       let changed = false;
       const next: Record<string, string> = {};
@@ -440,7 +445,7 @@ export function WebToolsWorkspace({
         const provider = k.startsWith("apiKey:") ? (k.slice(7) as WebProvider) : undefined;
         if (
           provider !== undefined &&
-          v.startsWith(t("whenEnabled")) &&
+          isEnabledRouteError(provider, v) &&
           provider !== nextSearch &&
           provider !== nextFetch
         ) {
@@ -733,7 +738,6 @@ export function WebToolsWorkspace({
       <div className="admin-page agent-page-wide workspace-page wt-stage" ref={stageRef}>
         <WorkspacePageHead
           title={t("webTools")}
-          description={t("webToolsSubtitle")}
           actions={
             <>
               {" "}
@@ -847,27 +851,9 @@ export function WebToolsWorkspace({
                     <div className="wt-master-copy">
                       <div className="mc-provider-title-row">
                         <h2>{t("platformWebTools")}</h2>
-                        <span className="admin-pill admin-pill-muted">
-                          {draft.enabled ? t("enabled") : t("statusOff")}
-                        </span>
                         {isDirty && <span className="mc-tag mc-tag-warning">{t("unsaved")}</span>}
                       </div>
-                      <p className="wt-master-desc">
-                        {draft.enabled
-                          ? t(
-                              "currentRoute",
-                              formatWebToolsActiveSummary(
-                                {
-                                  ...serverConfig,
-                                  enabled: draft.enabled,
-                                  searchProvider: draft.searchProvider,
-                                  fetchProvider: draft.fetchProvider,
-                                },
-                                t,
-                              ),
-                            )
-                          : t("webToolsOffNote")}
-                      </p>
+                      {!draft.enabled && <p className="wt-master-desc">{t("webToolsOffNote")}</p>}
                     </div>
                   </div>
                   <label className="wt-switch-control">
@@ -889,7 +875,18 @@ export function WebToolsWorkspace({
                             setErrors((current) => {
                               const next: Record<string, string> = {};
                               for (const [k, v] of Object.entries(current)) {
-                                if (!v.startsWith(t("whenEnabled"))) next[k] = v;
+                                const provider = k.startsWith("apiKey:")
+                                  ? (k.slice(7) as WebProvider)
+                                  : undefined;
+                                const isRouteError =
+                                  provider !== undefined &&
+                                  (v === t("keyRequiredWhileEnabled") ||
+                                    v ===
+                                      t(
+                                        "keyCannotClearWhileEnabled",
+                                        webProviderDisplayName(provider, t),
+                                      ));
+                                if (!isRouteError) next[k] = v;
                               }
                               return next;
                             });
@@ -941,25 +938,30 @@ export function WebToolsWorkspace({
                         );
                       })}
                     </select>
-                    <p
-                      className={`mc-field-hint${
-                        draft.enabled &&
-                        draft.searchProvider !== null &&
-                        !providerWillHaveKey(serverConfig, draft, draft.searchProvider)
-                          ? " is-warning"
-                          : ""
-                      }`}
-                    >
-                      {draft.searchProvider === null
-                        ? t("noSearchProviderNote")
-                        : formatProviderRouteHint(
-                            "search",
-                            draft.searchProvider,
-                            serverConfig.configuredProviders[draft.searchProvider],
-                            draft.keys[draft.searchProvider],
-                            t,
-                          )}
-                    </p>
+                    {(() => {
+                      const searchHint =
+                        draft.searchProvider === null
+                          ? t("noSearchProviderNote")
+                          : formatProviderRouteHint(
+                              draft.searchProvider,
+                              serverConfig.configuredProviders[draft.searchProvider],
+                              draft.keys[draft.searchProvider],
+                              t,
+                            );
+                      return searchHint ? (
+                        <p
+                          className={`mc-field-hint${
+                            draft.enabled &&
+                            draft.searchProvider !== null &&
+                            !providerWillHaveKey(serverConfig, draft, draft.searchProvider)
+                              ? " is-warning"
+                              : ""
+                          }`}
+                        >
+                          {searchHint}
+                        </p>
+                      ) : null;
+                    })()}
                   </div>
 
                   <div className="mc-field">
@@ -999,25 +1001,30 @@ export function WebToolsWorkspace({
                         );
                       })}
                     </select>
-                    <p
-                      className={`mc-field-hint${
-                        draft.enabled &&
-                        draft.fetchProvider !== null &&
-                        !providerWillHaveKey(serverConfig, draft, draft.fetchProvider)
-                          ? " is-warning"
-                          : ""
-                      }`}
-                    >
-                      {draft.fetchProvider === null
-                        ? t("builtinFetchHint")
-                        : formatProviderRouteHint(
-                            "fetch",
-                            draft.fetchProvider,
-                            serverConfig.configuredProviders[draft.fetchProvider],
-                            draft.keys[draft.fetchProvider],
-                            t,
-                          )}
-                    </p>
+                    {(() => {
+                      const fetchHint =
+                        draft.fetchProvider === null
+                          ? t("builtinFetchHint")
+                          : formatProviderRouteHint(
+                              draft.fetchProvider,
+                              serverConfig.configuredProviders[draft.fetchProvider],
+                              draft.keys[draft.fetchProvider],
+                              t,
+                            );
+                      return fetchHint ? (
+                        <p
+                          className={`mc-field-hint${
+                            draft.enabled &&
+                            draft.fetchProvider !== null &&
+                            !providerWillHaveKey(serverConfig, draft, draft.fetchProvider)
+                              ? " is-warning"
+                              : ""
+                          }`}
+                        >
+                          {fetchHint}
+                        </p>
+                      ) : null;
+                    })()}
                   </div>
                 </div>
 
@@ -1081,13 +1088,11 @@ export function WebToolsWorkspace({
                         })}
                       </div>
                     </div>
-                    {errors.defaultResultCount ? (
+                    {errors.defaultResultCount && (
                       <FieldError
                         id="wt-defaultResultCount-err"
                         message={errors.defaultResultCount}
                       />
-                    ) : (
-                      <p className="mc-field-hint">{t("defaultResultsNote")}</p>
                     )}
                   </div>
                 </div>
@@ -1096,10 +1101,7 @@ export function WebToolsWorkspace({
 
             {/* 区块标题：供应商连接 */}
             <div className="wt-section-heading">
-              <div>
-                <h2 className="admin-section-title">{t("providerConnection")}</h2>
-                <p>{t("keyEncryptedVerifyFirst")}</p>
-              </div>
+              <h2 className="admin-section-title">{t("providerConnection")}</h2>
             </div>
 
             <div className="mc-provider-stack">
@@ -1143,7 +1145,7 @@ export function WebToolsWorkspace({
                       ? t("keyToBeReplaced")
                       : t("keyToBeSaved")
                     : savedConfigured
-                      ? t("savedEncrypted")
+                      ? undefined
                       : t("noKeyConfigured");
 
                 return (
@@ -1171,18 +1173,23 @@ export function WebToolsWorkspace({
                                   : t("searchOnly")}
                               </span>
                             </div>
-                            <span className="mc-provider-subline">{provider.summary}</span>
                           </div>
                         </div>
 
-                        <span className="mc-key-summary wt-provider-status-pill">
-                          <span
-                            className={`mc-status-dot${
-                              keyDraft.clearing ? " is-error" : willBeConfigured ? "" : " is-muted"
-                            }`}
-                          />
-                          <span>{keyStateLabel}</span>
-                        </span>
+                        {keyStateLabel && (
+                          <span className="mc-key-summary wt-provider-status-pill">
+                            <span
+                              className={`mc-status-dot${
+                                keyDraft.clearing
+                                  ? " is-error"
+                                  : willBeConfigured
+                                    ? ""
+                                    : " is-muted"
+                              }`}
+                            />
+                            <span>{keyStateLabel}</span>
+                          </span>
+                        )}
                       </div>
 
                       {/* 密钥输入或已加密保存行 */}
@@ -1190,9 +1197,6 @@ export function WebToolsWorkspace({
                         <div className="mc-field">
                           <div className="mc-field-label">
                             <span>API Key</span>
-                            <span className="mc-field-label-sub">
-                              {t("storedEncryptedNotShown")}
-                            </span>
                           </div>
                           <div className="mc-secret-masked-row">
                             <span className="mc-secret-masked-value">
@@ -1375,10 +1379,8 @@ export function WebToolsWorkspace({
                               {keyDraft.showKey ? <EyeOffIcon /> : <EyeIcon />}
                             </button>
                           </div>
-                          {fieldErr ? (
+                          {fieldErr && (
                             <FieldError id={`wt-${provider.id}-key-err`} message={fieldErr} />
-                          ) : (
-                            <p className="mc-field-hint">{t("keyEncryptedNote")}</p>
                           )}
                         </div>
                       )}
@@ -1409,15 +1411,13 @@ export function WebToolsWorkspace({
                             </button>
                           )}
                         </div>
-                        <span className="mc-field-hint">
-                          {keyDraft.clearing
-                            ? t("keyMarkedClearedNoTest")
-                            : keyDraft.input.trim() !== ""
-                              ? t("testsCurrentInputKey")
-                              : savedConfigured
-                                ? t("testWithSavedKey")
-                                : t("enterKeyToTest")}
-                        </span>
+                        {(keyDraft.clearing || keyDraft.input.trim() !== "") && (
+                          <span className="mc-field-hint">
+                            {keyDraft.clearing
+                              ? t("keyMarkedClearedNoTest")
+                              : t("testsCurrentInputKey")}
+                          </span>
+                        )}
                       </div>
 
                       {visibleTestResults.length > 0 && (

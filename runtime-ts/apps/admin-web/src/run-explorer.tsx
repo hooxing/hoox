@@ -1,7 +1,6 @@
 import {
   ApartmentOutlined,
   CopyOutlined,
-  InfoCircleOutlined,
   LoadingOutlined,
   MessageOutlined,
   ToolOutlined,
@@ -9,13 +8,15 @@ import {
 import { AssistantMarkdown } from "@hoox/chat-ui/markdown";
 import type { RunScreeningDetail, RunScreeningLabel } from "@hoox/protocol";
 import { projectInternalTrajectory } from "@hoox/trajectory";
-import { Alert, Button, Checkbox, Select, Space, Tooltip } from "antd";
+import { Alert, Button, Checkbox, Select, Space } from "antd";
 import {
   createContext,
   type FormEvent,
   useCallback,
   useContext,
   useEffect,
+  useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -546,7 +547,7 @@ function extractRunError(
 
   if (isErroredRun) {
     return {
-      message: t("executionErrorExpand"),
+      message: "",
     };
   }
 
@@ -663,11 +664,6 @@ function RunRow({
               </button>
               {screening.label && (
                 <span className="screening-sub-tag">{screeningSubLabel(screening.label, t)}</span>
-              )}
-              {formatScreeningConfidence(screening) && (
-                <span className="screening-conf">
-                  {t("screeningCategoryConfidence", formatScreeningConfidence(screening) ?? "")}
-                </span>
               )}
             </div>
           ) : screening ? (
@@ -1173,13 +1169,6 @@ export function RunExplorerList({
     >
       <WorkspacePageHead
         title={t("navRuns")}
-        description={
-          page === undefined
-            ? busy
-              ? t("loadingRuns")
-              : undefined
-            : t("recordsShownHint", page.items.length)
-        }
         actions={
           <Space wrap>
             <Button disabled={busy} onClick={() => void load(filters, false)}>
@@ -1570,10 +1559,9 @@ export function RunExplorerList({
           </div>
         )}
 
-        {page !== undefined && (filters.origin === undefined || page.archivedHidden) && (
+        {page !== undefined && filters.origin === undefined && (
           <p className="screening-form-hint run-scope-hint" role="status">
-            {filters.origin === undefined && <span>{t("formalRunsOnlyHint")}</span>}
-            {page.archivedHidden && <span>{t("archivedRunsHiddenHint")}</span>}
+            <span>{t("formalRunsOnlyHint")}</span>
           </p>
         )}
 
@@ -1604,26 +1592,8 @@ export function RunExplorerList({
                     <th>{t("status")}</th>
                     <th>{t("createdAt")}</th>
                     <th>{t("duration")}</th>
-                    <th>
-                      {t("tokensTotalInOut", " ")}
-                      <Tooltip title={t("totalInputExplain")}>
-                        <button type="button" className="run-info" aria-label={t("tokenStatsInfo")}>
-                          <InfoCircleOutlined />
-                        </button>
-                      </Tooltip>
-                    </th>
-                    <th>
-                      {t("actionsWithSuffix", " ")}
-                      <Tooltip title={t("rowClickHint")}>
-                        <button
-                          type="button"
-                          className="run-info"
-                          aria-label={t("howToViewDetails")}
-                        >
-                          <InfoCircleOutlined />
-                        </button>
-                      </Tooltip>
-                    </th>
+                    <th>{t("tokensTotalInOut")}</th>
+                    <th>{t("actions")}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -1901,6 +1871,8 @@ export function RunExplorerDetail({
   readonly live?: boolean;
 }) {
   const { t } = useAdminCopy();
+  const titleId = useId();
+  const [titleTruncated, setTitleTruncated] = useState(false);
   const [moreTarget, setMoreTarget] = useState<HTMLElement | null>(null);
   const [attemptId, setAttemptId] = useState<string>();
   const [detail, setDetail] = useState<RunDetailDto>();
@@ -1949,6 +1921,39 @@ export function RunExplorerDetail({
   }, [api, tenantId, runId, attemptId, live, reload]);
 
   const run = detail?.run;
+  const headingText = run?.userInput || run?.threadTitle || t("runDetails");
+
+  useLayoutEffect(() => {
+    if (live || !detail?.contentAccess || !run?.userInput) {
+      setTitleTruncated(false);
+      return;
+    }
+    const check = () => {
+      const el = document.getElementById(titleId);
+      if (!el) {
+        setTitleTruncated(false);
+        return;
+      }
+      if (el.clientHeight === 0 && el.clientWidth === 0) {
+        setTitleTruncated(
+          run.userInput !== undefined &&
+            (run.userInput.includes("\n") || run.userInput.length > 120),
+        );
+        return;
+      }
+      setTitleTruncated(
+        el.scrollHeight > el.clientHeight + 1 ||
+          el.scrollWidth > el.clientWidth + 1 ||
+          run.userInput !== headingText,
+      );
+    };
+    check();
+    const el = document.getElementById(titleId);
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(check);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [detail?.contentAccess, headingText, live, run?.userInput, titleId]);
 
   // 若后端暂未直出 agentRevisionNumber，前端优雅降级通过 listAgentRevisions 回查版本可读名称。
   useEffect(() => {
@@ -2017,7 +2022,8 @@ export function RunExplorerDetail({
     >
       {!live && (
         <WorkspacePageHead
-          title={run?.userInput || run?.threadTitle || t("runDetails")}
+          titleId={titleId}
+          title={headingText}
           description={
             <span className="run-detail-subline">
               {run && (
@@ -2170,9 +2176,11 @@ export function RunExplorerDetail({
                 )}
               </Space>
             </div>
-            <p className="screening-verdict-reason">
-              {screeningReasonTextLocalized(run.screening, t)}
-            </p>
+            {screeningReasonTextLocalized(run.screening, t) && (
+              <p className="screening-verdict-reason">
+                {screeningReasonTextLocalized(run.screening, t)}
+              </p>
+            )}
             {run.screening.candidates && run.screening.candidates.length > 0 && (
               <div className="screening-candidates">
                 <span>{t("screeningCandidatesLabel")}</span>
@@ -2260,11 +2268,13 @@ export function RunExplorerDetail({
                     </>
                   )}
                 </div>
-                <div className="run-error-summary-message">
-                  {extractedError.code === undefined && t !== zh
-                    ? t("trajectoryUnknownError")
-                    : operationDetail(extractedError.message, extractedError.code, t)}
-                </div>
+                {extractedError.message && (
+                  <div className="run-error-summary-message">
+                    {extractedError.code === undefined && t !== zh
+                      ? t("trajectoryUnknownError")
+                      : operationDetail(extractedError.message, extractedError.code, t)}
+                  </div>
+                )}
                 {modelFailure !== undefined && (
                   <div className="run-error-summary-message">{modelFailure}</div>
                 )}
@@ -2327,7 +2337,7 @@ export function RunExplorerDetail({
               ))}
             </section>
           ))}
-        {detail?.contentAccess && run?.userInput && (
+        {detail?.contentAccess && run?.userInput && (live || titleTruncated) && (
           <section className="run-question-full">
             <h3>{t("question")}</h3>
             <p>{run.userInput}</p>

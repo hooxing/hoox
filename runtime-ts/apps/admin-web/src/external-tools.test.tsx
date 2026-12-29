@@ -172,7 +172,7 @@ describe("后台外部工具", () => {
     act(() => root.querySelector("summary")?.click());
     expect(root.textContent).toContain("tool_v1");
     await click("撤销批次");
-    expect(root.textContent).toContain("引用这些版本的 Agent 草稿必须移除引用才能保存或发布");
+    expect(root.textContent).toContain("撤销后不可再选用，已引用的 Agent 需移除后才能保存或发布");
     fill("撤销原因", "已下线");
     const revoked = { ...batch, revoked: true, revocationReason: "已下线" };
     fetcher

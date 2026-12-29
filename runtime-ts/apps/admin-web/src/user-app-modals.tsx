@@ -53,20 +53,7 @@ export function RebindUserAppModal({
             </span>
           }
         />
-        <ul className="user-app-impact-list">
-          <li>
-            <strong>{t("allConversationsFollowNew")}</strong>
-            {t("switchRepliesNote", targetAgentName)}
-          </li>
-          <li>
-            <strong>{t("chatHistoryKept")}</strong>
-            {t("historyHandedOver")}
-          </li>
-          <li>
-            <strong>{t("oldRunStateDiscardedLabel")}</strong>
-            {t("oldRunStateDiscarded")}
-          </li>
-        </ul>
+        <p>{t("switchRepliesNote", targetAgentName)}</p>
         {error && <Alert type="error" showIcon title={error} />}
       </div>
     </Modal>
@@ -75,14 +62,13 @@ export function RebindUserAppModal({
 
 export function DisableUserAppModal({
   open,
-  currentAgentName,
   confirmLoading,
   error,
   onConfirm,
   onCancel,
 }: {
   readonly open: boolean;
-  readonly currentAgentName: string;
+  readonly currentAgentName?: string;
   readonly confirmLoading: boolean;
   readonly error?: string | undefined;
   readonly onConfirm: () => void;
@@ -104,33 +90,7 @@ export function DisableUserAppModal({
       }}
     >
       <div className="user-app-modal-body">
-        <Alert
-          type="warning"
-          showIcon
-          title={t("closeUserAppConsequence")}
-          description={t("closeUserAppUseCase")}
-        />
-        <ul className="user-app-impact-list">
-          <li>
-            <strong>{t("userAppAndHomeUnreachable")}</strong>
-            <code>/app</code>
-            {t("closeAndRootPathMid")}
-            <code>/</code>
-            {t("closeAndRootPathEnd")}
-          </li>
-          <li>
-            <strong>{t("adminAndApiUnaffected")}</strong>
-            {t("adminConsolePathPrefix")}
-            <code>/admin</code>
-            {t("adminConsolePathMid")}
-            <code>/v1/threads</code>
-            {t("adminConsolePathEnd")}
-          </li>
-          <li>
-            <strong>{t("configAndHistoryKept")}</strong>
-            {t("configPreserved", currentAgentName)}
-          </li>
-        </ul>
+        <Alert type="warning" showIcon title={t("closeUserAppConsequence")} />
         {error && <Alert type="error" showIcon title={error} />}
       </div>
     </Modal>

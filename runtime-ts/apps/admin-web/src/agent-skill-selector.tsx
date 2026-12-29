@@ -106,7 +106,6 @@ export function AgentSkillSelector({
         <div className="agent-skill-pane">
           <div className="agent-skill-pane-head">
             <span>{t("selectedSkillsCount", value.length)}</span>
-            <span className="agent-skill-pane-sub">{t("pinnedExactVersion")}</span>
           </div>
           {value.length === 0 ? (
             <div className="agent-skill-empty">

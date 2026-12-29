@@ -88,11 +88,7 @@ export function ExternalToolsPage({
   );
   return (
     <div className="admin-page agent-page-wide workspace-page external-page">
-      <WorkspacePageHead
-        title={t("navExternalTools")}
-        description={t("externalToolsSubtitle")}
-        actions={empty ? undefined : createDraft}
-      />
+      <WorkspacePageHead title={t("navExternalTools")} actions={empty ? undefined : createDraft} />
       {empty ? (
         <Card title={t("noMcpServers")}>{createDraft}</Card>
       ) : (
@@ -180,7 +176,7 @@ function DraftPanel({
         title={draft.displayName}
         description={
           <>
-            {t("draftRevisionLabel", draft.serverName, draft.generation)}
+            {draft.serverName}
             {draft.credentialConfigured && <div>{t("httpMcpContent")}</div>}
           </>
         }
@@ -361,14 +357,10 @@ function BatchPanel({
       <summary>
         <strong>{batch.displayName}</strong>
         {t("toolCountSuffix", batch.tools.length, " ")}
-        <Tag color={batch.revoked ? "error" : "default"}>
-          {batch.revoked ? t("revoked") : t("published")}
-        </Tag>
+        {batch.revoked && <Tag color="error">{t("revoked")}</Tag>}
       </summary>
       <div className="agent-fields">
-        <Typography.Text type="secondary">
-          {t("draftRevisionLabel", batch.endpoint, batch.draftGeneration)}
-        </Typography.Text>
+        <Typography.Text type="secondary">{batch.endpoint}</Typography.Text>
         <ul className="agent-row-list">
           {batch.tools.map((tool) => (
             <li className="agent-row" key={tool.toolVersionId}>
@@ -379,7 +371,6 @@ function BatchPanel({
                   {t("versionIdRemoteName", tool.toolVersionId)}
                   {tool.remoteToolName ?? "—"}
                 </small>
-                <small>{t("schemaSummary", tool.inputSchemaDigest)}</small>
               </div>
             </li>
           ))}

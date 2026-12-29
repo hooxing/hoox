@@ -201,7 +201,7 @@ describe("CI 工作流效率契约", () => {
     expect(pg.match(/pnpm --filter .* build/gu)).toHaveLength(1);
     expect(pg).toContain("shard: [foundation, core-remaining]");
 
-    const browser = ciJob("browser-file-preview");
+    const browser = ciJob("browser", ".github/workflows/ci-browser-shard.yml");
     expect(browser.match(/pnpm --filter .* build/gu)).toHaveLength(1);
 
     const nightly = ciJob("blob-lifecycle", ".github/workflows/nightly-integration.yml");
@@ -216,9 +216,40 @@ describe("CI 工作流效率契约", () => {
       "if: $" + "{{ needs.path-gates.outputs.quickstart == 'true' }}",
     );
     expect(ciJob("process-portability")).toContain("os: [ubuntu-latest, windows-latest]");
-    expect(ciJob("browser-file-preview")).toContain(
-      "if: $" + "{{ needs.path-gates.outputs.browser == 'true' }}",
+    for (const suite of ["web", "admin"]) {
+      for (const shard of [1, 2]) {
+        const job = ciJob(`browser-${suite}-${shard}`);
+        expect(job).toContain("needs: [path-gates]");
+        expect(job).toContain("if: needs.path-gates.outputs.browser == 'true'");
+        expect(job).toContain("uses: ./.github/workflows/ci-browser-shard.yml");
+        expect(job).toContain(`suite: ${suite === "web" ? "web" : "admin-web"}`);
+        expect(job).toContain(`shard: ${shard}`);
+      }
+    }
+  });
+
+  it("浏览器汇总保留检查名，任一预期分片失败、取消、跳过或缺少结果时失败", () => {
+    const gate = ciJob("browser-file-preview");
+    expect(gate).toContain("name: Chromium 文件预览浏览器测试");
+    expect(gate).toContain(
+      "needs: [path-gates, browser-web-1, browser-web-2, browser-admin-1, browser-admin-2]",
     );
+    expect(gate).toContain(
+      "always() && (needs.path-gates.result != 'success' || needs.path-gates.outputs.browser != 'false')",
+    );
+    const shardResults = {
+      WEB_1_RESULT: "browser-web-1",
+      WEB_2_RESULT: "browser-web-2",
+      ADMIN_1_RESULT: "browser-admin-1",
+      ADMIN_2_RESULT: "browser-admin-2",
+    };
+    expect(gate).not.toContain("continue-on-error:");
+    expect(gate).toContain('test "$PATH_GATES_RESULT" = success');
+    expect(gate).toContain('test "$BROWSER_SHOULD_RUN" = true');
+    for (const [key, job] of Object.entries(shardResults)) {
+      expect(gate).toContain(`${key}: \${{ needs.${job}.result }}`);
+      expect(gate).toContain(`test "$${key}" = success`);
+    }
   });
 
   it("main push 的 CI 与 Demo 独立于 macOS runner，PR 和定时冷启动复用同一测试", () => {
@@ -292,7 +323,7 @@ describe("CI 工作流效率契约", () => {
   });
 
   it("浏览器镜像与 Playwright 版本一致，构建工作区依赖后运行两套浏览器测试", () => {
-    const job = ciJob("browser-file-preview");
+    const job = ciJob("browser", ".github/workflows/ci-browser-shard.yml");
     const manifest = JSON.parse(source("package.json")) as {
       devDependencies: Record<string, string>;
     };
@@ -300,11 +331,12 @@ describe("CI 工作流效率契约", () => {
       /image: mcr\.microsoft\.com\/playwright:v([\d.]+)-noble@sha256:[a-f0-9]{64}$/mu,
     );
     expect(image?.[1]).toBe(manifest.devDependencies["@playwright/test"]);
-    const buildCommand = 'pnpm --filter "@hoox/web^..." --filter "@hoox/admin-web^..." build';
+    const buildCommand = 'pnpm --filter "@hoox/$BROWSER_SUITE^..." build';
     expect(job).toContain(buildCommand);
+    expect(job).toContain("BROWSER_SHARD: $" + "{{ inputs.shard }}/2");
     for (const command of [
-      'run: xvfb-run --auto-servernum --server-args="-screen 0 1600x1200x24" pnpm test:web:file-preview',
-      "run: pnpm test:admin-web:browser",
+      'xvfb-run --auto-servernum --server-args="-screen 0 1600x1200x24" pnpm test:web:file-preview --shard="$BROWSER_SHARD"',
+      'pnpm test:admin-web:browser --fully-parallel --shard="$BROWSER_SHARD"',
     ]) {
       expect(job.indexOf(command)).toBeGreaterThan(job.indexOf(buildCommand));
       expect(job.lastIndexOf(command)).toBe(job.indexOf(command));

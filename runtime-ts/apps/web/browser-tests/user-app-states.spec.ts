@@ -59,7 +59,7 @@ async function mockWorkspace(
   page: Page,
   options: {
     readonly status: "running" | "succeeded" | "cancelled";
-    readonly delayStream?: boolean;
+    readonly leaveStreamPending?: boolean;
   },
 ) {
   const state = {
@@ -201,7 +201,8 @@ async function mockWorkspace(
     };
     if (pathname in fixed) return data(fixed[pathname]);
     if (pathname === `${base}/runs/${run.id}/events/stream`) {
-      if (options.delayStream) await new Promise((resolve) => setTimeout(resolve, 20_000));
+      // 恢复用例让状态流保持未响应，直到页面关闭。
+      if (options.leaveStreamPending) return;
       const settled = options.status !== "running";
       if (!settled) await new Promise((resolve) => setTimeout(resolve, 300));
       return route.fulfill({
@@ -378,7 +379,7 @@ for (const [locale, text] of Object.entries(copy)) {
       });
 
       test("刷新恢复阶段未知时使用中性说法", async ({ page }, info) => {
-        await mockWorkspace(page, { status: "running", delayStream: true });
+        await mockWorkspace(page, { status: "running", leaveStreamPending: true });
         await page.goto(path);
         await expect(page.locator(".run-progress-dock")).toContainText(text.neutral);
         await shot(page, info, "recovery");

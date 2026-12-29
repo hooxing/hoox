@@ -7,7 +7,17 @@ const optionals = {
   quickstart: "开发者快速上手（Compose E2E）",
   browser: "Chromium 文件预览浏览器测试",
 };
-const ciSkippable = [...Object.values(optionals), "macOS", "macOS / 进程骨架（macos-latest）"];
+const browserShards = ["用户端浏览器测试", "管理后台浏览器测试"].flatMap((suite) =>
+  [1, 2].map((shard) => `${suite}（${shard}/2）`),
+);
+const browserShardChecks = browserShards.map((name) => `${name} / 运行 Playwright`);
+const ciSkippable = [
+  ...Object.values(optionals),
+  ...browserShards,
+  ...browserShardChecks,
+  "macOS",
+  "macOS / 进程骨架（macos-latest）",
+];
 const mandatory = [
   "变更路径分类",
   "工程构建与测试",
@@ -125,12 +135,12 @@ export async function mainPushProof(env, get) {
   if (mandatory.some((name) => byName.get(name)?.conclusion !== "success")) return;
   return {
     ...proof,
-    missing: Object.fromEntries(
-      Object.entries(optionals).map(([key, name]) => [
-        key,
-        byName.get(name)?.conclusion !== "success",
-      ]),
-    ),
+    missing: {
+      quickstart: byName.get(optionals.quickstart)?.conclusion !== "success",
+      browser: [optionals.browser, ...browserShardChecks].some(
+        (name) => byName.get(name)?.conclusion !== "success",
+      ),
+    },
   };
 }
 

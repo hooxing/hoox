@@ -32,6 +32,7 @@
 
 - HTTP 和 MCP 工具读完 5xx 响应后，把状态码和允许展示的正文作为失败结果交给 Agent，当前运行可以继续。写入后未收全 5xx 响应时仍进入恢复。
 - 修复后台长工具名、文件名等内容撑出页面、操作按钮看不见的问题。
+- 生产依赖 `tar`（由 E2B SDK 引入）升到 8.1.4，修复内存内容泄露和解析耗时两条安全公告（[GHSA-q6pp-gp3x-fc7h](https://github.com/advisories/GHSA-q6pp-gp3x-fc7h)、[GHSA-5vw7-xqq4-x9hg](https://github.com/advisories/GHSA-5vw7-xqq4-x9hg)）。
 
 ### 升级注意事项
 

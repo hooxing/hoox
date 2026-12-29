@@ -260,8 +260,17 @@ describe("统一后台外部工具 API", () => {
     for (const authHeaders of [grantedHeaders, browserHeaders]) {
       const [created, updated, published] = draftOperations;
       if (!created || !updated || !published) throw new Error("缺少 HTTP 草稿操作");
-      expect((await app.inject({ ...created, headers: authHeaders })).statusCode).toBe(201);
-      expect((await app.inject({ ...updated, headers: authHeaders })).statusCode).toBe(200);
+      const createdResult = await app.inject({ ...created, headers: authHeaders });
+      const updatedResult = await app.inject({ ...updated, headers: authHeaders });
+      expect(createdResult.statusCode).toBe(201);
+      expect(updatedResult.statusCode).toBe(200);
+      for (const result of [createdResult, updatedResult]) {
+        expect(result.json().data.credentialSetupUrl).toBe(
+          authHeaders === grantedHeaders
+            ? "https://web.example.invalid/external-tools/http?draft=draft_one"
+            : undefined,
+        );
+      }
       const publishedResult = await app.inject({ ...published, headers: authHeaders });
       expect(publishedResult.statusCode).toBe(201);
       expect(publishedResult.json().data.source).toBe("http");

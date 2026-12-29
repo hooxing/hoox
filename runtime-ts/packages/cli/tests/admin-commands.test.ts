@@ -224,7 +224,12 @@ describe("hoox 管理工作流", () => {
       const input = JSON.parse(usage.slice(usage.indexOf("{\n")));
       if (action !== "publish") expect(input.settings.httpSpec.auth.kind).toBe("none");
 
-      const fetcher = vi.fn<typeof fetch>(async () => envelope({ credentialConfigured: false }));
+      const setupPath = "/admin/external-tools/http?draft=draft_example";
+      const data =
+        action === "publish"
+          ? { source: "http", batchId: "batch_example" }
+          : { credentialConfigured: false, credentialSetupUrl: setupPath };
+      const fetcher = vi.fn<typeof fetch>(async () => envelope(data));
       const stdout = vi.fn();
       const dependencies = { env, fetcher, stdout };
       const command = [
@@ -248,7 +253,11 @@ describe("hoox 管理工作流", () => {
       expect(request?.method).toBe(method);
       expect(new Headers(request?.headers).get("idempotency-key")).toBe("http-test-key");
       expect(JSON.parse(String(request?.body))).toEqual(input);
-      expect(JSON.parse(stdout.mock.calls[0]?.[0]).data).toEqual({ credentialConfigured: false });
+      expect(JSON.parse(stdout.mock.calls[0]?.[0]).data).toEqual(
+        action === "publish"
+          ? data
+          : { ...data, credentialSetupUrl: `${env.HOOX_URL}${setupPath}` },
+      );
 
       fetcher.mockClear();
       stdout.mockClear();

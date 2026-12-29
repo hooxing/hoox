@@ -537,12 +537,13 @@ const httpToolDocs: Record<
   createHttpToolDraft: {
     summary: "新建 HTTP 工具草稿",
     fields:
-      "设置 expectedGeneration 为 0，HTTP 请求定义放在 settings.httpSpec。需要认证时，由开发者在后台「工具与 Skill → HTTP」填写密钥。",
+      "设置 expectedGeneration 为 0，HTTP 请求定义放在 settings.httpSpec。服务需要认证时，把 credentialSetupUrl 交给开发者在后台填写凭据。",
     next: "hoox tool publish <draftId> --http",
   },
   updateHttpToolDraft: {
     summary: "修改 HTTP 工具草稿",
-    fields: "expectedGeneration 取上次回执或后台 HTTP 草稿的当前 generation。提交完整 settings。",
+    fields:
+      "expectedGeneration 取上次回执或后台 HTTP 草稿的当前 generation。提交完整 settings。服务需要认证且未填写凭据时，把 credentialSetupUrl 交给开发者。",
     next: "hoox tool publish <draftId> --http",
   },
   publishHttpToolDraft: {

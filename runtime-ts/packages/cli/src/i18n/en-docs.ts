@@ -544,13 +544,13 @@ const httpToolDocs: (typeof zhDocs)["httpToolDocs"] = {
   createHttpToolDraft: {
     summary: "Create an HTTP tool draft",
     fields:
-      "Set expectedGeneration to 0 and put the HTTP request definition in settings.httpSpec. If authentication is required, have the developer enter the credential under Tools & Skills → HTTP in the admin console.",
+      "Set expectedGeneration to 0 and put the HTTP request definition in settings.httpSpec. If the service requires authentication, give credentialSetupUrl to the developer so they can enter the credential in the admin console.",
     next: "hoox tool publish <draftId> --http",
   },
   updateHttpToolDraft: {
     summary: "Edit an HTTP tool draft",
     fields:
-      "Set expectedGeneration to the current generation from the last receipt or the HTTP draft in the admin console. Submit the complete settings.",
+      "Set expectedGeneration to the current generation from the last receipt or the HTTP draft in the admin console. Submit the complete settings. If the service requires authentication and no credential has been configured, give credentialSetupUrl to the developer.",
     next: "hoox tool publish <draftId> --http",
   },
   publishHttpToolDraft: {

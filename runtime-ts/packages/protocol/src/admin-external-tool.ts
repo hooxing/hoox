@@ -318,6 +318,7 @@ export const AdminHttpDraftDtoSchema = Type.Object(
     generation: expectedGeneration,
     credentialConfigured: Type.Boolean(),
     candidateVersionId: IdSchema,
+    credentialSetupUrl: Type.Optional(Type.String({ maxLength: 2_048 })),
   },
   strict,
 );

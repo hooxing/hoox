@@ -288,15 +288,15 @@ export function registerExternalToolRoutes(
       ...httpJson,
       schema: { body: AdminCreateHttpDraftSchema, response: response(AdminHttpDraftDtoSchema) },
     },
-    async (request, reply) =>
-      reply
+    async (request, reply) => {
+      const saved = await http.save(
+        { ...(await httpDraftCommand(request)), ...request.body },
+        true,
+      );
+      return reply
         .code(201)
-        .send(
-          success(
-            request,
-            await http.save({ ...(await httpDraftCommand(request)), ...request.body }, true),
-          ),
-        ),
+        .send(success(request, withCredentialSetupUrl(request, saved, "external-tools/http")));
+    },
   );
   app.put<{ Params: DraftPath; Body: Omit<AdminCreateHttpDraft, "draftId"> }>(
     draft,
@@ -308,14 +308,13 @@ export function registerExternalToolRoutes(
         response: response(AdminHttpDraftDtoSchema),
       },
     },
-    async (request) =>
-      success(
-        request,
-        await http.save(
-          { ...(await httpDraftCommand(request)), ...request.params, ...request.body },
-          false,
-        ),
-      ),
+    async (request) => {
+      const saved = await http.save(
+        { ...(await httpDraftCommand(request)), ...request.params, ...request.body },
+        false,
+      );
+      return success(request, withCredentialSetupUrl(request, saved, "external-tools/http"));
+    },
   );
   app.put<{ Params: DraftPath; Body: AdminSetMcpDraftCredential }>(
     `${draft}/credential`,

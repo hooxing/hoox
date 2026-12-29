@@ -616,7 +616,7 @@ type Schema_23da94e2e78c0d9f = {
   questionSetVersion: "full-context-v1" | "full-context-v2" | "full-context-v3";
   versions: Array<Schema_a29cc16d1e3206ed>;
 };
-type Schema_3533fe15a9d43419 = {
+type Schema_7483e2a51e38e680 = {
   displayName: string;
   serverName: string;
   endpoint: string;
@@ -628,6 +628,7 @@ type Schema_3533fe15a9d43419 = {
   generation: number;
   credentialConfigured: boolean;
   candidateVersionId: string;
+  credentialSetupUrl?: string;
 };
 type Schema_10aa8e249a45094a = {
   draftId: string;
@@ -2474,14 +2475,14 @@ export interface Operations {
     headers: { "idempotency-key": string };
     body: Schema_10aa8e249a45094a;
     query: Record<string, never>;
-    response: { version: "v1"; requestId: string; data: Schema_3533fe15a9d43419 };
+    response: { version: "v1"; requestId: string; data: Schema_7483e2a51e38e680 };
   };
   updateHttpToolDraft: {
     path: { draftId: string };
     headers: { "idempotency-key": string };
     body: { expectedGeneration: number; settings: Schema_c12a36791e9e6575 };
     query: Record<string, never>;
-    response: { version: "v1"; requestId: string; data: Schema_3533fe15a9d43419 };
+    response: { version: "v1"; requestId: string; data: Schema_7483e2a51e38e680 };
   };
   publishHttpToolDraft: {
     path: { draftId: string };

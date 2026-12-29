@@ -8480,7 +8480,7 @@
                       "type": "string"
                     },
                     "data": {
-                      "$ref": "#/components/schemas/Schema_3533fe15a9d43419"
+                      "$ref": "#/components/schemas/Schema_7483e2a51e38e680"
                     }
                   }
                 }
@@ -8641,7 +8641,7 @@
                       "type": "string"
                     },
                     "data": {
-                      "$ref": "#/components/schemas/Schema_3533fe15a9d43419"
+                      "$ref": "#/components/schemas/Schema_7483e2a51e38e680"
                     }
                   }
                 }
@@ -21412,7 +21412,7 @@
           }
         }
       },
-      "Schema_3533fe15a9d43419": {
+      "Schema_7483e2a51e38e680": {
         "additionalProperties": false,
         "type": "object",
         "required": [
@@ -21487,6 +21487,10 @@
             "minLength": 3,
             "maxLength": 128,
             "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{2,127}$",
+            "type": "string"
+          },
+          "credentialSetupUrl": {
+            "maxLength": 2048,
             "type": "string"
           }
         }

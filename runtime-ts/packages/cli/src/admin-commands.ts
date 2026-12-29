@@ -693,7 +693,8 @@ async function runAdminOperation(
     for (;;) {
       const toolOperation =
         options.command.operation === "probeMcpToolDraft" ||
-        options.command.operation === "publishMcpToolDraft";
+        options.command.operation === "publishMcpToolDraft" ||
+        options.command.operation === "publishHttpToolDraft";
       envelope = await client.request(options.command.operation, {
         ...request,
         signal: AbortSignal.timeout(toolOperation ? 190_000 : 30_000),

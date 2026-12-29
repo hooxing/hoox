@@ -2,17 +2,16 @@ import { DomainError, domainInvariant } from "./errors.js";
 import { ExternalToolSchemaKeywordError, normalizeExternalToolSchema } from "./external-tool.js";
 
 export class AgentClientToolSchemaError extends DomainError {
+  readonly index: number;
   readonly schemaError: ExternalToolSchemaKeywordError | undefined;
 
-  constructor(
-    readonly index: number,
-    cause: unknown,
-  ) {
+  constructor(index: number, cause: unknown) {
     const schemaError = cause instanceof ExternalToolSchemaKeywordError ? cause : undefined;
     super(
       "INVALID_ARGUMENT",
       `content.tools.clientTools[${index}].inputSchema ${schemaError?.hint ?? "必须使用受支持的封闭对象 Schema。"}`,
     );
+    this.index = index;
     this.schemaError = schemaError;
   }
 }

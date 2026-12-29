@@ -147,6 +147,15 @@ export interface EvaluationRedesignApiContract {
     suiteId: string,
     batchId: string,
   ): Promise<EvaluationRedesignResponse<"getBatch">["data"]>;
+  listAgentBatches(
+    query: EvaluationRedesignRequest<"listAgentBatches">["query"],
+    signal?: AbortSignal,
+  ): Promise<EvaluationRedesignResponse<"listAgentBatches">["data"]>;
+  listSuiteAgents(
+    suiteId: string,
+    query?: EvaluationRedesignRequest<"listSuiteAgents">["query"],
+    signal?: AbortSignal,
+  ): Promise<EvaluationRedesignResponse<"listSuiteAgents">["data"]>;
   cancelBatch(
     suiteId: string,
     batchId: string,
@@ -625,6 +634,27 @@ export class EvaluationRedesignApi implements EvaluationRedesignApiContract {
   ) {
     return this.requestJson<EvaluationRedesignResponse<"listBatches">["data"]>(
       `/evaluation-suites/${encodeURIComponent(suiteId)}/batches${buildQuery(query)}`,
+      signal ? { signal } : {},
+    );
+  }
+
+  listAgentBatches(
+    query: EvaluationRedesignRequest<"listAgentBatches">["query"],
+    signal?: AbortSignal,
+  ) {
+    return this.requestJson<EvaluationRedesignResponse<"listAgentBatches">["data"]>(
+      `/evaluations/batches${buildQuery(query)}`,
+      signal ? { signal } : {},
+    );
+  }
+
+  listSuiteAgents(
+    suiteId: string,
+    query: EvaluationRedesignRequest<"listSuiteAgents">["query"] = {},
+    signal?: AbortSignal,
+  ) {
+    return this.requestJson<EvaluationRedesignResponse<"listSuiteAgents">["data"]>(
+      `/evaluation-suites/${encodeURIComponent(suiteId)}/agents${buildQuery(query)}`,
       signal ? { signal } : {},
     );
   }

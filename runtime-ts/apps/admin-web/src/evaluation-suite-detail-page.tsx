@@ -1,21 +1,12 @@
 import { adminNotice, useAdminNotice, errorNotice } from "./i18n/notice.js";
 import { displayError } from "./admin-error-message.js";
-import { zh, useAdminCopy } from "./i18n/copy.js";
+import { useAdminCopy } from "./i18n/copy.js";
 import { WorkspacePageHead } from "./workspace-page-head.js";
 import type { EvaluationReviewerModelOption, EvaluationSuiteDetail } from "@hoox/protocol";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Alert, Button, Input, Modal, Select, Space, Spin, Tabs, Tooltip } from "antd";
-import {
-  Fragment,
-  type ReactNode,
-  useCallback,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { EvaluationCasesPanel } from "./evaluation-cases-panel.js";
-import { EvaluationMatrixPanel } from "./evaluation-matrix-panel.js";
 import type {
   EvaluationRedesignAgentApiContract,
   EvaluationRedesignApiContract,
@@ -29,27 +20,20 @@ import {
   useEvaluationSessionIdentity,
   usePurgeEvaluationSession,
 } from "./evaluation-redesign-session.js";
-import {
-  RevisionLabel,
-  lookupRevisionLabel,
-  useAgentRevisionLabelMap,
-} from "./evaluation-revision-labels.js";
-import type { EvaluationAgentContext } from "./evaluation-suites-page.js";
+import { EvaluationSuiteRecords } from "./evaluation-suite-records.js";
 
 export interface EvaluationSuiteDetailPageProps {
   readonly api: EvaluationRedesignApiContract;
   readonly agents: EvaluationRedesignAgentApiContract;
   readonly suiteId: string;
-  /** 打开评测集默认落在结果矩阵（"runs"）。 */
-  readonly defaultTab?: "runs" | "cases";
-  readonly initialBatchIds?: readonly string[];
-  readonly contextAgent?: EvaluationAgentContext | undefined;
+  readonly tab?: "cases" | "records";
   readonly contentAccess?: boolean;
   readonly onBack: () => void;
   readonly onOpenLaunch: (suiteId: string) => void;
-  readonly onOpenAgent?: (definitionId: string) => void;
+  readonly onOpenAgent: (definitionId: string) => void;
+  readonly onCompare: (definitionId: string, batchIds: readonly [string, string]) => void;
   readonly onOpenRun?: (tenantId: string, runId: string) => void;
-  readonly onTabChange?: (tab: "runs" | "cases") => void;
+  readonly onTabChange?: (tab: "cases" | "records") => void;
 }
 
 export function EvaluationSuiteDetailPage(props: EvaluationSuiteDetailPageProps) {
@@ -68,15 +52,14 @@ function SessionSuiteDetail({
   api,
   agents,
   suiteId,
-  defaultTab = "runs",
-  initialBatchIds,
-  contextAgent,
+  tab = "cases",
   contentAccess: forcedContentAccess,
   session,
   sessionToken,
   onBack,
   onOpenLaunch,
   onOpenAgent,
+  onCompare,
   onOpenRun,
   onTabChange,
 }: EvaluationSuiteDetailPageProps & {
@@ -86,7 +69,7 @@ function SessionSuiteDetail({
   const { t } = useAdminCopy();
   const queryClient = useQueryClient();
   const purge = usePurgeEvaluationSession(session);
-  const [activeTab, setActiveTab] = useState<"runs" | "cases">(defaultTab);
+  const [activeTab, setActiveTab] = useState(tab);
   const [accessRevoked, setAccessRevoked] = useState(false);
   const [editMetaOpen, setEditMetaOpen] = useState(false);
   const [metaNotice, setMetaNotice] = useAdminNotice();
@@ -151,23 +134,6 @@ function SessionSuiteDetail({
     }
   }, [rejected, accessRevoked, confirmed, effectiveContentAccess, purge]);
 
-  const agentNameById = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const item of definitionsQuery.data?.items ?? []) {
-      map.set(
-        item.definition.id,
-        item.revision?.displayName ?? (t === zh ? item.definition.id : t("agentNameUnavailable")),
-      );
-    }
-    return map;
-  }, [definitionsQuery.data, t]);
-
-  const contextRevisionMap = useAgentRevisionLabelMap({
-    agents,
-    session,
-    definitionIds: contextAgent?.revisionId ? [contextAgent.definitionId] : [],
-  });
-
   if (accessRevoked || rejected) {
     return (
       <div className="admin-page agent-page-wide workspace-page eval-redesign-page">
@@ -218,62 +184,6 @@ function SessionSuiteDetail({
   const reviewerModels = reviewerModelsQuery.data.contentAccess
     ? reviewerModelsQuery.data.models
     : [];
-  const sharedAgentIds = suite.usedDefinitionIds;
-  const contextAgentName = contextAgent
-    ? (agentNameById.get(contextAgent.definitionId) ?? contextAgent.definitionId)
-    : undefined;
-  const contextRevisionInfo = contextAgent?.revisionId
-    ? lookupRevisionLabel(contextRevisionMap, contextAgent.definitionId, contextAgent.revisionId)
-    : undefined;
-
-  const headerMetaParts: Array<{ readonly key: string; readonly node: ReactNode }> = [];
-  if (suite.description) {
-    headerMetaParts.push({ key: "desc", node: suite.description });
-  }
-  if (suite.status === "archived") {
-    headerMetaParts.push({ key: "status", node: t("archived") });
-  }
-  if (suite.contentAccess && suite.reviewer) {
-    headerMetaParts.push({
-      key: "judge",
-      node: (
-        <>
-          {t("judgeModelColon")}
-          <span title={t("gradingCriteria", suite.reviewer.rubric)}>
-            {t(
-              "modelVersionLabel",
-              suite.reviewer.model.providerKey,
-              suite.reviewer.model.modelId,
-              " ",
-              suite.reviewer.model.providerRevision,
-            )}
-          </span>
-        </>
-      ),
-    });
-  }
-  if (sharedAgentIds.length > 0) {
-    headerMetaParts.push({
-      key: "agents",
-      node: (
-        <>
-          {t("usedByAgentsPrefix", sharedAgentIds.length)}
-          {sharedAgentIds.map((id, index) => (
-            <span key={id}>
-              {index > 0 && "、"}
-              {onOpenAgent ? (
-                <button type="button" className="text-button" onClick={() => onOpenAgent(id)}>
-                  {agentNameById.get(id) ?? id}
-                </button>
-              ) : (
-                (agentNameById.get(id) ?? id)
-              )}
-            </span>
-          ))}
-        </>
-      ),
-    });
-  }
 
   return (
     <div className="admin-page agent-page-wide workspace-page eval-redesign-page">
@@ -281,16 +191,16 @@ function SessionSuiteDetail({
         title={suite.name}
         parent={{ label: t("evaluationSuites"), onBack }}
         description={
-          headerMetaParts.length > 0 ? (
-            <>
-              {headerMetaParts.map((part, index) => (
-                <Fragment key={part.key}>
-                  {index > 0 && " · "}
-                  {part.node}
-                </Fragment>
-              ))}
-            </>
-          ) : undefined
+          <span className="ev-meta">
+            <span className="ev-pill">{t("evrCaseCount", suite.caseCount)}</span>
+            {suite.status === "archived" && <span className="ev-pill">{t("archived")}</span>}
+            {suite.contentAccess && suite.reviewer && (
+              <span className="ev-pill" title={t("gradingCriteria", suite.reviewer.rubric)}>
+                {t("evrReviewer", suite.reviewer.model.modelId)}
+              </span>
+            )}
+            {suite.description}
+          </span>
         }
         actions={
           <Space wrap>
@@ -315,27 +225,6 @@ function SessionSuiteDetail({
           </Space>
         }
       />
-      {contextAgent && (
-        <section className="eval-context-strip" aria-label={t("sourceAgentContext")}>
-          <div className="eval-context-strip-copy">
-            <span>{t("sourceAgentColon")}</span>
-            <strong>{contextAgentName}</strong>
-            {contextAgent.revisionId && (
-              <RevisionLabel
-                revisionId={contextAgent.revisionId}
-                info={contextRevisionInfo}
-                showCopy={false}
-              />
-            )}
-          </div>
-          {onOpenAgent && (
-            <Button size="small" onClick={() => onOpenAgent(contextAgent.definitionId)}>
-              {t("backToPublishArrow", contextAgentName)}
-            </Button>
-          )}
-        </section>
-      )}
-
       {metaNotice && (
         <Alert
           type="success"
@@ -349,34 +238,14 @@ function SessionSuiteDetail({
       <Tabs
         activeKey={activeTab}
         onChange={(key) => {
-          const next = key === "cases" ? "cases" : "runs";
+          const next = key === "records" ? "records" : "cases";
           setActiveTab(next);
           onTabChange?.(next);
         }}
         items={[
           {
-            key: "runs",
-            label: t("resultsMatrixTitle"),
-            children: (
-              <EvaluationMatrixPanel
-                api={api}
-                agents={agents}
-                session={session}
-                sessionToken={sessionToken}
-                suite={suite}
-                hadContentAccess={effectiveContentAccess || previousContentAccess.current === true}
-                agentNameById={agentNameById}
-                {...(initialBatchIds === undefined ? {} : { initialBatchIds })}
-                onAccessRevoked={revokeSession}
-                onOpenLaunch={() => onOpenLaunch(suite.suiteId)}
-                {...(onOpenAgent ? { onOpenAgent } : {})}
-                {...(onOpenRun ? { onOpenRun } : {})}
-              />
-            ),
-          },
-          {
             key: "cases",
-            label: t("casesTabCount", suite.caseCount),
+            label: t("evrCasesTab", suite.caseCount),
             children: (
               <EvaluationCasesPanel
                 api={api}
@@ -391,6 +260,23 @@ function SessionSuiteDetail({
                   });
                 }}
                 onOpenRun={onOpenRun}
+              />
+            ),
+          },
+          {
+            key: "records",
+            label:
+              suite.usedDefinitionIds.length > 0
+                ? `${t("evrRecordsTab")} ${suite.usedDefinitionIds.length}`
+                : t("evrRecordsTab"),
+            children: (
+              <EvaluationSuiteRecords
+                api={api}
+                session={session}
+                suiteId={suiteId}
+                onAccessRevoked={revokeSession}
+                onOpenAgent={onOpenAgent}
+                onCompare={onCompare}
               />
             ),
           },

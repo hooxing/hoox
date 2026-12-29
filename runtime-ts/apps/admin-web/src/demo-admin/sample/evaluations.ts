@@ -20,6 +20,19 @@ const repeats = [2, 3].map((run) => ({ ...sampled, batchId: `report-repeat-${run
 const allPassed = repeats[1]!.batchId;
 Object.assign(repeats[1]!, { passRate: 1, passedCases: 3, failedCases: 0 });
 export const batches = [latest!, sampled, ...repeats];
+const samples = [sampled, ...repeats].map(({ batchId, passedCases, totalCases, status }) => ({
+  batchId,
+  passedCases,
+  totalCases,
+  status,
+}));
+export const agentBatches = batches.map((batch) =>
+  "sampleGroupId" in batch ? { ...batch, samples } : batch,
+);
+const [suiteAgent] = (await evaluationApi.listSuiteAgents(suiteId)).items;
+export const suiteAgents = [
+  { ...suiteAgent!, batchCount: batches.length, latestCompletedBatch: agentBatches[0]! },
+];
 suite.recentBatch = (({ batchId, target, createdAt, status, passRate }) => ({
   batchId,
   target,

@@ -37,11 +37,11 @@ import { WorkspacePageHead } from "./workspace-page-head.js";
 
 const MAX_LAUNCH_TARGETS = 6;
 
-function initialBatchIds(result: EvaluationRedesignResponse<"launchBatches">["data"]) {
-  const group = result.batches[0]?.sampleGroupId;
-  return result.batches
-    .filter((batch) => batch.sampleGroupId === group)
-    .map((batch) => batch.batchId);
+function launched(result: EvaluationRedesignResponse<"launchBatches">["data"]) {
+  return [
+    result.batches.map((batch) => batch.batchId),
+    [...new Set(result.batches.map((batch) => batch.target.definitionId))],
+  ] as const;
 }
 
 interface SelectedTarget {
@@ -59,7 +59,11 @@ export interface EvaluationLaunchPageProps {
   readonly initialTarget?: { readonly definitionId: string; readonly revisionId?: string };
   readonly contentAccess?: boolean;
   readonly onBack: () => void;
-  readonly onLaunched: (suiteId: string, batchIds: readonly string[]) => void;
+  readonly onLaunched: (
+    suiteId: string,
+    batchIds: readonly string[],
+    definitionIds: readonly string[],
+  ) => void;
   readonly onOpenSuite?: ((suiteId: string) => void) | undefined;
 }
 
@@ -294,7 +298,7 @@ function EvaluationLaunchForm({
           if (!canLaunchEvaluationSuite(currentSuite(suiteId))) return;
           setConflictVersion(undefined);
           setLaunchedResult({ suiteId, result });
-          onLaunched(suiteId, initialBatchIds(result));
+          onLaunched(suiteId, ...launched(result));
         },
       ),
     onError: (caught) => {
@@ -390,10 +394,10 @@ function EvaluationLaunchForm({
                   !canLaunchEvaluationSuite(currentSuite(launchedResult.suiteId))
                 )
                   return;
-                onLaunched(launchedResult.suiteId, initialBatchIds(launchedResult.result));
+                onLaunched(launchedResult.suiteId, ...launched(launchedResult.result));
               }}
             >
-              {t("goToResultsMatrix")}
+              {t("evrViewRecords")}
             </Button>
           }
         />

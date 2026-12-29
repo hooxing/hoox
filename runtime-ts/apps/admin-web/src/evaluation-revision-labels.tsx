@@ -1,11 +1,7 @@
 import { type AdminTranslate, zh, useAdminCopy } from "./i18n/copy.js";
 import { EllipsisOutlined } from "@ant-design/icons";
 import type { AdminAgentRevisionHistory } from "@hoox/protocol";
-import { useQueries } from "@tanstack/react-query";
 import { Dropdown, Tooltip, message } from "antd";
-import { useMemo } from "react";
-import type { EvaluationRedesignAgentApiContract } from "./evaluation-redesign-api.js";
-import { evaluationRedesignKey } from "./evaluation-redesign-session.js";
 
 export type AgentRevisionSummaryItem = AdminAgentRevisionHistory["items"][number];
 export type RevisionStatus = AgentRevisionSummaryItem["status"];
@@ -142,47 +138,6 @@ export function formatRevisionLabel(
 export function formatRevisionTooltip(info?: RevisionLabelEntry, t: AdminTranslate = zh): string {
   const notes = normalizeVersionNotes(info?.versionNotes);
   return notes ? t("versionNoteLabel", notes) : "";
-}
-
-/**
- * 为评测页面中出现的 Agent 补查版本历史，用于把 Revision ID 映射为可读版本标签。
- * 单个 Agent 版本历史读取失败时静默回退，不阻断主页面渲染。
- */
-export function useAgentRevisionLabelMap({
-  agents,
-  session,
-  definitionIds,
-  enabled = true,
-}: {
-  readonly agents: EvaluationRedesignAgentApiContract;
-  readonly session: string;
-  readonly definitionIds: readonly (string | undefined)[];
-  readonly enabled?: boolean;
-}): ReadonlyMap<string, RevisionLabelEntry> {
-  const idsKey = [...new Set(definitionIds.filter((id): id is string => Boolean(id)))]
-    .sort()
-    .join("\u0000");
-  const uniqueIds = useMemo(() => (idsKey === "" ? [] : idsKey.split("\u0000")), [idsKey]);
-
-  return useQueries({
-    queries: uniqueIds.map((definitionId) => ({
-      queryKey: evaluationRedesignKey(session, "agent-revisions", definitionId),
-      queryFn: () => agents.listAgentRevisions(definitionId),
-      enabled,
-      staleTime: 30_000,
-      gcTime: 0,
-      retry: false,
-    })),
-    combine: (results) => {
-      const items: AgentRevisionSummaryItem[] = [];
-      for (const result of results) {
-        if (result.data?.items) {
-          items.push(...result.data.items);
-        }
-      }
-      return buildRevisionLabelMap(items);
-    },
-  });
 }
 
 export function RevisionLabel({

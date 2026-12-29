@@ -82,9 +82,6 @@
 .workspace-page .mono {
   font-family: var(--font-mono);
 }
-.workspace-page td.eval-id {
-  font-family: var(--font-mono);
-}
 .workspace-page table thead th,
 .workspace-page table tbody td {
   vertical-align: middle;

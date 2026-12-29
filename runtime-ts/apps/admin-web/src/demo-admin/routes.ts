@@ -5,11 +5,13 @@ import {
   batches,
   cases,
   detailBatchId,
+  agentBatches,
   evaluationApi,
   listSummary,
   matrixFor,
   reviewerModels,
   suite,
+  suiteAgents,
   suiteId,
 } from "./sample/evaluations.js";
 import * as platform from "./sample/platform.js";
@@ -73,6 +75,20 @@ export const routes: readonly Route[] = [
   ),
   get(`/agent-definitions/${segment}/cli-ownership`, () => ({ access: "unassigned" })),
 
+  get("/evaluations/batches", (request) => {
+    const suite = request.query.get("suiteId");
+    const revision = request.query.get("revisionId");
+    return {
+      items: agentBatches.filter(
+        (batch) =>
+          (!suite || batch.suiteId === suite) &&
+          (!revision || batch.target.revisionId === revision),
+      ),
+    };
+  }),
+  get(`/evaluation-suites/${segment}/agents`, (_, id) => ({
+    items: id === suiteId ? suiteAgents : [],
+  })),
   get("/evaluation-suites", () => ({ canCreate: true, items: [listSummary] })),
   get(`/evaluation-suites/${segment}`, (_, id) => (id === suiteId ? suite : undefined)),
   get(`/evaluation-suites/${segment}/cases`, () => ({

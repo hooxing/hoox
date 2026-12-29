@@ -51,6 +51,7 @@ export function AgentWorkspaceTopbar({
   versionNotes,
   onChangeVersionNotes,
   onBack,
+  backOverride,
   onSelectTab,
   onToggleNarrowChat,
   onSelectVersion,
@@ -83,6 +84,8 @@ export function AgentWorkspaceTopbar({
   readonly versionNotes: string;
   readonly onChangeVersionNotes: (notes: string) => void;
   readonly onBack: () => void;
+  /** 页签内的下层页替换返回按钮的去处和文字。 */
+  readonly backOverride?: { readonly label: string; readonly onClick: () => void } | undefined;
   readonly onSelectTab: (tab: WorkspaceTabKey) => void;
   readonly onToggleNarrowChat?: ((open: boolean) => void) | undefined;
   readonly onSelectVersion?: ((revisionId: string) => void) | undefined;
@@ -312,11 +315,11 @@ export function AgentWorkspaceTopbar({
       <button
         type="button"
         className="agent-ebar-back"
-        aria-label={t("backToAgentList")}
-        onClick={onBack}
+        aria-label={backOverride?.label ?? t("backToAgentList")}
+        onClick={backOverride?.onClick ?? onBack}
       >
         <LeftOutlined aria-hidden="true" />
-        <span className="agent-ebar-back-full">{t("backToAgentList")}</span>
+        <span className="agent-ebar-back-full">{backOverride?.label ?? t("backToAgentList")}</span>
         <span className="agent-ebar-back-short">{t("backShort")}</span>
       </button>
 

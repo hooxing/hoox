@@ -313,7 +313,7 @@ export function EvaluationMatrixPanel({
                 mode="multiple"
                 maxCount={MAX_MATRIX_COLUMNS}
                 placeholder={t("defaultLastFour")}
-                style={{ minWidth: 260, maxWidth: 460 }}
+                style={{ width: 420, maxWidth: "100%" }}
                 virtual={false}
                 value={selectedBatchIds ? [...selectedBatchIds] : columns.map((c) => c.batchId)}
                 options={batchOptions}

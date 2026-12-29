@@ -724,6 +724,10 @@
   gap: 8px;
 }
 .platform-breadcrumb button {
+  flex: 0 0 auto;
+  max-width: 40ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
   background: transparent;
   border: 0;
@@ -776,8 +780,7 @@
   .platform-breadcrumb button {
     min-width: 0;
     max-width: 58%;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    flex-shrink: 1;
   }
 
   .platform-page-context .platform-breadcrumb strong {

@@ -24,6 +24,12 @@ import {
 } from "antd";
 import { Fragment, useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { displayError } from "./admin-error-message.js";
+import {
+  EVALUATION_GOAL_MAX_LENGTH,
+  EVALUATION_MAX_TURNS_DEFAULT,
+  EVALUATION_MAX_TURNS_MAX,
+  EVALUATION_MAX_TURNS_MIN,
+} from "./evaluation-multiturn.js";
 import type { EvaluationRedesignApiContract } from "./evaluation-redesign-api.js";
 import {
   assertionKindLabel,
@@ -55,6 +61,9 @@ type AttachmentWriteItem = Extract<
 interface CaseDraft {
   readonly name: string;
   readonly inputText: string;
+  readonly multiTurn: boolean;
+  readonly goal: string;
+  readonly maxTurns: number;
   readonly assertions: readonly EvaluationRedesignAssertion[];
   readonly attachments: VisibleCaseItem["content"]["attachments"];
 }
@@ -63,6 +72,9 @@ interface AddedCaseDraft {
   readonly tempId: string;
   readonly name: string;
   readonly inputText: string;
+  readonly multiTurn: boolean;
+  readonly goal: string;
+  readonly maxTurns: number;
   readonly assertions: readonly EvaluationRedesignAssertion[];
 }
 
@@ -311,14 +323,17 @@ export function EvaluationCasesPanel({
   });
 
   function getEditableRow(item: VisibleCaseItem): CaseDraft {
-    return (
-      draftUpdates[item.caseId] ?? {
-        name: item.name,
-        inputText: item.content.inputText,
-        assertions: item.content.assertions,
-        attachments: item.content.attachments,
-      }
-    );
+    const existing = draftUpdates[item.caseId];
+    if (existing) return existing;
+    return {
+      name: item.name,
+      inputText: item.content.inputText,
+      multiTurn: item.content.goal !== undefined,
+      goal: item.content.goal ?? "",
+      maxTurns: item.content.maxTurns ?? EVALUATION_MAX_TURNS_DEFAULT,
+      assertions: item.content.assertions,
+      attachments: item.content.attachments,
+    };
   }
 
   function updateExistingCase(item: VisibleCaseItem, updater: (draft: CaseDraft) => CaseDraft) {
@@ -345,10 +360,33 @@ export function EvaluationCasesPanel({
         tempId,
         name: t("newCase"),
         inputText: "",
+        multiTurn: false,
+        goal: "",
+        maxTurns: EVALUATION_MAX_TURNS_DEFAULT,
         assertions: [{ kind: "text_contains", value: "" }],
       },
     ]);
     setExpandedRowId(tempId);
+  }
+
+  function validateMultiTurnDraft(draft: {
+    readonly multiTurn: boolean;
+    readonly goal: string;
+    readonly maxTurns: number;
+  }): string | undefined {
+    if (!draft.multiTurn) return undefined;
+    if (!draft.goal.trim()) return t("evalMultiTurnGoalRequired");
+    if (draft.goal.length > EVALUATION_GOAL_MAX_LENGTH) {
+      return t("evalMultiTurnGoalTooLong", EVALUATION_GOAL_MAX_LENGTH);
+    }
+    if (
+      !Number.isInteger(draft.maxTurns) ||
+      draft.maxTurns < EVALUATION_MAX_TURNS_MIN ||
+      draft.maxTurns > EVALUATION_MAX_TURNS_MAX
+    ) {
+      return t("evalMultiTurnMaxTurnsRange");
+    }
+    return undefined;
   }
 
   function submitChanges() {
@@ -356,10 +394,21 @@ export function EvaluationCasesPanel({
       setErrorMessage(t("fixToolArgsJson"));
       return;
     }
+    const serverCaseById = new Map<string, VisibleCaseItem>();
+    if (casesData?.contentAccess) {
+      for (const item of casesData.items) {
+        serverCaseById.set(item.caseId, item);
+      }
+    }
     const operations: UpdateOperation[] = [];
     for (const added of addedDrafts) {
       if (!added.name.trim()) {
         setErrorMessage(t("newCaseNameRequired"));
+        return;
+      }
+      const multiTurnError = validateMultiTurnDraft(added);
+      if (multiTurnError) {
+        setErrorMessage(multiTurnError);
         return;
       }
       operations.push({
@@ -369,6 +418,7 @@ export function EvaluationCasesPanel({
           inputText: added.inputText,
           assertions: [...added.assertions],
           attachments: [],
+          ...(added.multiTurn ? { goal: added.goal, maxTurns: added.maxTurns } : {}),
         },
       });
     }
@@ -378,6 +428,13 @@ export function EvaluationCasesPanel({
         setErrorMessage(t("caseNameRequired"));
         return;
       }
+      const multiTurnError = validateMultiTurnDraft(draft);
+      if (multiTurnError) {
+        setErrorMessage(multiTurnError);
+        return;
+      }
+      const serverItem = serverCaseById.get(caseId);
+      const hadServerMultiTurn = serverItem?.content.goal !== undefined;
       operations.push({
         op: "update",
         caseId,
@@ -386,6 +443,11 @@ export function EvaluationCasesPanel({
           inputText: draft.inputText,
           assertions: [...draft.assertions],
           attachments: serializeUpdateAttachments(draft.attachments),
+          ...(draft.multiTurn
+            ? { goal: draft.goal, maxTurns: draft.maxTurns }
+            : hadServerMultiTurn
+              ? { goal: null }
+              : {}),
         },
       });
     }
@@ -513,9 +575,11 @@ export function EvaluationCasesPanel({
     rowKey: string,
     assertions: readonly EvaluationRedesignAssertion[],
     onChange: (next: readonly EvaluationRedesignAssertion[]) => void,
+    isMultiTurn = false,
   ) {
     return (
       <div className="eval-inline-assertions">
+        {isMultiTurn && <p className="eval-multiturn-scope">{t("evalMultiTurnAssertionScope")}</p>}
         <Space orientation="vertical" style={{ width: "100%" }} size={8}>
           {assertions.map((assertion, idx) => {
             const fieldKey = `${rowKey}:${idx}`;
@@ -879,14 +943,21 @@ export function EvaluationCasesPanel({
           </div>
         ) : (
           <div className="eval-redesign-table-wrap">
-            <table className="admin-table eval-redesign-table">
+            <table className="admin-table eval-redesign-table eval-cases-table">
+              <colgroup>
+                <col className="eval-cases-col-name" />
+                <col className="eval-cases-col-input" />
+                <col className="eval-cases-col-source" />
+                <col className="eval-cases-col-assertions" />
+                <col className="eval-cases-col-actions" />
+              </colgroup>
               <thead>
                 <tr>
-                  <th style={{ minWidth: 160 }}>{t("caseName")}</th>
-                  <th style={{ minWidth: 200 }}>{t("userInput")}</th>
-                  <th style={{ width: 200 }}>{t("attachmentsAndSource")}</th>
-                  <th style={{ minWidth: 180 }}>{t("assertions")}</th>
-                  <th style={{ width: 150, textAlign: "right" }}>{t("actions")}</th>
+                  <th>{t("caseName")}</th>
+                  <th>{t("userInput")}</th>
+                  <th>{t("attachmentsAndSource")}</th>
+                  <th>{t("assertions")}</th>
+                  <th style={{ textAlign: "right" }}>{t("actions")}</th>
                 </tr>
               </thead>
               <tbody>
@@ -912,6 +983,11 @@ export function EvaluationCasesPanel({
                           <Tag style={{ marginTop: 4 }}>{t("toBeAdded")}</Tag>
                         </td>
                         <td>
+                          {added.multiTurn && (
+                            <div className="eval-turn-input-label">
+                              {t("evalMultiTurnFirstMessage")}
+                            </div>
+                          )}
                           <Input.TextArea
                             aria-label={t("newCaseInputLabel")}
                             autoSize={{ minRows: 2, maxRows: 4 }}
@@ -926,6 +1002,67 @@ export function EvaluationCasesPanel({
                               )
                             }
                           />
+                          <div className="eval-multiturn-toggle">
+                            <Checkbox
+                              checked={added.multiTurn}
+                              onChange={(event) =>
+                                setAddedDrafts((prev) =>
+                                  prev.map((entry) =>
+                                    entry.tempId === added.tempId
+                                      ? { ...entry, multiTurn: event.target.checked }
+                                      : entry,
+                                  ),
+                                )
+                              }
+                            >
+                              {t("evalMultiTurnToggle")}
+                            </Checkbox>
+                          </div>
+                          {added.multiTurn && (
+                            <div className="eval-multiturn-fields">
+                              <div className="eval-field">
+                                <span>{t("evalMultiTurnGoal")}</span>
+                                <Input.TextArea
+                                  aria-label={t("evalMultiTurnGoal")}
+                                  autoSize={{ minRows: 4, maxRows: 10 }}
+                                  placeholder={t("evalMultiTurnGoalPlaceholder")}
+                                  value={added.goal}
+                                  onChange={(event) =>
+                                    setAddedDrafts((prev) =>
+                                      prev.map((entry) =>
+                                        entry.tempId === added.tempId
+                                          ? { ...entry, goal: event.target.value }
+                                          : entry,
+                                      ),
+                                    )
+                                  }
+                                />
+                              </div>
+                              <div className="eval-field">
+                                <span>{t("evalMultiTurnMaxTurns")}</span>
+                                <InputNumber
+                                  aria-label={t("evalMultiTurnMaxTurns")}
+                                  min={EVALUATION_MAX_TURNS_MIN}
+                                  max={EVALUATION_MAX_TURNS_MAX}
+                                  precision={0}
+                                  style={{ width: 96 }}
+                                  value={added.maxTurns}
+                                  onChange={(value) =>
+                                    setAddedDrafts((prev) =>
+                                      prev.map((entry) =>
+                                        entry.tempId === added.tempId
+                                          ? {
+                                              ...entry,
+                                              maxTurns: value ?? EVALUATION_MAX_TURNS_DEFAULT,
+                                            }
+                                          : entry,
+                                      ),
+                                    )
+                                  }
+                                />
+                              </div>
+                            </div>
+                          )}
                         </td>
                         <td>
                           <Typography.Text type="secondary">{t("manual")}</Typography.Text>
@@ -945,8 +1082,8 @@ export function EvaluationCasesPanel({
                             )}
                           </Space>
                         </td>
-                        <td style={{ textAlign: "right", verticalAlign: "middle" }}>
-                          <Space wrap size={8}>
+                        <td className="eval-cases-actions-cell">
+                          <Space wrap size={6} className="eval-cases-actions-group">
                             <Button
                               size="small"
                               onClick={() =>
@@ -975,14 +1112,18 @@ export function EvaluationCasesPanel({
                       {isExpanded && (
                         <tr>
                           <td colSpan={5} className="eval-row-expanded-cell">
-                            {renderAssertionEditor(added.tempId, added.assertions, (next) =>
-                              setAddedDrafts((prev) =>
-                                prev.map((entry) =>
-                                  entry.tempId === added.tempId
-                                    ? { ...entry, assertions: next }
-                                    : entry,
+                            {renderAssertionEditor(
+                              added.tempId,
+                              added.assertions,
+                              (next) =>
+                                setAddedDrafts((prev) =>
+                                  prev.map((entry) =>
+                                    entry.tempId === added.tempId
+                                      ? { ...entry, assertions: next }
+                                      : entry,
+                                  ),
                                 ),
-                              ),
+                              added.multiTurn,
                             )}
                           </td>
                         </tr>
@@ -1047,21 +1188,97 @@ export function EvaluationCasesPanel({
                         </td>
                         <td>
                           {canEdit && !isRetired ? (
-                            <Input.TextArea
-                              aria-label={t("userInputN", item.name)}
-                              autoSize={{ minRows: 2, maxRows: 4 }}
-                              value={draft.inputText}
-                              onChange={(event) =>
-                                updateExistingCase(item, (prev) => ({
-                                  ...prev,
-                                  inputText: event.target.value,
-                                }))
-                              }
-                            />
+                            <>
+                              {draft.multiTurn && (
+                                <div className="eval-turn-input-label">
+                                  {t("evalMultiTurnFirstMessage")}
+                                </div>
+                              )}
+                              <Input.TextArea
+                                aria-label={t("userInputN", item.name)}
+                                autoSize={{ minRows: 2, maxRows: 4 }}
+                                value={draft.inputText}
+                                onChange={(event) =>
+                                  updateExistingCase(item, (prev) => ({
+                                    ...prev,
+                                    inputText: event.target.value,
+                                  }))
+                                }
+                              />
+                              <div className="eval-multiturn-toggle">
+                                <Checkbox
+                                  checked={draft.multiTurn}
+                                  onChange={(event) =>
+                                    updateExistingCase(item, (prev) => ({
+                                      ...prev,
+                                      multiTurn: event.target.checked,
+                                    }))
+                                  }
+                                >
+                                  {t("evalMultiTurnToggle")}
+                                </Checkbox>
+                              </div>
+                              {draft.multiTurn && (
+                                <div className="eval-multiturn-fields">
+                                  <div className="eval-field">
+                                    <span>{t("evalMultiTurnGoal")}</span>
+                                    <Input.TextArea
+                                      aria-label={t("evalMultiTurnGoal")}
+                                      autoSize={{ minRows: 4, maxRows: 10 }}
+                                      placeholder={t("evalMultiTurnGoalPlaceholder")}
+                                      value={draft.goal}
+                                      onChange={(event) =>
+                                        updateExistingCase(item, (prev) => ({
+                                          ...prev,
+                                          goal: event.target.value,
+                                        }))
+                                      }
+                                    />
+                                  </div>
+                                  <div className="eval-field">
+                                    <span>{t("evalMultiTurnMaxTurns")}</span>
+                                    <InputNumber
+                                      aria-label={t("evalMultiTurnMaxTurns")}
+                                      min={EVALUATION_MAX_TURNS_MIN}
+                                      max={EVALUATION_MAX_TURNS_MAX}
+                                      precision={0}
+                                      style={{ width: 96 }}
+                                      value={draft.maxTurns}
+                                      onChange={(value) =>
+                                        updateExistingCase(item, (prev) => ({
+                                          ...prev,
+                                          maxTurns: value ?? EVALUATION_MAX_TURNS_DEFAULT,
+                                        }))
+                                      }
+                                    />
+                                  </div>
+                                </div>
+                              )}
+                            </>
                           ) : (
-                            <Typography.Paragraph style={{ margin: 0, whiteSpace: "pre-wrap" }}>
-                              {draft.inputText}
-                            </Typography.Paragraph>
+                            <>
+                              {draft.multiTurn && (
+                                <div className="eval-turn-input-label">
+                                  {t("evalMultiTurnFirstMessage")}
+                                </div>
+                              )}
+                              <Typography.Paragraph style={{ margin: 0, whiteSpace: "pre-wrap" }}>
+                                {draft.inputText}
+                              </Typography.Paragraph>
+                              {draft.multiTurn && (
+                                <div className="eval-multiturn-readonly">
+                                  <Space wrap size={4}>
+                                    <Tag>{t("evalMultiTurnToggle")}</Tag>
+                                    <Tag>{t("evalMultiTurnMaxTurnsTag", draft.maxTurns)}</Tag>
+                                  </Space>
+                                  <Typography.Paragraph
+                                    style={{ margin: 0, whiteSpace: "pre-wrap" }}
+                                  >
+                                    {draft.goal}
+                                  </Typography.Paragraph>
+                                </div>
+                              )}
+                            </>
                           )}
                           <EvaluationToolResponses responses={item.content.toolResponses} />
                         </td>
@@ -1155,9 +1372,9 @@ export function EvaluationCasesPanel({
                             )}
                           </Space>
                         </td>
-                        <td style={{ textAlign: "right", verticalAlign: "middle" }}>
+                        <td className="eval-cases-actions-cell">
                           {canEdit && (
-                            <Space wrap size={8}>
+                            <Space wrap size={6} className="eval-cases-actions-group">
                               {!isRetired && (
                                 <Button
                                   size="small"
@@ -1185,8 +1402,12 @@ export function EvaluationCasesPanel({
                       {isExpanded && canEdit && !isRetired && (
                         <tr>
                           <td colSpan={5} className="eval-row-expanded-cell">
-                            {renderAssertionEditor(item.caseId, draft.assertions, (next) =>
-                              updateExistingCase(item, (prev) => ({ ...prev, assertions: next })),
+                            {renderAssertionEditor(
+                              item.caseId,
+                              draft.assertions,
+                              (next) =>
+                                updateExistingCase(item, (prev) => ({ ...prev, assertions: next })),
+                              draft.multiTurn,
                             )}
                           </td>
                         </tr>
@@ -1323,7 +1544,7 @@ function CaseFileImportModal({
     readonly rowCount: number;
     readonly issues: readonly {
       readonly row: number;
-      readonly field: "row" | "name" | "inputText" | "assertions" | "toolResponses";
+      readonly field: string;
       readonly path?: string;
       readonly code:
         | "INVALID_HEADER"

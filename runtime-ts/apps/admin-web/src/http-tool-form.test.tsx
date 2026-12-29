@@ -54,4 +54,57 @@ describe("HTTP 工具表单", () => {
     expect(root.textContent).toContain("密钥请填在「鉴权」里");
     expect(save).not.toHaveBeenCalled();
   });
+  it("可为正文新增对象和字段，再次打开草稿时保留字段定义", async () => {
+    const save = vi.fn<Parameters<typeof HttpToolForm>[0]["onSave"]>().mockResolvedValue(undefined);
+    const root = render(<HttpToolForm draft={undefined} onSave={save} back={() => {}} />);
+    enter(field(root, "名称"), "授信试算");
+    enter(field(root, "工具说明"), "计算授信金额。");
+    enter(field(root, "接口地址"), "https://lending.example.invalid/estimate");
+    act(() => button(root, "添加参数").click());
+    expect(
+      [...field<HTMLSelectElement>(root, "类型").options].map((option) => option.value),
+    ).not.toContain("object");
+    select(field(root, "请求方法"), "POST");
+    enter(field(root, "参数名"), "data");
+    select(field(root, "类型"), "object");
+    act(() => button(root, "添加字段").click());
+    const nested = root.querySelector(".http-param-children");
+    if (!nested) throw new Error("缺少内层参数");
+    enter(field(nested, "参数名"), "amount");
+    select(field(nested, "类型"), "integer");
+    enter(field(nested, "参数说明"), "申请金额");
+    act(() => button(root, "保存草稿").click());
+    await settle();
+    const settings = save.mock.calls[0]?.[0];
+    expect(settings?.httpSpec.parameters).toEqual([
+      {
+        name: "data",
+        location: "body",
+        source: "model",
+        type: "object",
+        required: true,
+        fields: [
+          { name: "amount", required: true, shape: { type: "integer", description: "申请金额" } },
+        ],
+      },
+    ]);
+    if (!settings) throw new Error("草稿未保存");
+    const edited = render(
+      <HttpToolForm
+        draft={{
+          ...settings,
+          draftId: "http_estimate",
+          generation: 0,
+          credentialConfigured: false,
+          candidateVersionId: "etv_estimate",
+        }}
+        onSave={save}
+        back={() => {}}
+      />,
+    );
+    const reopened = edited.querySelector(".http-param-children");
+    if (!reopened) throw new Error("缺少保存的内层参数");
+    expect(field(reopened, "参数名").value).toBe("amount");
+    expect(field(reopened, "类型").value).toBe("integer");
+  });
 });

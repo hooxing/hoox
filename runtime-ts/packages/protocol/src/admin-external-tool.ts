@@ -1,4 +1,4 @@
-import { type Static, Type } from "@sinclair/typebox";
+import { type Static, type TSchema, Type } from "@sinclair/typebox";
 import { IdSchema, IsoTimestampSchema } from "./schemas.js";
 
 const strict = { additionalProperties: false } as const;
@@ -218,16 +218,35 @@ const httpMethod = Type.Union([
   Type.Literal("PATCH"),
 ]);
 const scalar = Type.Union([Type.String(), Type.Number(), Type.Boolean()]);
+const scalarType = Type.Union([
+  Type.Literal("string"),
+  Type.Literal("number"),
+  Type.Literal("integer"),
+  Type.Literal("boolean"),
+]);
+const parameterName = Type.String({ minLength: 1, maxLength: 64 });
+const description = Type.Optional(Type.String({ maxLength: 2048 }));
+const field = <Shape extends TSchema>(shape: Shape) =>
+  Type.Object({ name: parameterName, required: Type.Boolean(), shape }, strict);
+const bodyShape = ($id: string) =>
+  Type.Recursive(
+    (self) =>
+      Type.Union([
+        Type.Object({ type: scalarType, description }, strict),
+        Type.Object(
+          { type: Type.Literal("object"), description, fields: Type.Array(field(self)) },
+          strict,
+        ),
+        Type.Object({ type: Type.Literal("array"), description, items: self }, strict),
+      ]),
+    { $id },
+  );
 const parameter = {
-  name: Type.String({ minLength: 1, maxLength: 64 }),
+  name: parameterName,
   location: Type.Union([Type.Literal("path"), Type.Literal("query"), Type.Literal("body")]),
-  type: Type.Union([
-    Type.Literal("string"),
-    Type.Literal("number"),
-    Type.Literal("integer"),
-    Type.Literal("boolean"),
-  ]),
 };
+const modelParameter = { source: Type.Literal("model"), required: Type.Boolean(), description };
+const bodyParameter = { ...modelParameter, name: parameterName, location: Type.Literal("body") };
 const resultPaths = Type.Array(Type.String({ maxLength: 512 }), { maxItems: 64 });
 const spec = Type.Object(
   {
@@ -237,16 +256,23 @@ const spec = Type.Object(
     pathTemplate: Type.String({ maxLength: 2048 }),
     parameters: Type.Array(
       Type.Union([
+        Type.Object({ ...parameter, ...modelParameter, type: scalarType }, strict),
+        Type.Object(
+          { ...parameter, type: scalarType, source: Type.Literal("fixed"), value: scalar },
+          strict,
+        ),
         Type.Object(
           {
-            ...parameter,
-            source: Type.Literal("model"),
-            required: Type.Boolean(),
-            description: Type.Optional(Type.String({ maxLength: 2048 })),
+            ...bodyParameter,
+            type: Type.Literal("object"),
+            fields: Type.Array(field(bodyShape("HttpBodyField"))),
           },
           strict,
         ),
-        Type.Object({ ...parameter, source: Type.Literal("fixed"), value: scalar }, strict),
+        Type.Object(
+          { ...bodyParameter, type: Type.Literal("array"), items: bodyShape("HttpBodyItem") },
+          strict,
+        ),
       ]),
       { maxItems: 128 },
     ),
@@ -317,7 +343,7 @@ export type AdminHttpOverview = Static<typeof AdminHttpOverviewSchema>;
 export const AdminHttpTrialSchema = Type.Object(
   {
     expectedGeneration,
-    arguments: Type.Record(Type.String(), scalar, { maxProperties: 128 }),
+    arguments: Type.Record(Type.String(), Type.Unknown(), { maxProperties: 128 }),
     confirmWrite: Type.Optional(Type.Literal(true)),
   },
   strict,

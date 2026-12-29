@@ -116,6 +116,16 @@
   align-items: end;
   flex-wrap: wrap;
 }
+.http-page .http-param-children {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  padding-inline-start: 12px;
+  border-inline-start: 1px solid var(--border-hairline);
+}
+.http-page .http-param-children > .ant-btn {
+  justify-self: start;
+}
 .http-page .http-param-line .agent-field {
   flex: 1 1 155px;
 }

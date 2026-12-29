@@ -1,15 +1,28 @@
 export type HttpToolMethod = "GET" | "POST" | "PUT" | "PATCH";
 
+type ScalarType = "string" | "number" | "integer" | "boolean";
+type ValueShape =
+  | { readonly type: ScalarType }
+  | { readonly type: "object"; readonly fields: readonly BodyField[] }
+  | { readonly type: "array"; readonly items: BodyShape };
+type BodyShape = ValueShape & { readonly description?: string };
+type BodyField = Readonly<{ name: string; required: boolean; shape: BodyShape }>;
 type Parameter = Readonly<
-  {
-    name: string;
-    location: "path" | "query" | "body";
-    type: "string" | "number" | "integer" | "boolean";
-  } & (
-    | { source: "model"; required: boolean; description?: string }
-    | { source: "fixed"; value: string | number | boolean }
+  { name: string } & (
+    | {
+        location: "path" | "query" | "body";
+        type: ScalarType;
+        source: "fixed";
+        value: string | number | boolean;
+      }
+    | ({ source: "model"; required: boolean; description?: string } & (
+        | { location: "path" | "query" | "body"; type: ScalarType }
+        | ({ location: "body" } & Exclude<ValueShape, { type: ScalarType }>)
+      ))
   )
 >;
+
+export const MAX_EXTERNAL_TOOL_SCHEMA_DEPTH = 16;
 
 export interface HttpToolSpec {
   readonly format: 1;
@@ -111,16 +124,79 @@ function checkHeader(name: string) {
     invalid();
 }
 
-function scalar(p: Parameter, value: unknown): string | number | boolean {
-  if (typeof value === "string" && p.type === "string" && !value.includes("\0")) return value;
-  if (typeof value === "boolean" && p.type === "boolean") return value;
+function scalar(type: ScalarType, value: unknown): string | number | boolean {
+  if (typeof value === "string" && type === "string" && !value.includes("\0")) return value;
+  if (typeof value === "boolean" && type === "boolean") return value;
   if (
     typeof value === "number" &&
-    ((p.type === "integer" && Number.isSafeInteger(value)) ||
-      (p.type === "number" && Number.isFinite(value)))
+    ((type === "integer" && Number.isSafeInteger(value)) ||
+      (type === "number" && Number.isFinite(value)))
   )
     return value;
   return invalid();
+}
+
+function objectSchema(properties: Map<string, object>, required: string[]) {
+  return {
+    type: "object",
+    properties: Object.fromEntries(properties),
+    required,
+    additionalProperties: false,
+  };
+}
+
+function modelShape(shape: BodyShape, keys: string[], depth: number): object {
+  if (depth > MAX_EXTERNAL_TOOL_SCHEMA_DEPTH) invalid();
+  onlyKeys(shape, [
+    ...keys,
+    "type",
+    "description",
+    ...(shape?.type === "object" ? ["fields"] : shape?.type === "array" ? ["items"] : []),
+  ]);
+  const { type, description } = shape;
+  if (
+    description !== undefined &&
+    (typeof description !== "string" || byteLength(description) > 2048)
+  )
+    invalid();
+  const schema = description === undefined ? {} : { description };
+  if (type === "array") return { ...schema, type, items: modelShape(shape.items, [], depth + 1) };
+  if (type === "object") {
+    if (!Array.isArray(shape.fields)) invalid();
+    const properties = new Map<string, object>();
+    const required: string[] = [];
+    for (const field of shape.fields as readonly BodyField[]) {
+      onlyKeys(field, ["name", "required", "shape"]);
+      checkName(field.name);
+      if (properties.has(field.name) || typeof field.required !== "boolean") invalid();
+      properties.set(field.name, modelShape(field.shape, [], depth + 1));
+      if (field.required) required.push(field.name);
+    }
+    return { ...schema, ...objectSchema(properties, required) };
+  }
+  if (!["string", "integer", "number", "boolean"].includes(type)) invalid();
+  return { ...schema, type };
+}
+
+function bindValue(shape: ValueShape, value: unknown): unknown {
+  if (shape.type === "array") {
+    if (!Array.isArray(value)) invalid();
+    return Array.from(value, (item) => bindValue(shape.items, item));
+  }
+  if (shape.type === "object") {
+    if (!value || typeof value !== "object" || Array.isArray(value)) invalid();
+    const fields = new Map(shape.fields.map((field) => [field.name, field]));
+    for (const field of shape.fields)
+      if (field.required && !Object.hasOwn(value, field.name)) invalid();
+    return Object.fromEntries(
+      Object.entries(value).map(([name, child]) => {
+        const field = fields.get(name);
+        if (!field) invalid();
+        return [name, bindValue(field.shape, child)];
+      }),
+    );
+  }
+  return scalar(shape.type, value);
 }
 
 function pathSegment(value: unknown) {
@@ -177,44 +253,34 @@ export function httpToolModelSchema(endpoint: string, spec: HttpToolSpec) {
   const properties = new Map<string, object>();
   const required: string[] = [];
   for (const p of spec.parameters) {
+    if (!p || typeof p !== "object") invalid();
     checkName(p.name);
-    if (names.has(p.name) || !["string", "integer", "number", "boolean"].includes(p.type))
-      invalid();
+    if (names.has(p.name)) invalid();
     names.add(p.name);
+    if (
+      (p.type === "object" || p.type === "array") &&
+      (p.location !== "body" || p.source !== "model")
+    )
+      invalid();
     if (p.location === "path") {
       if (!address.pathNames.delete(p.name)) invalid();
     } else if (p.location === "query") {
       checkQueryName(p.name);
       if (spec.method !== "GET" && p.source !== "fixed") invalid();
     } else if (p.location !== "body" || spec.method === "GET") invalid();
-    const common = ["name", "type", "source", "location"];
+    const common = ["name", "source", "location"];
     if (p.source === "model") {
-      onlyKeys(p, [...common, "required", "description"]);
-      if (
-        typeof p.required !== "boolean" ||
-        (p.location === "path" && !p.required) ||
-        (p.description !== undefined &&
-          (typeof p.description !== "string" || byteLength(p.description) > 2048))
-      )
-        invalid();
-      properties.set(p.name, {
-        type: p.type,
-        ...(p.description === undefined ? {} : { description: p.description }),
-      });
+      if (typeof p.required !== "boolean" || (p.location === "path" && !p.required)) invalid();
+      properties.set(p.name, modelShape(p, [...common, "required"], 1));
       if (p.required) required.push(p.name);
     } else if (p.source === "fixed") {
-      onlyKeys(p, [...common, "value"]);
-      const value = scalar(p, p.value);
+      onlyKeys(p, [...common, "type", "value"]);
+      const value = scalar(p.type, p.value);
       if (p.location === "path") pathSegment(value);
     } else invalid();
   }
   if (address.pathNames.size) invalid();
-  return {
-    type: "object",
-    properties: Object.fromEntries(properties),
-    required,
-    additionalProperties: false,
-  };
+  return objectSchema(properties, required);
 }
 
 /** 仅从已校验的版本绑定构造路径、查询与正文，禁止参数跨位置覆盖。 */
@@ -232,7 +298,7 @@ export function bindHttpToolRequest(
       if (p.required) invalid();
       continue;
     }
-    const value = scalar(p, p.source === "fixed" ? p.value : args[p.name]);
+    const value = p.source === "fixed" ? scalar(p.type, p.value) : bindValue(p, args[p.name]);
     if (p.location === "path") path = path.replace("{" + p.name + "}", pathSegment(value));
     else if (p.location === "query") query.set(p.name, String(value));
     else body.set(p.name, value);

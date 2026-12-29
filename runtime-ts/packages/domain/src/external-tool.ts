@@ -1,6 +1,11 @@
 import { canonicalJson, digestCanonical } from "./canonical-json.js";
 
-import { type HttpToolMethod, type HttpToolSpec, httpToolModelSchema } from "./http-tool-spec.js";
+import {
+  type HttpToolMethod,
+  type HttpToolSpec,
+  httpToolModelSchema,
+  MAX_EXTERNAL_TOOL_SCHEMA_DEPTH,
+} from "./http-tool-spec.js";
 
 export type ExternalToolSource = "mcp" | "http";
 export type ExternalToolSideEffect = "read_only" | "write" | "destructive";
@@ -74,7 +79,7 @@ export function normalizeExternalToolSchema(input: unknown): {
   const visit = (raw: unknown, depth: number): Record<string, unknown> => {
     if (
       ++nodes > 256 ||
-      depth > 16 ||
+      depth > MAX_EXTERNAL_TOOL_SCHEMA_DEPTH ||
       raw === null ||
       Array.isArray(raw) ||
       typeof raw !== "object"

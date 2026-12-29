@@ -19,6 +19,7 @@ interface JsonSchema {
   readonly items?: JsonSchema | readonly JsonSchema[];
   readonly anyOf?: readonly JsonSchema[];
   readonly allOf?: readonly JsonSchema[];
+  readonly $id?: string;
   readonly $ref?: string;
 }
 
@@ -217,19 +218,26 @@ function mismatches(
   type: ts.Type,
   schema: JsonSchema,
   path: string,
+  ancestors: readonly (readonly [ts.Type, JsonSchema])[] = [],
 ): string[] {
+  if (schema.$ref !== undefined) {
+    const target = ancestors.findLast(([, ancestor]) => ancestor.$id === schema.$ref)?.[1];
+    return target ? mismatches(checker, type, target, path, ancestors) : [`${path}：无法检查 $ref`];
+  }
+  if (ancestors.some(([value, ancestor]) => value === type && ancestor === schema)) return [];
+  const descend = (value: ts.Type, child: JsonSchema, at = path) =>
+    mismatches(checker, value, child, at, [...ancestors, [type, schema]]);
   const has = (value: ts.Type, flags: ts.TypeFlags) => (value.flags & flags) !== 0;
-  if (schema.$ref !== undefined) return [`${path}：无法检查 $ref`];
-  if (schema.allOf) return schema.allOf.flatMap((part) => mismatches(checker, type, part, path));
+  if (schema.allOf) return schema.allOf.flatMap((part) => descend(type, part));
   if (schema.type === undefined && !schema.anyOf && !schema.properties) return [];
   if (has(type, ts.TypeFlags.Any | ts.TypeFlags.Unknown)) return [`${path}：类型不明，无法检查`];
   if (type.isUnion()) {
     return type.types
       .filter((member) => !has(member, ts.TypeFlags.Undefined))
-      .flatMap((member) => mismatches(checker, member, schema, path));
+      .flatMap((member) => descend(member, schema));
   }
   if (schema.anyOf) {
-    const attempts = schema.anyOf.map((branch) => mismatches(checker, type, branch, path));
+    const attempts = schema.anyOf.map((branch) => descend(type, branch));
     return attempts.sort((left, right) => left.length - right.length)[0] ?? [];
   }
   const wrong = [`${path}：返回 ${checker.typeToString(type)}，Schema 要求 ${schema.type}`];
@@ -253,9 +261,7 @@ function mismatches(
       if (!items) return [];
       return elements.flatMap((element, index) => {
         const item = Array.isArray(items) ? items[index] : (items as JsonSchema);
-        return item && !has(element, ts.TypeFlags.Never)
-          ? mismatches(checker, element, item, `${path}[]`)
-          : [];
+        return item && !has(element, ts.TypeFlags.Never) ? descend(element, item, `${path}[]`) : [];
       });
     }
   }
@@ -285,11 +291,11 @@ function mismatches(
     const expected = declared[name] ?? extra;
     const value = checker.getTypeOfSymbol(property);
     if (has(value, ts.TypeFlags.Undefined | ts.TypeFlags.Never)) continue;
-    if (expected) problems.push(...mismatches(checker, value, expected, `${path}.${name}`));
+    if (expected) problems.push(...descend(value, expected, `${path}.${name}`));
     else if (schema.additionalProperties === false)
       problems.push(`${path}.${name}：Schema 未声明，序列化时丢弃`);
   }
-  if (index && extra) problems.push(...mismatches(checker, index, extra, `${path}[键]`));
+  if (index && extra) problems.push(...descend(index, extra, `${path}[键]`));
   return problems;
 }
 

@@ -99,3 +99,11 @@ revision:
 `expectedGeneration` 对新 Definition 可省略或为 `0`；向已有 Definition 追加时必填。文件中的 Definition ID 必须和目标一致。`dryRun: true` 校验格式、管理权限、Agent ID/目标状态、模型凭据引用和外部工具版本，不创建草稿、不写导入审计。校验成功返回 `data.valid: true`；失败返回 `data.valid: false` 和带 `path`、`code`、`message` 的 `errors`。实际导入将 `dryRun` 设为 `false`，成功响应包含新草稿；已发布 Revision 不变，导入不会自动发布。实际失败以 `400` 和 `validationErrors` 返回结构化字段错误。
 
 导入旧 YAML 前须删去 `definition.availability`。后台导入在 `/definition/availability` 返回 `UNKNOWN_FIELD`；CLI 在发送请求前拒绝该文件，并以通用校验失败报告未知字段，不回显字段路径。导出不包含该字段。
+
+### 版本摘要和验证接口
+
+Agent 列表返回所选版本的简介及待发布草稿的 ID 和版本号。两个草稿字段在没有待发布草稿、Agent 已撤销或调用方无管理权限时为 `null`。版本列表的 `hasEvaluations` 表示该版本有评测批次，包含尚未结算的批次。
+
+`POST /v1/playground/runs` 可带 `threadId` 续聊。指定的对话须是本人个人空间里由本人发起的试跑，续聊版本须属于同一个 Agent。找不到符合条件的对话返回 `404 NOT_FOUND`，上一轮尚未结束返回 `409 CONFLICT`。每轮使用新的 `Idempotency-Key`，重试该轮时复用原键。
+
+具备评测读取权限的后台会话可用 `GET /v1/admin/control/evaluations/batches` 读取指定 `definitionId` 的跨评测集批次，并按 `suiteId`、`revisionId` 筛选。 `GET /v1/admin/control/evaluation-suites/{suiteId}/agents` 为该评测集的每个 Agent 返回累计批次数及最近完成的批次。筛查批次和批次组列表可按 `agentDefinitionId` 保留包含该 Agent 运行的条目，数量仍按整批或整组计算。请求参数和响应类型见[管理端 OpenAPI](openapi/admin-v1.json)。

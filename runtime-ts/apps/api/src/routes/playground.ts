@@ -1,5 +1,7 @@
 import type { EvaluationCommand } from "@hoox/persistence/postgres";
 import {
+  type AdminPlaygroundRunRequest,
+  AdminPlaygroundRunRequestSchema,
   adminOperations,
   ErrorEnvelopeSchema,
   IdSchema,
@@ -24,29 +26,12 @@ export function registerPlaygroundRoutes(
   authenticate: AuthenticateRequest,
 ): void {
   if (!playground) return;
-  app.post<{
-    Body: {
-      definitionId: string;
-      revisionId: string;
-      message: string;
-      mocks?: Record<string, unknown>;
-    };
-  }>(
+  app.post<{ Body: AdminPlaygroundRunRequest }>(
     adminOperations.startPlaygroundRun.path,
     {
       preValidation: async (request) => requireJsonContentType(request),
       schema: {
-        body: {
-          type: "object",
-          additionalProperties: false,
-          required: ["definitionId", "revisionId", "message"],
-          properties: {
-            definitionId: IdSchema,
-            revisionId: IdSchema,
-            message: { type: "string", minLength: 1, maxLength: MAX_RUN_INPUT_UTF8_BYTES },
-            mocks: { type: "object", maxProperties: 64, additionalProperties: true },
-          },
-        },
+        body: AdminPlaygroundRunRequestSchema,
         response: {
           200: {
             type: "object",
@@ -67,7 +52,7 @@ export function registerPlaygroundRoutes(
       },
     },
     async (request, reply) => {
-      const { definitionId, revisionId, message } = request.body;
+      const { definitionId, revisionId, threadId, message } = request.body;
       if (
         !message.trim() ||
         Buffer.byteLength(message) > MAX_RUN_INPUT_UTF8_BYTES ||
@@ -80,6 +65,7 @@ export function registerPlaygroundRoutes(
       const input = {
         definitionId,
         revisionId,
+        ...(threadId === undefined ? {} : { threadId }),
         message,
         mocks,
         idempotencyKey: requireIdempotencyKey(request),
@@ -102,6 +88,7 @@ export function registerPlaygroundRoutes(
           throw new ApiFailure("forbidden");
         accepted = await playground.accept({ ...input, scope: auth.scope });
       }
+      if (accepted === null) throw new ApiFailure("not_found");
       if (!accepted) throw new ApiFailure("forbidden");
       void reply.header("cache-control", "private, no-store");
       return success(request, accepted);

@@ -2387,6 +2387,8 @@ describe("仅提供独立评测路由", () => {
       previewBatch: vi.fn(),
       launchBatches: vi.fn(),
       listBatches: vi.fn(),
+      listAgentBatches: vi.fn(),
+      listSuiteAgents: vi.fn(),
       getBatch: vi.fn(),
       getMatrix: vi.fn(),
       getBatchCase: vi.fn(),
@@ -2397,6 +2399,34 @@ describe("仅提供独立评测路由", () => {
     } satisfies NonNullable<AdminControlApiDependencies["independentEvaluations"]>;
     return independentEvaluations;
   }
+
+  it("Agent 评测列表必填定义 ID，评测集 Agent 汇总沿用评测授权", async () => {
+    const evaluations = evaluationFixture();
+    evaluations.listAgentBatches.mockResolvedValue({ items: [] });
+    evaluations.listSuiteAgents.mockResolvedValue({ items: [] });
+    const { app } = fixture(undefined, undefined, undefined, undefined, undefined, evaluations);
+    const base = "/v1/admin/control/evaluations/batches";
+    const suite = "/v1/admin/control/evaluation-suites/suite_test/agents";
+    const headers = { authorization: "Bearer admin" };
+    try {
+      expect((await app.inject({ url: base, headers })).statusCode).toBe(400);
+      expect((await app.inject({ url: suite })).statusCode).toBe(401);
+      expect((await app.inject({ url: `${suite}?limit=101`, headers })).statusCode).toBe(400);
+      expect(evaluations.listAgentBatches).not.toHaveBeenCalled();
+      expect(evaluations.listSuiteAgents).not.toHaveBeenCalled();
+      const query = { definitionId: "agent_one", revisionId: "rev_one", suiteId: "suite_test" };
+      const batchPage = await app.inject({ url: base, query, headers });
+      const agentPage = await app.inject({ url: suite, query: { limit: "1" }, headers });
+      expect(batchPage.json().data).toEqual({ items: [] });
+      expect(agentPage.json().data).toEqual({ items: [] });
+      expect(evaluations.listAgentBatches).toHaveBeenCalledWith(expect.any(String), query);
+      expect(evaluations.listSuiteAgents).toHaveBeenCalledWith(expect.any(String), "suite_test", {
+        limit: 1,
+      });
+    } finally {
+      await app.close();
+    }
+  });
 
   it("脚本判定回传沿用当前操作者并拒绝无效回执", async () => {
     const evaluations = evaluationFixture();

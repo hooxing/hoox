@@ -44,6 +44,8 @@ export type IndependentEvaluationAdminPort = Pick<
   | "previewBatch"
   | "launchBatches"
   | "listBatches"
+  | "listAgentBatches"
+  | "listSuiteAgents"
   | "getBatch"
   | "getMatrix"
   | "getBatchCase"
@@ -423,6 +425,10 @@ export function registerEvaluationRedesignRoutes(
     });
     route("listBatches", (actor, { params, query }) =>
       repo.listBatches(actor, params.suiteId, query),
+    );
+    route("listAgentBatches", (actor, { query }) => repo.listAgentBatches(actor, query));
+    route("listSuiteAgents", (actor, { params, query }) =>
+      repo.listSuiteAgents(actor, params.suiteId, query),
     );
     route("getMatrix", (actor, { params, query }) => repo.getMatrix(actor, params.suiteId, query));
     route("getBatch", (actor, { params }) => repo.getBatch(actor, params.suiteId, params.batchId));

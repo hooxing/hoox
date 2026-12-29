@@ -7,11 +7,24 @@ import {
   AgentRevisionSectionSchema,
   AgentVersionNotesSchema,
 } from "./agent-definition.js";
+import { MAX_RUN_INPUT_UTF8_BYTES } from "./api.js";
 import { ErrorEnvelopeSchema } from "./envelopes.js";
 import { IdSchema, IsoTimestampSchema } from "./schemas.js";
 
 const strict = { additionalProperties: false } as const;
 const expectedGeneration = Type.Integer({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER });
+
+export const AdminPlaygroundRunRequestSchema = Type.Object(
+  {
+    definitionId: IdSchema,
+    revisionId: IdSchema,
+    threadId: Type.Optional(IdSchema),
+    message: Type.String({ minLength: 1, maxLength: MAX_RUN_INPUT_UTF8_BYTES }),
+    mocks: Type.Optional(Type.Record(Type.String(), Type.Unknown(), { maxProperties: 64 })),
+  },
+  strict,
+);
+export type AdminPlaygroundRunRequest = Static<typeof AdminPlaygroundRunRequestSchema>;
 
 export const AdminCreateAgentDefinitionSchema = Type.Object(
   {
@@ -203,6 +216,12 @@ export const AdminAgentDefinitionListSchema = Type.Object(
         {
           definition: AgentDefinitionDtoSchema,
           revision: Type.Optional(AgentRevisionSummarySchema),
+          description: Type.String(),
+          pendingDraftRevisionId: Type.Union([IdSchema, Type.Null()]),
+          pendingDraftRevision: Type.Union([
+            AgentRevisionDtoSchema.properties.revision,
+            Type.Null(),
+          ]),
         },
         strict,
       ),
@@ -212,7 +231,15 @@ export const AdminAgentDefinitionListSchema = Type.Object(
 );
 export type AdminAgentDefinitionList = Static<typeof AdminAgentDefinitionListSchema>;
 export const AdminAgentRevisionHistorySchema = Type.Object(
-  { definition: AgentDefinitionDtoSchema, items: Type.Array(AgentRevisionSummarySchema) },
+  {
+    definition: AgentDefinitionDtoSchema,
+    items: Type.Array(
+      Type.Object(
+        { ...AgentRevisionSummarySchema.properties, hasEvaluations: Type.Boolean() },
+        strict,
+      ),
+    ),
+  },
   strict,
 );
 export type AdminAgentRevisionHistory = Static<typeof AdminAgentRevisionHistorySchema>;

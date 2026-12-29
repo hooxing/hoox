@@ -882,10 +882,10 @@ export function EvaluationCasesPanel({
             <table className="admin-table eval-redesign-table">
               <thead>
                 <tr>
-                  <th style={{ minWidth: 220 }}>{t("caseName")}</th>
-                  <th style={{ minWidth: 260 }}>{t("userInput")}</th>
+                  <th style={{ minWidth: 160 }}>{t("caseName")}</th>
+                  <th style={{ minWidth: 200 }}>{t("userInput")}</th>
                   <th style={{ width: 200 }}>{t("attachmentsAndSource")}</th>
-                  <th style={{ minWidth: 220 }}>{t("assertions")}</th>
+                  <th style={{ minWidth: 180 }}>{t("assertions")}</th>
                   <th style={{ width: 150, textAlign: "right" }}>{t("actions")}</th>
                 </tr>
               </thead>

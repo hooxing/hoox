@@ -298,7 +298,7 @@ function SessionSuitesPage({
                 setDefinitionId(value);
                 resetPagination();
               }}
-              style={{ width: 220 }}
+              style={{ width: 280, maxWidth: "100%" }}
               options={historyAgentOptions(
                 (definitionsQuery.data?.items ?? []).map((item) =>
                   toAgentOption(

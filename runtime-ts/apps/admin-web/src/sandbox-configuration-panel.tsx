@@ -725,9 +725,11 @@ export function SandboxConfigurationPanel({ api = defaultApi }: { api?: SandboxA
                     )}
                   </div>
                   <p>{t("savingCreatesVersion")}</p>
-                  <button className="quiet-button" type="submit">
-                    {t("saveConfiguration")}
-                  </button>
+                  <div className="admin-sticky-actions">
+                    <button className="quiet-button" type="submit">
+                      {t("saveConfiguration")}
+                    </button>
+                  </div>
                 </fieldset>
               </form>
             </details>

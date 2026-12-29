@@ -27,12 +27,11 @@ import {
   type EvaluationMaterializationCleanup,
   type StagedMaterializationEntry,
 } from "./pg-evaluation-attachment-proxy.js";
-import { createRevisionRun } from "./pg-playground.js";
+import { createRevisionFollowUp, createRevisionRun } from "./pg-playground.js";
 import { findFile } from "./pg-resource-filesystem.js";
-import { notifyRunCancelled } from "./pg-run-event-wake.js";
 import { commitUploadOnClient } from "./pg-resource-upload.js";
-import { resourceBlobOperationId } from "./resource-blob-persistence-adapter.js";
 import { inputDigest } from "./pg-run-dispatch.js";
+import { notifyRunCancelled } from "./pg-run-event-wake.js";
 import { SkillSnapshotUnavailableError } from "./pg-skill-runtime.js";
 import {
   cancelThreadQueuedRun,
@@ -40,6 +39,7 @@ import {
   lockThreadExecutionHead,
 } from "./pg-thread-run-queue.js";
 import { type Pool, type PoolClient, withTenantTransaction } from "./postgres.js";
+import { resourceBlobOperationId } from "./resource-blob-persistence-adapter.js";
 import { FORK_SNAPSHOT_SOURCE } from "./thread-context.js";
 
 export interface EvaluationProtectedAttachmentMaterializer {
@@ -281,6 +281,8 @@ export class PgEvaluationCommand {
         rows: [job],
       } = await client.query<{
         planned_run_id: string;
+        run_id: string;
+        input: string;
         definition_id: string;
         revision_id: string;
         case_snapshot: (EvaluationCase & { priorTurns?: readonly EvaluationPriorTurn[] }) | null;
@@ -290,17 +292,17 @@ export class PgEvaluationCommand {
         account_active: boolean;
         actor_active: boolean;
       }>(
-        `SELECT * FROM evaluation_run_command
+        `SELECT * FROM evaluation_turn_command
             WHERE planned_run_id=$1 AND evaluation_run_id=$2`,
         [command.plannedRunId, command.batchId],
       );
       if (!job) return { outcome: "stale" };
-      const id = job.planned_run_id;
+      const { run_id: id, planned_run_id: thread } = job;
       const {
         rows: [existing],
       } = await client.query<{ status: string }>(
-        "SELECT status FROM runs WHERE tenant_id=$1 AND id=$2 AND thread_id=$2 AND origin='evaluation'",
-        [scope.tenantId, id],
+        "SELECT status FROM runs WHERE tenant_id=$1 AND id=$2 AND thread_id=$3 AND origin='evaluation'",
+        [scope.tenantId, id, thread],
       );
       if (
         existing?.status === "succeeded" ||
@@ -312,40 +314,40 @@ export class PgEvaluationCommand {
       if (job.cancel_requested_at !== null || !executorActive) {
         if (!existing)
           return { outcome: job.cancel_requested_at === null ? "unavailable" : "not_started" };
-        const thread = await client.query(
+        const locked = await client.query(
           "SELECT 1 FROM threads WHERE tenant_id=$1 AND id=$2 FOR UPDATE",
-          [scope.tenantId, id],
+          [scope.tenantId, thread],
         );
-        if (!thread.rowCount) throw new Error("评测取消需要重试");
-        await lockThreadExecutionHead(client, scope.tenantId, id);
+        if (!locked.rowCount) throw new Error("评测取消需要重试");
+        await lockThreadExecutionHead(client, scope.tenantId, thread);
         const cancelled = await client.query(
           `UPDATE runs target
                 SET status='cancelled',updated_at=clock_timestamp(),version=version+1
-              WHERE target.tenant_id=$1 AND target.id=$2 AND target.thread_id=$2
+              WHERE target.tenant_id=$1 AND target.id=$2 AND target.thread_id=$4
                 AND target.origin='evaluation'
                 AND target.status NOT IN ('succeeded','failed','cancelled')
                 AND EXISTS (
-                  SELECT 1 FROM evaluation_run_command current_command
-                   WHERE current_command.planned_run_id=target.id
+                  SELECT 1 FROM evaluation_turn_command current_command
+                   WHERE current_command.run_id=target.id
                      AND current_command.evaluation_run_id=$3
                      AND (current_command.cancel_requested_at IS NOT NULL
                        OR NOT current_command.member_active
                        OR NOT current_command.account_active
                        OR NOT current_command.actor_active)
                 ) RETURNING target.id`,
-          [scope.tenantId, id, command.batchId],
+          [scope.tenantId, id, command.batchId, thread],
         );
         if (!cancelled.rowCount) {
           const latest = await client.query<{ status: string }>(
-            "SELECT status FROM runs WHERE tenant_id=$1 AND id=$2 AND thread_id=$2 AND origin='evaluation'",
-            [scope.tenantId, id],
+            "SELECT status FROM runs WHERE tenant_id=$1 AND id=$2 AND thread_id=$3 AND origin='evaluation'",
+            [scope.tenantId, id, thread],
           );
           if (latest.rows[0]?.status !== "cancelled") throw new Error("评测取消需要重试");
         } else {
           await notifyRunCancelled(client, scope.tenantId, id);
           await cancelThreadQueuedRun(client, {
             tenantId: scope.tenantId,
-            threadId: threadId(id),
+            threadId: threadId(thread),
             runId: runId(id),
             evaluationOnly: true,
           });
@@ -353,7 +355,29 @@ export class PgEvaluationCommand {
         return { outcome: "cancelled" };
       }
       if (existing) return { outcome: "active" };
-      if (!executorActive || !job.case_snapshot) return { outcome: "unavailable" };
+      if (!job.case_snapshot) return { outcome: "unavailable" };
+
+      if (id !== thread) {
+        await createRevisionFollowUp(client, {
+          ...scope,
+          threadId: thread,
+          runId: id,
+          revisionId: job.revision_id,
+          origin: "evaluation",
+        });
+        const digest = inputDigest(job.input);
+        await enqueueThreadFollowUp(client, {
+          ...scope,
+          evaluationOnly: true,
+          threadId: thread,
+          runId: id,
+          clientRequestId: id,
+          inputText: job.input,
+          inputDigest: digest,
+          requestDigest: digest,
+        });
+        return { outcome: "active", committedThisAttempt: true };
+      }
 
       const protectedRefs = job.case_snapshot.attachments.filter(
         (ref): ref is Extract<typeof ref, { readonly kind: "protected_copy" }> =>

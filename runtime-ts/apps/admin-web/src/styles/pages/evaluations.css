@@ -36,7 +36,8 @@
 }
 
 .eval-redesign-panel {
-  overflow: hidden;
+  /* clip 不产生滚动容器，保存栏才能固定在视口底部。 */
+  overflow: clip;
   border: 1px solid var(--border-hairline);
   border-radius: var(--radius-card);
   background: var(--surface-card);
@@ -482,6 +483,11 @@ thead .eval-matrix-sticky-col {
   gap: 2px;
 }
 
+/* 数字与「缓存 N」不从中间断开。 */
+.eval-kv-item strong {
+  word-break: keep-all;
+}
+
 .eval-kv-item small,
 .eval-kv-item span {
   color: var(--ink-subtle);
@@ -726,6 +732,13 @@ thead .eval-matrix-sticky-col {
   flex-wrap: wrap;
   align-items: flex-start;
   gap: var(--space-2);
+}
+
+.eval-assertion-editor-row > .ant-input,
+.eval-assertion-editor-row > .ant-input-affix-wrapper {
+  flex: 1;
+  min-width: 240px;
+  width: auto;
 }
 
 .eval-tool-assertion-fields {
@@ -1142,4 +1155,201 @@ details.eval-launch-card > summary {
   .eval-redesign-page .eval-redesign-panel:has(> .eval-matrix-scroll) {
     padding: 16px;
   }
+}
+
+/* 多轮对话评测 */
+.admin-table.eval-cases-table td {
+  height: auto;
+  vertical-align: top;
+}
+
+.eval-cases-actions-cell {
+  text-align: right;
+  vertical-align: top;
+}
+
+.eval-cases-actions-group {
+  justify-content: flex-end;
+}
+
+.eval-turn-input-label {
+  margin-bottom: var(--space-1);
+  color: var(--ink-secondary);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+}
+
+.eval-multiturn-toggle {
+  margin-top: var(--space-2);
+}
+
+.eval-multiturn-fields,
+.eval-multiturn-readonly {
+  display: grid;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+
+.eval-multiturn-scope {
+  margin: 0 0 var(--space-3);
+  color: var(--ink-secondary);
+  font-size: var(--text-xs);
+}
+
+.eval-cell-multiturn {
+  color: var(--ink-subtle);
+  font-size: var(--text-xs);
+  overflow-wrap: anywhere;
+}
+
+.eval-stop-reason {
+  display: grid;
+  gap: var(--space-1);
+  padding: var(--space-3);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-input);
+  background: var(--surface-subtle);
+  font-size: var(--text-xs);
+}
+
+.eval-stop-reason.is-error {
+  border-color: var(--color-alert-text);
+  background: color-mix(in srgb, var(--color-alert-soft) 50%, var(--surface-card));
+}
+
+.eval-stop-reason-title {
+  color: var(--ink-primary);
+  overflow-wrap: anywhere;
+}
+
+.eval-stop-reason-title > span {
+  color: var(--ink-secondary);
+  font-weight: var(--weight-normal);
+}
+
+.eval-stop-reason-detail {
+  color: var(--ink-secondary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.eval-goal-details {
+  font-size: var(--text-xs);
+  color: var(--ink-secondary);
+}
+
+.eval-goal-details > summary {
+  cursor: pointer;
+  width: fit-content;
+}
+
+.eval-chat-turns {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.eval-chat-turn {
+  display: grid;
+  gap: var(--space-2);
+  padding-bottom: var(--space-4);
+  border-bottom: 1px solid var(--border-hairline);
+  min-width: 0;
+}
+
+.eval-chat-turn:last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+.eval-turn-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  color: var(--ink-subtle);
+  font-size: var(--text-xs);
+}
+
+.eval-chat-msg {
+  display: grid;
+  grid-template-columns: 72px minmax(0, 1fr);
+  gap: var(--space-2);
+  align-items: start;
+  min-width: 0;
+}
+
+.eval-chat-role {
+  padding-top: 2px;
+  color: var(--ink-subtle);
+  font-size: var(--text-xs);
+}
+
+.eval-chat-role-sub {
+  display: block;
+  font-size: 11px;
+  color: var(--ink-subtle);
+}
+
+.eval-chat-bubble {
+  white-space: pre-wrap;
+}
+
+.eval-chat-reply .assistant-markdown > :first-child {
+  margin-top: 0;
+}
+
+.eval-chat-reply .assistant-markdown > :last-child {
+  margin-bottom: 0;
+}
+
+.eval-chat-reply .assistant-markdown pre {
+  white-space: pre-wrap;
+}
+
+.eval-chat-reply .assistant-markdown table {
+  display: block;
+  overflow-x: auto;
+}
+
+.eval-chat-bubble,
+.eval-chat-reply {
+  margin: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  min-width: 0;
+}
+
+.eval-chat-msg.is-user .eval-chat-bubble {
+  justify-self: start;
+  max-width: 100%;
+  padding: var(--space-1) var(--space-3);
+  border-radius: var(--radius-input);
+  background: var(--surface-nav-active);
+  color: var(--ink-body);
+}
+
+.eval-turn-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.eval-turn-tool-call {
+  max-width: 100%;
+  padding: 2px var(--space-2);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-sm);
+  background: var(--surface-card);
+  color: var(--ink-body);
+  font-size: var(--text-xs);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.eval-assertion-summary {
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }

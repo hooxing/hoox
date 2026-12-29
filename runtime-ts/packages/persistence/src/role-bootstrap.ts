@@ -243,6 +243,7 @@ const adminControlTables = new Set([
   "agent_evaluation_attachment_commands",
   "agent_evaluation_runs",
   "agent_evaluation_results",
+  "agent_evaluation_turns",
   "agent_evaluation_script_verdicts",
   "agent_evaluation_case_jobs",
   "agent_evaluation_review_configs",
@@ -1901,6 +1902,8 @@ export async function activeTablePolicy(
       policy.set(table, new Set());
     }
   }
+  if (await tableExists(client, schema, "agent_evaluation_turns"))
+    policy.set("agent_evaluation_turns", new Set());
   if (await tableExists(client, schema, "agent_evaluation_script_verdicts"))
     policy.set("agent_evaluation_script_verdicts", new Set());
   if (await hasIndependentEvaluationState(client, schema)) {
@@ -3352,6 +3355,8 @@ async function assertAdminControlBoundary(
     enabled && (await hasAgentEvaluationImportState(client, context.schema));
   if (enabled && (await hasAgentEvaluationExecutionState(client, context.schema))) {
     allowed.set("agent_evaluation_case_jobs", new Set(["INSERT"]));
+    if (await tableExists(client, context.schema, "agent_evaluation_turns"))
+      allowed.set("agent_evaluation_turns", new Set(["INSERT"]));
   }
   if (evaluationImportEnabled) {
     allowed.set("agent_evaluation_case_attachments", new Set(["SELECT", "INSERT", "DELETE"]));
@@ -3714,6 +3719,9 @@ async function assertAdminControlBoundary(
     "admin_user_app_run_origins",
     "admin_evaluation_settlement_attempt",
     "admin_evaluation_local_grader_evidence",
+    "admin_evaluation_case_dialogue",
+    "admin_evaluation_turns",
+    "admin_evaluation_turn_summary",
     "admin_evaluation_case_tool_responses",
     "admin_evaluation_cell_tool_responses",
     "admin_run_artifacts",
@@ -5164,6 +5172,9 @@ async function grantAdminControlAccess(
     "admin_run_model_call_failures",
     "admin_run_trajectory_content",
     "admin_evaluation_local_grader_evidence",
+    "admin_evaluation_case_dialogue",
+    "admin_evaluation_turns",
+    "admin_evaluation_turn_summary",
     "admin_evaluation_case_tool_responses",
     "admin_evaluation_cell_tool_responses",
     registrationDefaultView,
@@ -5406,6 +5417,8 @@ async function grantAdminControlAccess(
           : `GRANT UPDATE ON TABLE ${schema}.agent_evaluation_runs TO ${control}`,
       );
     }
+    if (await tableExists(client, context.schema, "agent_evaluation_turns"))
+      await client.query(`GRANT INSERT ON TABLE ${schema}.agent_evaluation_turns TO ${control}`);
     if (await tableExists(client, context.schema, "agent_evaluation_script_verdicts")) {
       await client.query(
         `GRANT UPDATE(outcome,score,reason,assertion_results) ON TABLE ${schema}.agent_evaluation_results TO ${control};

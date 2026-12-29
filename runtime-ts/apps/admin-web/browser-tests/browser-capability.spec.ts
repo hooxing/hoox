@@ -420,6 +420,12 @@ test("沙箱浏览器模板配置、内存校验状态与 Agent 可选启用开�
   await expect(page.getByText("浏览器模板", { exact: true })).toBeVisible();
   await expect(page.locator('input[name="browserTemplateId"]')).toHaveValue("hoox-office-browser");
   await saveScreenshot(page, info, "sandbox-browser-config.png");
+  // 表单只露出开头时，保存按钮也固定在视口底部。
+  await policy.locator("fieldset").evaluate((element) => {
+    element.scrollIntoView();
+    window.scrollBy(0, -500);
+  });
+  await expect(policy.getByRole("button", { name: "保存配置" })).toBeInViewport({ ratio: 1 });
 
   // 2) Agent 详情「工具与 Skill」：开启沙箱浏览器 -> 提示模板未带浏览器并支持一键跳沙箱服务
   await page.goto(`/admin/agent-definitions/${agentDef.id}?tab=tools`);
@@ -505,6 +511,10 @@ test("沙箱浏览器模板配置、内存校验状态与 Agent 可选启用开�
   const saveDraft = page.getByRole("button", { name: "Save new draft" });
   await expect(saveDraft).toHaveCount(1);
   await expect(saveDraft).toBeEnabled();
+  // 保存栏固定在视口底部；滚到底时回到表单末尾，不盖住最后一项。
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await expect(saveDraft).toBeInViewport({ ratio: 1 });
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
   const advancedBottom = await page.locator(".agent-edit-advanced").boundingBox();
   const dock = await page.locator(".agent-save-dock").boundingBox();
   if (!advancedBottom || !dock) throw new Error("缺少高级设置或保存栏");

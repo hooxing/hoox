@@ -24,9 +24,21 @@ import {
 import { evaluationReplayColumn } from "./pg-evaluation-import.js";
 import { type Pool, TransactionCommitUnknownError, withTransaction } from "./postgres.js";
 
-type Lease = EvaluationCommand & { caseId: string };
+type Lease = EvaluationCommand & { caseId: string; currentRunId?: string };
+type DialogueTurn = {
+  run_id: string;
+  input: string;
+  turn_number: number;
+  attempt_id: string | null;
+  goal: string;
+  max_turns: number;
+  created_at: Date;
+};
+type Decision = { action: "reply" | "completed" | "blocked" | "simulation_error"; text: string };
+type Simulation = { goal: string; turns: readonly { user: string; assistant?: string }[] };
 type ReviewSnapshot = {
   input_text: string;
+  turns: DialogueTurn[];
   prior_turns: EvaluationPriorTurn[] | null;
   assertions: EvaluationRedesignAssertion[];
   revision_content: AgentRevisionContentDto;
@@ -70,23 +82,28 @@ export class EvaluationUsageAppendError extends Error {
 type Settlement = Pick<EvaluationCaseResult, "outcome" | "reason" | "score"> & {
   assertionResults: readonly EvaluationAssertionResult[];
 };
-const REVIEW_FAILURE_CODES = new Set([
-  "review_truncated",
-  "review_http_error",
-  "review_format_invalid",
-  "review_deadline",
-  "review_evidence_too_large",
-  "review_unavailable",
-]);
+const simulationFailures = {
+  review_truncated: "扮演用户的模型输出被截断",
+  review_http_error: "扮演用户的模型请求失败",
+  review_format_invalid: "扮演用户的模型未按要求返回下一句或停止理由",
+  review_deadline: "扮演用户的模型调用超时",
+  review_evidence_too_large: "目标和对话超过扮演用户的输入上限",
+  review_unavailable: "扮演用户的模型不可用",
+};
 
 // 把评审链路的任意异常折叠为固定原因码；未知异常统一为不可用，超时优先标为 deadline。
-function reviewFailureCodeOf(error: unknown, deadlineAborted: boolean): string {
+function reviewFailureCodeOf(
+  error: unknown,
+  deadlineAborted: boolean,
+): keyof typeof simulationFailures {
   if (deadlineAborted) return "review_deadline";
   const message = error instanceof Error ? error.message : "";
   if (message === "reviewer_deadline_exceeded" || message === "evaluation_deadline_exceeded")
     return "review_deadline";
   if (message === "reviewer_evidence_too_large") return "review_evidence_too_large";
-  return REVIEW_FAILURE_CODES.has(message) ? message : "review_unavailable";
+  return Object.hasOwn(simulationFailures, message)
+    ? (message as keyof typeof simulationFailures)
+    : "review_unavailable";
 }
 
 async function abortable<T>(pending: Promise<T>, signal: AbortSignal): Promise<T> {
@@ -124,6 +141,7 @@ export class PgEvaluationDriver {
       readonly userId: string;
       readonly model: EvaluationReviewerModel;
       readonly rubric: string;
+      readonly simulation?: Simulation;
       readonly caseInput: string;
       readonly priorTurns?: readonly EvaluationPriorTurn[];
       readonly evidence: EvaluationEvidence;
@@ -135,6 +153,7 @@ export class PgEvaluationDriver {
         readonly inputTokens?: number;
         readonly outputTokens?: number;
         readonly pricing?: ReviewUsage["pricing"];
+        readonly action?: "reply" | "completed" | "blocked";
         readonly score?: number;
         readonly reason?: string;
         readonly reasonCode?: string;
@@ -178,6 +197,7 @@ export class PgEvaluationDriver {
         const job = (
           await client.query<{
             planned_run_id: string;
+            current_run_id: string | null;
             generation: string;
             tenant_id: string;
           }>(
@@ -190,7 +210,8 @@ export class PgEvaluationDriver {
                     claim_token=$3,generation=generation+1,updated_at=clock_timestamp(),
                     lease_until=clock_timestamp()+$4*interval '1 millisecond'
                FROM picked WHERE evaluation_run_id=$1 AND j.case_id=picked.case_id
-          RETURNING j.planned_run_id,j.generation::text,j.tenant_id`,
+          RETURNING j.planned_run_id,j.generation::text,j.tenant_id,COALESCE((SELECT current_run_id FROM admin_evaluation_turn_summary d
+            WHERE (d.evaluation_run_id,d.case_id)=(j.evaluation_run_id,j.case_id)),NULLIF(j.run_id,j.planned_run_id)) AS current_run_id`,
             [batchId, caseId, token, this.options.leaseMs],
           )
         ).rows[0];
@@ -206,6 +227,7 @@ export class PgEvaluationDriver {
           tenantId: job.tenant_id,
           generation: job.generation,
           plannedRunId: job.planned_run_id,
+          ...(job.current_run_id ? { currentRunId: job.current_run_id } : {}),
         };
       }
       return undefined;
@@ -225,7 +247,13 @@ export class PgEvaluationDriver {
         [lease.batchId, lease.caseId, lease.generation, lease.plannedRunId],
       );
       if (!result.rows[0]) throw new Error("evaluation_snapshot_unavailable");
-      return result.rows[0];
+      const turns = await client.query<DialogueTurn>(
+        `SELECT t.*,r.created_at FROM admin_evaluation_turns t
+        JOIN admin_run_directory r ON r.tenant_id=t.tenant_id AND r.run_id=t.run_id AND r.origin='evaluation'
+        WHERE t.evaluation_run_id=$1 AND t.case_id=$2 ORDER BY t.turn_number`,
+        [lease.batchId, lease.caseId],
+      );
+      return { ...result.rows[0], turns: turns.rows };
     });
   }
   private async readArguments(lease: Lease, attemptId: string | undefined, expires: number) {
@@ -260,6 +288,10 @@ export class PgEvaluationDriver {
     });
     if (status === "stale") return;
     const hasRun = status !== "not_started" && status !== "unavailable";
+    const runId = lease.currentRunId ?? plannedRunId;
+    let turn: DialogueTurn | undefined;
+    let decision: Decision | undefined;
+    let currentAttempt: string | undefined;
     const reserved = new Set<number>();
     const usageFailures: UsageFailure[] = [];
     let assertions: readonly EvaluationRedesignAssertion[] = [];
@@ -272,12 +304,37 @@ export class PgEvaluationDriver {
         const evidenceSignal = AbortSignal.timeout(remainingEvaluationMs(evidenceExpires));
         const snapshot = await this.loadSnapshot(lease, evidenceExpires);
         assertions = snapshot.assertions;
-        const evidence: EvaluationEvidence = await abortable(
-          this.readEvidence(userId, tenantId, plannedRunId, evidenceExpires),
-          evidenceSignal,
-        ).catch(() => ({ finalText: "", toolCalls: [], artifacts: [], unavailable: true }));
-        if (evidence.attemptId !== undefined && !evidence.unavailable)
-          judgedAttemptId = evidence.attemptId;
+        const turns = snapshot.turns;
+        turn = turns.at(-1);
+        if (turn && turn.run_id !== runId) throw new Error("evaluation_turn_mismatch");
+        const history = [...(snapshot.prior_turns ?? [])];
+        const readSample = (id: string): Promise<EvaluationEvidence> =>
+          abortable(this.readEvidence(userId, tenantId, id, evidenceExpires), evidenceSignal).catch(
+            () => ({ finalText: "", toolCalls: [], artifacts: [], unavailable: true }),
+          );
+        const samples: EvaluationEvidence[] = [];
+        for (const item of turns.slice(0, -1)) {
+          const sample = await readSample(item.run_id);
+          if (sample.attemptId !== item.attempt_id)
+            throw new Error("evaluation_turn_attempt_changed");
+          history.push({
+            runId: item.run_id,
+            createdAt: item.created_at.toISOString(),
+            userText: item.input,
+            assistantText: sample.finalText,
+            attachmentNames: [],
+          });
+          samples.push(sample);
+        }
+        const last = await readSample(runId);
+        samples.push(last);
+        const evidence: EvaluationEvidence = {
+          ...last,
+          toolCalls: samples.flatMap((sample) => sample.toolCalls),
+          ...(samples.some((sample) => sample.unavailable) ? { unavailable: true } : {}),
+        };
+        if (!evidence.unavailable) currentAttempt = evidence.attemptId;
+        const caseInput = turn?.input ?? snapshot.input_text;
         const revision = snapshot.revision_content;
         const tools = revision?.tools;
         const enabledTools =
@@ -291,131 +348,174 @@ export class PgEvaluationDriver {
                 ...tools.clientTools.map((tool) => tool.name),
               ])
             : undefined;
-        const argumentEvidence = assertions.some((a) => a.kind === "tool_called_args")
-          ? await this.readArguments(lease, evidence.attemptId, evidenceExpires).catch(
-              () => undefined,
-            )
-          : undefined;
         const testCase = {
           id: lease.caseId,
           name: lease.caseId,
-          inputText: snapshot.input_text,
+          inputText: caseInput,
           attachments: [],
           assertions,
         };
         const prepare = this.prepareReview;
         let reviewWindow: { expires: number; signal: AbortSignal } | undefined;
+        const invoke = async (
+          { rubric, model, assertionIndex }: Parameters<EvaluationReviewerPort["score"]>[0],
+          simulation?: Simulation,
+        ) => {
+          if (!prepare) throw new Error("review_unavailable");
+          if (!reviewWindow) {
+            const expires = performance.now() + REVIEW_TIMEOUT_MS;
+            if (!(await this.extendReviewLease(lease, expires)))
+              throw new Error("review_unavailable");
+            reviewWindow = {
+              expires,
+              signal: AbortSignal.timeout(remainingEvaluationMs(expires)),
+            };
+          }
+          const { expires, signal } = reviewWindow;
+          // 只把原因码交给评估引擎；底层错误文本可能含 URL、凭据或正文，不能外泄。
+          const send = await abortable(
+            prepare({
+              userId: lease.userId,
+              model,
+              rubric,
+              caseInput,
+              ...(simulation ? { simulation } : history.length ? { priorTurns: history } : {}),
+              evidence: simulation
+                ? { finalText: last.finalText, toolCalls: [], artifacts: [] }
+                : evidence,
+              signal,
+              deadline: Math.min(expires, performance.now() + EVIDENCE_TIMEOUT_MS),
+              assertionIndex,
+            }),
+            signal,
+          ).catch((error: unknown) => {
+            throw new Error(reviewFailureCodeOf(error, signal.aborted));
+          });
+          // 预留提交是出站授权的线性化点。此后第一步就是交付已组装的请求；后续撤销按在途处理。
+          const authorized = await this.reserveReview(lease, assertionIndex, model, expires).catch(
+            (error: unknown) => {
+              throw new Error(reviewFailureCodeOf(error, signal.aborted));
+            },
+          );
+          if (!authorized) throw new Error("review_unavailable");
+          const pending = send();
+          if (!simulation) reserved.add(assertionIndex);
+          let reviewed = await abortable(pending, signal).catch((error: unknown) => {
+            throw new Error(reviewFailureCodeOf(error, signal.aborted));
+          });
+          const responses = [reviewed];
+          if (reviewed.reasonCode === "review_format_invalid" && !signal.aborted) {
+            // 重试沿用原请求和用例时限，出站前重新通过原预留策略。
+            try {
+              const retryAuthorized = await this.reserveReview(
+                lease,
+                assertionIndex,
+                model,
+                expires,
+                true,
+              );
+              if (retryAuthorized && !signal.aborted) {
+                reviewed = await abortable(send(), signal);
+                responses.push(reviewed);
+              }
+            } catch (error) {
+              const code = reviewFailureCodeOf(error, signal.aborted);
+              reviewed = {
+                reasonCode: code === "review_unavailable" ? "review_format_invalid" : code,
+              };
+            }
+          }
+          const usages = responses.flatMap(({ inputTokens, outputTokens, pricing }) =>
+            inputTokens === undefined || outputTokens === undefined
+              ? []
+              : [
+                  {
+                    inputTokens,
+                    outputTokens,
+                    ...(pricing === undefined ? {} : { pricing }),
+                  },
+                ],
+          );
+          if (usages.length) {
+            try {
+              await this.recordReviewUsage(lease, assertionIndex, usages);
+            } catch (error) {
+              usageFailures.push({
+                assertionIndex,
+                outcome:
+                  error instanceof Error && error.message === "evaluation_review_append_denied"
+                    ? "attempt_denied"
+                    : writeFailure(error),
+              });
+            }
+          }
+          return reviewed;
+        };
         const reviewer: EvaluationReviewerPort | undefined = prepare
           ? {
-              score: async ({ rubric, model, assertionIndex }) => {
-                if (!reviewWindow) {
-                  const expires = performance.now() + REVIEW_TIMEOUT_MS;
-                  if (!(await this.extendReviewLease(lease, expires)))
-                    throw new Error("review_unavailable");
-                  reviewWindow = {
-                    expires,
-                    signal: AbortSignal.timeout(remainingEvaluationMs(expires)),
-                  };
-                }
-                const { expires, signal } = reviewWindow;
-                // 只把原因码交给评估引擎；底层错误文本可能含 URL、凭据或正文，不能外泄。
-                const send = await abortable(
-                  prepare({
-                    userId: lease.userId,
-                    model,
-                    rubric,
-                    caseInput: snapshot.input_text,
-                    ...(snapshot.prior_turns ? { priorTurns: snapshot.prior_turns } : {}),
-                    evidence,
-                    signal,
-                    deadline: Math.min(expires, performance.now() + EVIDENCE_TIMEOUT_MS),
-                    assertionIndex,
-                  }),
-                  signal,
-                ).catch((error: unknown) => {
-                  throw new Error(reviewFailureCodeOf(error, signal.aborted));
-                });
-                // 预留提交是出站授权的线性化点。此后第一步就是交付已组装的请求；后续撤销按在途处理。
-                const authorized = await this.reserveReview(
-                  lease,
-                  assertionIndex,
-                  model,
-                  expires,
-                ).catch((error: unknown) => {
-                  throw new Error(reviewFailureCodeOf(error, signal.aborted));
-                });
-                if (!authorized) throw new Error("review_unavailable");
-                const pending = send();
-                reserved.add(assertionIndex);
-                let reviewed = await abortable(pending, signal).catch((error: unknown) => {
-                  throw new Error(reviewFailureCodeOf(error, signal.aborted));
-                });
-                const responses = [reviewed];
-                if (reviewed.reasonCode === "review_format_invalid" && !signal.aborted) {
-                  // 重试沿用原请求和用例时限，出站前重新通过原预留策略。
-                  try {
-                    const retryAuthorized = await this.reserveReview(
-                      lease,
-                      assertionIndex,
-                      model,
-                      expires,
-                      true,
-                    );
-                    if (retryAuthorized && !signal.aborted) {
-                      reviewed = await abortable(send(), signal);
-                      responses.push(reviewed);
-                    }
-                  } catch (error) {
-                    const code = reviewFailureCodeOf(error, signal.aborted);
-                    reviewed = {
-                      reasonCode: code === "review_unavailable" ? "review_format_invalid" : code,
-                    };
-                  }
-                }
-                const usages = responses.flatMap(({ inputTokens, outputTokens, pricing }) =>
-                  inputTokens === undefined || outputTokens === undefined
-                    ? []
-                    : [
-                        {
-                          inputTokens,
-                          outputTokens,
-                          ...(pricing === undefined ? {} : { pricing }),
-                        },
-                      ],
-                );
-                if (usages.length) {
-                  try {
-                    await this.recordReviewUsage(lease, assertionIndex, usages);
-                  } catch (error) {
-                    usageFailures.push({
-                      assertionIndex,
-                      outcome:
-                        error instanceof Error &&
-                        error.message === "evaluation_review_append_denied"
-                          ? "attempt_denied"
-                          : writeFailure(error),
-                    });
-                  }
-                }
+              score: async (request) => {
+                const reviewed = await invoke(request);
                 if (reviewed.score === undefined || !reviewed.reason)
                   throw new Error(reviewed.reasonCode ?? "review_format_invalid");
                 return { score: reviewed.score, reason: reviewed.reason };
               },
             }
           : undefined;
-        result = await evaluateCase({
-          testCase,
-          evidence: {
-            ...evidence,
-            ...(enabledTools ? { enabledTools } : {}),
-            ...(argumentEvidence ? { argumentEvidence } : {}),
-          },
-          ...(reviewer === undefined ? {} : { reviewer }),
-          ...(snapshot.reviewer_model === null ? {} : { reviewerModel: snapshot.reviewer_model }),
-          ...(snapshot.reviewer_rubric === null
-            ? {}
-            : { reviewerRubric: snapshot.reviewer_rubric }),
-        });
+        if (turn && turn.turn_number < turn.max_turns) {
+          try {
+            if (!snapshot.reviewer_model || !currentAttempt) throw new Error("review_unavailable");
+            const response = await invoke(
+              { rubric: "", model: snapshot.reviewer_model, assertionIndex: 63 + turn.turn_number },
+              {
+                goal: turn.goal,
+                turns: [
+                  ...history.map((t) => ({
+                    user: t.userText,
+                    ...(t.assistantText ? { assistant: t.assistantText } : {}),
+                  })),
+                  { user: caseInput, assistant: last.finalText },
+                ],
+              },
+            );
+            if (!response.action || !response.reason)
+              throw new Error(response.reasonCode ?? "review_format_invalid");
+            decision = { action: response.action, text: response.reason };
+          } catch (error) {
+            const code = reviewFailureCodeOf(error, false);
+            decision = { action: "simulation_error", text: simulationFailures[code] };
+            result = { outcome: "unknown", assertionResults: [], reason: decision.text };
+          }
+          reviewWindow = undefined;
+        }
+        if (!result && decision?.action !== "reply") {
+          if (currentAttempt) judgedAttemptId = currentAttempt;
+          const argumentEvidence = assertions.some((a) => a.kind === "tool_called_args")
+            ? await Promise.all(
+                samples.map((sample) =>
+                  this.readArguments(
+                    lease,
+                    sample.attemptId,
+                    performance.now() + EVIDENCE_TIMEOUT_MS,
+                  ),
+                ),
+              )
+                .then((rows) => rows.flat())
+                .catch(() => undefined)
+            : undefined;
+          result = await evaluateCase({
+            testCase,
+            evidence: {
+              ...evidence,
+              ...(enabledTools ? { enabledTools } : {}),
+              ...(argumentEvidence ? { argumentEvidence } : {}),
+            },
+            ...(reviewer === undefined ? {} : { reviewer }),
+            ...(snapshot.reviewer_model === null ? {} : { reviewerModel: snapshot.reviewer_model }),
+            ...(snapshot.reviewer_rubric === null
+              ? {}
+              : { reviewerRubric: snapshot.reviewer_rubric }),
+          });
+        }
       } catch {
         result = { outcome: "unknown", assertionResults: [], reason: "正文取证或断言计算失败" };
       }
@@ -429,7 +529,7 @@ export class PgEvaluationDriver {
     let settlementFailure: WriteFailure | undefined;
     try {
       await withTransaction(this.pool, async (client) => {
-        await bind(client, lease.batchId, userId);
+        await bind(client, lease.batchId, userId, tenantId);
         await client.query("SELECT set_config('app.evaluation_token',$1,true)", [lease.token]);
         if (result) {
           for (const index of reserved) {
@@ -448,9 +548,35 @@ export class PgEvaluationDriver {
           }
         }
         // 先锁批次再 CAS 用例；并行结算不会用旧计数覆盖最后一个用例的汇总。
-        await client.query("SELECT id FROM agent_evaluation_runs WHERE id=$1 FOR UPDATE", [
-          lease.batchId,
-        ]);
+        const batch = await client.query<{ cancel_requested_at: Date | null }>(
+          "SELECT id,cancel_requested_at FROM agent_evaluation_runs WHERE id=$1 FOR UPDATE",
+          [lease.batchId],
+        );
+        if (batch.rows[0]?.cancel_requested_at && lease.currentRunId && status !== "active") {
+          result = { outcome: "cancelled", assertionResults: [] };
+          judgedAttemptId = UNJUDGED_EVIDENCE_ATTEMPT;
+        } else if (turn && decision) {
+          const reply = decision.action === "reply";
+          const stored = await client.query(
+            `INSERT INTO agent_evaluation_turns(evaluation_run_id,case_id,tenant_id,thread_id,turn_number,run_id,attempt_id,next_run_id,next_input,stop_reason,explanation)
+            SELECT evaluation_run_id,case_id,tenant_id,planned_run_id,$5,$6,$7,$8,$9,$10,$11 FROM agent_evaluation_case_jobs
+            WHERE evaluation_run_id=$1 AND case_id=$2 AND claim_token=$3 AND generation=$4 AND lease_until>clock_timestamp() FOR UPDATE`,
+            [
+              lease.batchId,
+              lease.caseId,
+              token,
+              generation,
+              turn.turn_number,
+              runId,
+              currentAttempt ?? null,
+              reply ? randomUUID() : null,
+              reply ? decision.text : null,
+              reply ? null : decision.action,
+              reply ? null : decision.text,
+            ],
+          );
+          if (!stored.rowCount) return;
+        }
         const updated = await client.query(
           `UPDATE agent_evaluation_case_jobs
             SET status=$5,run_id=COALESCE($6,run_id),claim_token=NULL,lease_until=NULL,
@@ -463,11 +589,14 @@ export class PgEvaluationDriver {
             token,
             generation,
             result?.outcome === "passed" ? "completed" : (result?.outcome ?? "running"),
-            hasRun ? plannedRunId : null,
+            hasRun ? runId : null,
             this.options.pollMs,
           ],
         );
-        if (!updated.rowCount) return;
+        if (!updated.rowCount) {
+          if (decision) throw new Error("evaluation_lease_lost");
+          return;
+        }
         if (result && updated.rows[0]?.run_id) {
           // 旧镜像直接返回这两列；这里只写非正文摘要，真实理由由同代的受限事实补全。
           // 未得分的评审条目 reason 只是固定的原因标签，可以保留；已得分条目不写评审理由正文。

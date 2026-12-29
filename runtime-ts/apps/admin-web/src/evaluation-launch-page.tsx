@@ -1,11 +1,9 @@
-import { isWriteDiscarded } from "./api.js";
-import { displayError } from "./admin-error-message.js";
-import { useAdminCopy } from "./i18n/copy.js";
-import { WorkspacePageHead } from "./workspace-page-head.js";
-import { evaluationMaxRepeats, type EvaluationRedesignResponse } from "@hoox/protocol";
+import { type EvaluationRedesignResponse, evaluationMaxRepeats } from "@hoox/protocol";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Alert, Button, InputNumber, Select, Space, Spin, Typography } from "antd";
 import { useEffect, useId, useMemo, useState } from "react";
+import { displayError } from "./admin-error-message.js";
+import { isWriteDiscarded } from "./api.js";
 import type {
   EvaluationRedesignAgentApiContract,
   EvaluationRedesignApiContract,
@@ -34,6 +32,8 @@ import {
   RevisionLabel,
   type RevisionLabelEntry,
 } from "./evaluation-revision-labels.js";
+import { useAdminCopy } from "./i18n/copy.js";
+import { WorkspacePageHead } from "./workspace-page-head.js";
 
 const MAX_LAUNCH_TARGETS = 6;
 
@@ -653,10 +653,23 @@ function EvaluationLaunchForm({
                 <dt>{t("validCaseCount")}</dt>
                 <dd className="eval-mono">{preview.totalCases}</dd>
               </div>
-              <div>
-                <dt>{t("plannedRuns")}</dt>
-                <dd className="eval-mono">{preview.totalRuns}</dd>
-              </div>
+              {preview.maxSimulatedReplies !== undefined ? (
+                <>
+                  <div>
+                    <dt>{t("evalMultiTurnMaxAgentReplies")}</dt>
+                    <dd className="eval-mono">{preview.totalRuns}</dd>
+                  </div>
+                  <div>
+                    <dt>{t("evalMultiTurnMaxSimulatedReplies")}</dt>
+                    <dd className="eval-mono">{preview.maxSimulatedReplies}</dd>
+                  </div>
+                </>
+              ) : (
+                <div>
+                  <dt>{t("plannedRuns")}</dt>
+                  <dd className="eval-mono">{preview.totalRuns}</dd>
+                </div>
+              )}
               <div>
                 <dt>{t("missingToolsWarningTitle")}</dt>
                 <dd>{t("itemCount", preview.missingTools.length)}</dd>

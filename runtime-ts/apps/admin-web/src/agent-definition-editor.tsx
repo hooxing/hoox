@@ -1457,7 +1457,7 @@ export function AgentDefinitionEditor({
   }
 
   const saveDock = !readOnly && (
-    <section className="agent-save-dock" aria-label={t("saveNewDraftBar")}>
+    <section className="agent-save-dock admin-sticky-actions" aria-label={t("saveNewDraftBar")}>
       <div className="agent-save-dock-left">
         <Input
           aria-label={t("versionNoteOptional")}

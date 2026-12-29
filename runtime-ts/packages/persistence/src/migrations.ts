@@ -155,6 +155,9 @@ const verifyOnlyMigrations = new Map<number, string>([
   [124, "evaluation_script_verdicts"],
   [125, "evaluation_tool_responses"],
   [126, "evaluation_configured_tool_arguments"],
+  // 轮次表及新视图的授权在迁移内完成，替换的取证视图沿用原授权。
+  [127, "evaluation_turns"],
+  [128, "evaluation_turn_evidence"],
 ]);
 
 export type RuntimeAccessPath = "verify" | "bootstrap";

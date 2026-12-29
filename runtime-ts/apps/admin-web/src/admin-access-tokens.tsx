@@ -276,10 +276,15 @@ export function AdminAccessTokensPage({ api }: { readonly api: AdminAccessTokenA
             rowKey="id"
             dataSource={tokens}
             pagination={false}
-            scroll={{ x: "max-content" }}
+            size="middle"
+            scroll={{ x: 720 }}
             locale={{ emptyText: t("noMatchingTokens") }}
             columns={[
-              { title: t("name"), dataIndex: "name" },
+              {
+                title: t("name"),
+                dataIndex: "name",
+                onCell: () => ({ style: { overflowWrap: "anywhere" } }),
+              },
               {
                 title: t("scope"),
                 render: (_, token) => (

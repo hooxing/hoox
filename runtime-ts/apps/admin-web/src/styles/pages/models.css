@@ -388,7 +388,8 @@
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-card);
   box-shadow: var(--shadow-card);
-  overflow: hidden;
+  /* clip 不产生滚动容器，编辑区底栏才能固定在视口底部。 */
+  overflow: clip;
   transition:
     border-color 140ms ease,
     box-shadow 140ms ease;

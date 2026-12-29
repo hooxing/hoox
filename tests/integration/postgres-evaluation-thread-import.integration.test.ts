@@ -218,7 +218,9 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
       join(tmpdir(), "hoox-evaluation-thread-import-migrations-"),
     );
     for (const migration of (await loadMigrations()).filter(
-      (entry) => entry.version <= 78 || entry.name === "evaluation_tool_responses",
+      (entry) =>
+        entry.version <= 78 ||
+        ["evaluation_tool_responses", "evaluation_turns"].includes(entry.name),
     )) {
       const prefix = String(migration.version).padStart(4, "0");
       for (const direction of ["up", "down"] as const) {

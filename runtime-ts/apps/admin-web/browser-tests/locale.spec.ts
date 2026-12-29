@@ -757,6 +757,83 @@ const mainPages = [
   ["integrations/webhooks", "API access"],
 ] as const;
 
+test("main pages fit 1280px and 1470px with long tool names", async ({ page }) => {
+  const { data } = await mockApi(page, true, "light");
+  const toolName = "mcp__enterprise_resource_planning__create_purchase_order_approval_request";
+  data["/v1/admin/control/evaluation-suites/suite_locale/cases"] = {
+    contentAccess: true,
+    contentVersion: 7,
+    items: [
+      {
+        caseId: "case_locale",
+        name: longAgentName,
+        imported: false,
+        content: {
+          inputText: toolName,
+          assertions: [
+            { kind: "tool_called", negate: true, toolName },
+            { kind: "tool_called_args", toolName, expectedArgs: { order_id: 1 } },
+          ],
+          toolResponses: [{ toolName, status: 503, body: toolName.repeat(3) }],
+          attachments: [],
+        },
+      },
+    ],
+  };
+  data["/v1/admin/control/access-tokens"] = {
+    nextCursor: null,
+    items: [
+      {
+        id: "token_locale",
+        name: toolName,
+        scopes: ["agent-config:write"],
+        createdBy: actor.userId,
+        createdAt: date,
+        lastUsedAt: date,
+        expiresAt: "2099-12-31T23:59:59.000Z",
+        revokedAt: null,
+      },
+    ],
+  };
+  const pages = [
+    ["evaluations/suite_locale/cases", ".eval-redesign-table tbody tr"],
+    ["agent-definitions", ".agent-table tbody tr"],
+    ["evaluations", ".eval-redesign-table tbody tr"],
+    ["runs", ".run-table tbody tr"],
+    ["access-tokens", ".ant-table-row"],
+  ] as const;
+  for (const width of [1280, 1470]) {
+    await page.setViewportSize({ width, height: 850 });
+    for (const [path, row] of pages) {
+      await page.goto(`/admin/${path}`);
+      await expect(page.locator(row).first()).toBeVisible();
+      if (path.endsWith("/cases")) await page.getByRole("button", { name: "编辑断言" }).click();
+      // 页面本身和表格等内部滚动区都不应需要横向滚动。
+      const overflowing = await page.evaluate(() =>
+        [document.documentElement, ...document.querySelectorAll<HTMLElement>("body *")]
+          .filter(
+            (element) =>
+              element.scrollWidth > element.clientWidth + 1 &&
+              (element === document.documentElement ||
+                /auto|scroll/.test(getComputedStyle(element).overflowX)),
+          )
+          .map((element) => element.className || element.tagName),
+      );
+      expect(overflowing, `${path} at ${width}px`).toEqual([]);
+    }
+  }
+  // 有未保存改动时，矮窗口里不滚动也能点到保存。
+  await page.setViewportSize({ width: 1280, height: 500 });
+  await page.goto("/admin/evaluations/suite_locale/cases");
+  await page.locator(".eval-redesign-table tbody textarea").first().fill(caseName);
+  await expect(page.getByRole("button", { name: "保存变更" })).toBeInViewport({ ratio: 1 });
+  // 保存失败的提示在列表上方，要自动滚到能看见的位置。
+  await page.locator(".eval-redesign-table tbody textarea").first().fill("");
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  await page.getByRole("button", { name: "保存变更" }).click();
+  await expect(page.locator(".ant-alert-error")).toBeInViewport();
+});
+
 for (const locale of ["zh-CN", "en"] as const) {
   test(`${locale}: publication dialog accepts a reason for the revision history`, async ({
     page,

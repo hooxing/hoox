@@ -527,6 +527,9 @@ describe("多轮对话评测后台界面", () => {
       expect(document.body.textContent).toContain("模型扮演");
       expect(document.body.textContent).toContain(LONG_TOOL_NAME);
       expect(document.body.textContent).toContain("含扮演用户");
+      // 延迟是各轮平均，模型生成耗时是各轮合计。
+      expect(document.body.textContent).toMatch(/平均每轮延迟[^轮]*3 轮平均/);
+      expect(document.body.textContent).toMatch(/模型生成耗时[^轮]*3 轮合计/);
       // 多轮对话且无轨迹事件时不展示空执行轨迹段。
       expect(document.body.textContent).not.toContain("当前执行记录无可展示的轨迹事件");
       expect(document.body.textContent).not.toContain("执行轨迹");

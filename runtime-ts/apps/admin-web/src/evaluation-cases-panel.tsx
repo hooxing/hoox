@@ -22,7 +22,7 @@ import {
   Tooltip,
   Typography,
 } from "antd";
-import { Fragment, useEffect, useLayoutEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { displayError } from "./admin-error-message.js";
 import {
   EVALUATION_GOAL_MAX_LENGTH,
@@ -388,6 +388,14 @@ export function EvaluationCasesPanel({
     }
     return undefined;
   }
+
+  // 保存栏固定在视口底部，失败提示在列表上方：出现时滚到提示处。
+  const saveAlertRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (errorMessage || versionConflict) {
+      saveAlertRef.current?.scrollIntoView?.({ block: "nearest" });
+    }
+  }, [errorMessage, versionConflict]);
 
   function submitChanges() {
     if (Object.keys(argsErrors).length > 0) {
@@ -808,21 +816,24 @@ export function EvaluationCasesPanel({
         />
       )}
 
-      {versionConflict && (
-        <Alert
-          type="warning"
-          showIcon
-          title={t("versionConflictSuiteUpdated", versionConflict.currentContentVersion)}
-          description={t("unsavedEditsKeptNote")}
-          action={
-            <Button size="small" onClick={() => void refreshLatestAfterConflict()}>
-              {t("loadLatestKeepDraft")}
-            </Button>
-          }
-        />
+      {(versionConflict || errorMessage) && (
+        <div ref={saveAlertRef}>
+          {versionConflict && (
+            <Alert
+              type="warning"
+              showIcon
+              title={t("versionConflictSuiteUpdated", versionConflict.currentContentVersion)}
+              description={t("unsavedEditsKeptNote")}
+              action={
+                <Button size="small" onClick={() => void refreshLatestAfterConflict()}>
+                  {t("loadLatestKeepDraft")}
+                </Button>
+              }
+            />
+          )}
+          {errorMessage && <Alert type="error" showIcon title={errorMessage} />}
+        </div>
       )}
-
-      {errorMessage && <Alert type="error" showIcon title={errorMessage} />}
 
       <section className="eval-redesign-panel" aria-label={t("caseTableEditor")}>
         <div className="eval-redesign-toolbar">
@@ -835,28 +846,6 @@ export function EvaluationCasesPanel({
               onChange={(event) => setSearchFilter(event.target.value)}
               style={{ width: 220 }}
             />
-            {dirtyCount > 0 && (
-              <>
-                <Tag color="warning">{t("unsavedChangesCount", dirtyCount)}</Tag>
-                <Button loading={saveMutation.isPending} onClick={submitChanges}>
-                  {t("saveChanges")}
-                </Button>
-                <Button
-                  disabled={saveMutation.isPending}
-                  onClick={() => {
-                    setDraftUpdates({});
-                    setAddedDrafts([]);
-                    setRetiredIds(new Set());
-                    setArgsErrors({});
-                    setRawArgsText({});
-                    setVersionConflict(undefined);
-                    setErrorMessage(undefined);
-                  }}
-                >
-                  {t("discardChanges")}
-                </Button>
-              </>
-            )}
           </Space>
 
           <Space wrap>
@@ -944,20 +933,13 @@ export function EvaluationCasesPanel({
         ) : (
           <div className="eval-redesign-table-wrap">
             <table className="admin-table eval-redesign-table eval-cases-table">
-              <colgroup>
-                <col className="eval-cases-col-name" />
-                <col className="eval-cases-col-input" />
-                <col className="eval-cases-col-source" />
-                <col className="eval-cases-col-assertions" />
-                <col className="eval-cases-col-actions" />
-              </colgroup>
               <thead>
                 <tr>
-                  <th>{t("caseName")}</th>
-                  <th>{t("userInput")}</th>
-                  <th>{t("attachmentsAndSource")}</th>
-                  <th>{t("assertions")}</th>
-                  <th style={{ textAlign: "right" }}>{t("actions")}</th>
+                  <th style={{ minWidth: 160 }}>{t("caseName")}</th>
+                  <th style={{ minWidth: 200 }}>{t("userInput")}</th>
+                  <th style={{ width: 200 }}>{t("attachmentsAndSource")}</th>
+                  <th style={{ minWidth: 180 }}>{t("assertions")}</th>
+                  <th style={{ width: 150, textAlign: "right" }}>{t("actions")}</th>
                 </tr>
               </thead>
               <tbody>
@@ -1444,6 +1426,30 @@ export function EvaluationCasesPanel({
             >
               {t("nextPage")}
             </Button>
+          </div>
+        )}
+        {dirtyCount > 0 && (
+          <div className="eval-redesign-footer admin-sticky-actions">
+            <Space wrap>
+              <Tag color="warning">{t("unsavedChangesCount", dirtyCount)}</Tag>
+              <Button loading={saveMutation.isPending} onClick={submitChanges}>
+                {t("saveChanges")}
+              </Button>
+              <Button
+                disabled={saveMutation.isPending}
+                onClick={() => {
+                  setDraftUpdates({});
+                  setAddedDrafts([]);
+                  setRetiredIds(new Set());
+                  setArgsErrors({});
+                  setRawArgsText({});
+                  setVersionConflict(undefined);
+                  setErrorMessage(undefined);
+                }}
+              >
+                {t("discardChanges")}
+              </Button>
+            </Space>
           </div>
         )}
       </section>

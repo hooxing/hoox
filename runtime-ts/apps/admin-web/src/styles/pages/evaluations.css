@@ -36,7 +36,8 @@
 }
 
 .eval-redesign-panel {
-  overflow: hidden;
+  /* clip 不产生滚动容器，保存栏才能固定在视口底部。 */
+  overflow: clip;
   border: 1px solid var(--border-hairline);
   border-radius: var(--radius-card);
   background: var(--surface-card);
@@ -1156,46 +1157,10 @@ details.eval-launch-card > summary {
   }
 }
 
-/* 多轮对话评测与长工具名防溢出 */
-.admin-table.eval-cases-table {
-  table-layout: fixed;
-  min-width: 700px;
-}
-
-.admin-table.eval-cases-table th {
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-
+/* 多轮对话评测 */
 .admin-table.eval-cases-table td {
   height: auto;
   vertical-align: top;
-  overflow-wrap: anywhere;
-}
-
-.admin-table.eval-cases-table .ant-tag {
-  max-width: 100%;
-  white-space: normal;
-}
-
-.eval-cases-col-name {
-  width: 17%;
-}
-
-.eval-cases-col-input {
-  width: 35%;
-}
-
-.eval-cases-col-source {
-  width: 13%;
-}
-
-.eval-cases-col-assertions {
-  width: 21%;
-}
-
-.eval-cases-col-actions {
-  width: 14%;
 }
 
 .eval-cases-actions-cell {

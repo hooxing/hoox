@@ -665,13 +665,13 @@ export function EvaluationResultDrawer({
 
           <section className="eval-kv-strip" aria-label={t("caseRunAndJudgeMetrics")}>
             <div className="eval-kv-item">
-              <small>{isMultiTurn ? t("evalMultiTurnTotalLatency") : t("averageLatency")}</small>
+              <small>{isMultiTurn ? t("evalMultiTurnAverageLatency") : t("averageLatency")}</small>
               <strong className="eval-mono">
                 {formatLatencyMs(detail.metrics.averageLatencyMs)}
               </strong>
               <span>
                 {detail.turnCount !== undefined
-                  ? t("evalMultiTurnTurnsTotal", detail.turnCount)
+                  ? t("evalMultiTurnTurnsAverage", detail.turnCount)
                   : formatCoverageBadge(detail.metrics.latencyCoverage, t)}
               </span>
             </div>

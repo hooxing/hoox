@@ -612,6 +612,21 @@ test.describe("多轮对话评测界面与防溢出验证", () => {
       if (width === 1280) await maybeShot(page, "1-edit-1280-zh-light.png");
       if (width === 1470) await maybeShot(page, "1-edit-1470-zh-light.png");
 
+      // 有未保存修改时保存栏固定在底部；滚到底后它排在最后一项之后，不盖住内容。
+      await page.getByRole("textbox", { name: "用户想办成什么" }).first().fill("改过的目标");
+      const saveBar = page.locator(".admin-sticky-actions");
+      await expect(saveBar).toBeVisible();
+      await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+      const lastRowBox = await page.locator(".eval-cases-table tbody tr").last().boundingBox();
+      const saveBarBox = await saveBar.boundingBox();
+      expect((lastRowBox?.y ?? 0) + (lastRowBox?.height ?? 0)).toBeLessThanOrEqual(
+        (saveBarBox?.y ?? 0) + 1,
+      );
+      expect((saveBarBox?.y ?? 0) + (saveBarBox?.height ?? 0)).toBeLessThanOrEqual(900);
+      await assertNoHorizontalOverflow(page, width);
+      await maybeShot(page, `1-edit-save-bar-${width}-zh-light.png`, false);
+      await page.getByRole("button", { name: "放弃修改" }).click();
+
       // ③ 结果矩阵：第 1/2/3 次、轮数与停止原因；单轮行不显示多余的「—」。
       await page.getByRole("tab", { name: "结果矩阵" }).click();
       const matrixTable = page.locator(".eval-matrix-table");

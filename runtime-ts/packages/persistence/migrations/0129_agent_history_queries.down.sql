@@ -1,0 +1,2 @@
+DROP VIEW admin_run_screening_group_agents;
+DROP INDEX agent_evaluation_runs_definition_history_idx,agent_evaluation_runs_definition_revision_idx,run_agent_snapshots_definition_run_idx;

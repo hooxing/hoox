@@ -149,7 +149,11 @@ async function mockApi(
     },
   };
   const { content: revisionContent, ...revisionMetadata } = revision;
-  const revisionSummary = { ...revisionMetadata, displayName: revisionContent.displayName };
+  const revisionSummary = {
+    ...revisionMetadata,
+    displayName: revisionContent.displayName,
+    hasEvaluations: false,
+  };
   const draft: AgentRevisionDto = {
     ...revision,
     id: "revision_locale_draft",
@@ -464,6 +468,9 @@ async function mockApi(
         {
           definition: agent,
           revision: revisionSummary,
+          description: revisionContent.description,
+          pendingDraftRevisionId: includePublishDraft ? draft.id : null,
+          pendingDraftRevision: includePublishDraft ? draft.revision : null,
         },
       ],
       builtinToolLimit: [],
@@ -478,6 +485,7 @@ async function mockApi(
             {
               ...draftMetadata,
               displayName: draftContent.displayName,
+              hasEvaluations: false,
               changedSections: ["display"],
             },
             revisionSummary,

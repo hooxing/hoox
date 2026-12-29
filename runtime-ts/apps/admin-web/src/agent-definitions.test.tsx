@@ -78,8 +78,19 @@ function summary({ content, versionNotes, ...rest }: AgentRevisionDto) {
   return {
     ...rest,
     displayName: content.displayName,
+    hasEvaluations: false,
     ...(rest.id === previous.id || versionNotes === undefined ? {} : { versionNotes }),
     changedSections: ["instructions", "display"] as ("instructions" | "display")[],
+  };
+}
+
+function listItem(definition: AgentDefinitionDto, revision: AgentRevisionDto) {
+  return {
+    definition,
+    revision: summary(revision),
+    description: revision.content.description,
+    pendingDraftRevisionId: revision.status === "draft" ? revision.id : null,
+    pendingDraftRevision: revision.status === "draft" ? revision.revision : null,
   };
 }
 
@@ -130,7 +141,7 @@ function fixture(canManage: boolean) {
           versions: ["2.0.0", "1.0.0"],
         },
       ],
-      items: [{ definition, revision: summary(current) }],
+      items: [listItem(definition, current)],
     })),
     listAgentRevisions: vi.fn<AgentDefinitionApiContract["listAgentRevisions"]>(async () => ({
       definition,
@@ -400,6 +411,7 @@ describe("后台 Agent 管理", () => {
         items: [
           ...before.items,
           {
+            ...listItem(definition, current),
             definition: { ...definition, id: "agent_imported", status: "draft" },
             revision: { ...summary(current), displayName: "导入的助手", status: "draft" },
           },
@@ -488,13 +500,15 @@ describe("后台 Agent 管理", () => {
       externalToolOptions: [],
       skillOptions: [],
       items: [
-        { definition, revision: summary(current) },
+        listItem(definition, current),
         {
+          ...listItem(definition, current),
           definition: { ...definition, id: "disabled_agent", status: "disabled" },
           revision: { ...summary(current), displayName: "已停用助手" },
         },
 
         {
+          ...listItem(draftDef, previous),
           definition: draftDef,
           revision: {
             ...summary(previous),
@@ -1730,7 +1744,7 @@ describe("后台 Agent 管理", () => {
       pinnedModelOptions: [],
       externalToolOptions: [],
       skillOptions: [],
-      items: [{ definition, revision: summary(current) }],
+      items: [listItem(definition, current)],
     }));
     api.listAgentRevisions.mockImplementation(async () => ({
       definition,
@@ -1864,7 +1878,7 @@ describe("后台 Agent 管理", () => {
       pinnedModelOptions: [],
       externalToolOptions: [],
       skillOptions: [],
-      items: [{ definition, revision: summary(current) }],
+      items: [listItem(definition, current)],
     }));
     api.listAgentRevisions.mockImplementation(async () => ({
       definition,
@@ -1965,7 +1979,7 @@ describe("后台 Agent 管理", () => {
         pinnedModelOptions: [],
         externalToolOptions: [],
         skillOptions: [],
-        items: [{ definition, revision: summary(current) }],
+        items: [listItem(definition, current)],
       };
     });
 
@@ -2356,7 +2370,7 @@ describe("后台 Agent 管理", () => {
         pinnedModelOptions: [],
         externalToolOptions: [],
         skillOptions: [],
-        items: [{ definition, revision: summary(current) }],
+        items: [listItem(definition, current)],
       }),
     );
     api.listAgentRevisions.mockImplementation(async () => ({
@@ -2487,7 +2501,7 @@ describe("后台 Agent 管理", () => {
         pinnedModelOptions: [],
         externalToolOptions: [],
         skillOptions: [],
-        items: [{ definition, revision: summary(current) }],
+        items: [listItem(definition, current)],
       });
     });
     api.listAgentRevisions.mockImplementation(async () => ({
@@ -2652,7 +2666,7 @@ describe("后台 Agent 管理", () => {
       pinnedModelOptions: [],
       externalToolOptions: [],
       skillOptions: [],
-      items: [{ definition, revision: summary(current) }],
+      items: [listItem(definition, current)],
     }));
     api.createAgentDefinition.mockImplementation(() => pendingCreate.promise);
 
@@ -2737,7 +2751,7 @@ describe("后台 Agent 管理", () => {
         pinnedModelOptions: [],
         externalToolOptions: [],
         skillOptions: [],
-        items: [{ definition, revision: summary(current) }],
+        items: [listItem(definition, current)],
       };
     });
 
@@ -3735,7 +3749,7 @@ describe("后台 Agent 管理", () => {
       pinnedModelOptions: [],
       externalToolOptions: [],
       skillOptions: [],
-      items: [{ definition: pubDefinition, revision: summary(publishedV2) }],
+      items: [listItem(pubDefinition, publishedV2)],
     });
     api.listAgentRevisions.mockResolvedValue({
       definition: pubDefinition,
@@ -3830,7 +3844,7 @@ describe("后台 Agent 管理", () => {
       pinnedModelOptions: [],
       externalToolOptions: [],
       skillOptions: [],
-      items: [{ definition: draftDef, revision: summary(draftRev) }],
+      items: [listItem(draftDef, draftRev)],
     });
     api.listAgentRevisions.mockResolvedValue({
       definition: draftDef,
@@ -4167,7 +4181,7 @@ describe("已撤销 Agent 的独立恢复", () => {
       pinnedModelOptions: [],
       externalToolOptions: [],
       skillOptions: [],
-      items: [{ definition: revokedDef, revision: summary(revokedRev) }],
+      items: [listItem(revokedDef, revokedRev)],
     });
     api.listAgentRevisions.mockResolvedValue({
       definition: revokedDef,

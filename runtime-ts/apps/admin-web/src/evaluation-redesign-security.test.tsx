@@ -29,6 +29,9 @@ function agentsFixture(): EvaluationRedesignAgentApiContract {
       skillOptions: [],
       items: [
         {
+          description: "",
+          pendingDraftRevisionId: null,
+          pendingDraftRevision: null,
           definition: {
             id: "agent_refund",
             status: "published",

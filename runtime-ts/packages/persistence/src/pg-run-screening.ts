@@ -1,30 +1,31 @@
-import type { CliRunAccess } from "@hoox/admin-control";
 import { randomUUID } from "node:crypto";
+import type { CliRunAccess } from "@hoox/admin-control";
 import {
   AdminControlServiceError,
   canInspectScreeningFile,
-  defaultScreeningProfile,
   decideRunScreening,
   decisionInputUsdPerMillion,
+  defaultScreeningProfile,
   type FullScreeningEvidence,
   fullScreeningEstimatedTokens,
   fullScreeningVersion,
-  ruleScreening,
-  screeningAssessment,
-  screeningStructuredText,
   type RunTrajectoryReaderPort,
-  type ScreeningFile,
+  ruleScreening,
   type ScreeningDecisionOutcome,
   type ScreeningEvent,
   type ScreeningEvidence,
+  type ScreeningFile,
+  screeningAssessment,
   screeningDefaultLimit,
   screeningDisclosure,
   screeningEstimatedTokensPerRun,
   screeningLabelMatches,
   screeningMaximumBatchSize,
   screeningReasonText,
+  screeningStructuredText,
 } from "@hoox/admin-control";
 import type {
+  RunScreeningBatchListQuery,
   RunScreeningCategory,
   RunScreeningCoverageSource,
   RunScreeningDetail,
@@ -34,26 +35,26 @@ import type {
   RunScreeningGroupResultQuery,
   RunScreeningGroupScope,
   RunScreeningPageQuery,
+  RunScreeningProfile,
   RunScreeningReview,
   RunScreeningScope,
   RunScreeningSettingsWrite,
   RunScreeningTrendQuery,
-  RunScreeningProfile,
 } from "@hoox/protocol";
 import { readFileReferences } from "@hoox/protocol/file-references";
 import { stripAttachmentsFromUserFacingPrompt } from "@hoox/resource";
-import type { Pool, PoolClient } from "pg";
 import type { SkillContentStore } from "@hoox/skill";
+import type { Pool, PoolClient } from "pg";
 import { apiEndUserJoin } from "./api-end-user-join.js";
 import type { BlobStore, StableBlobRef } from "./blob-store.js";
 import { cliRunAccessPredicate, setCliRunAccess } from "./cli-user-app-run-scope.js";
-import { resolveActiveEvaluationContentAccess } from "./pg-evaluation-import.js";
-import {
-  type EncryptedModelProviderCredential,
+import type {
+  EncryptedModelProviderCredential,
   ModelProviderCredentialCipher,
 } from "./model-provider-credential.js";
-import { withTransaction } from "./postgres.js";
+import { resolveActiveEvaluationContentAccess } from "./pg-evaluation-import.js";
 import { readScreeningTrends } from "./pg-run-screening-trends.js";
+import { withTransaction } from "./postgres.js";
 import {
   normalizeGroupScope,
   type ScreeningCandidate,
@@ -841,15 +842,21 @@ export class PgRunScreeningRepository {
     });
   }
 
-  listBatches(actor: string, tenantId: string, query: RunScreeningPageQuery) {
+  listBatches(actor: string, tenantId: string, query: RunScreeningBatchListQuery) {
     return this.scoped(actor, tenantId, async (client) => {
       const limit = query.limit ?? 50;
       const rows = (
         await client.query<BatchRow>(
           `${batchProjection} WHERE batch.tenant_id=$1
          AND ($2::text IS NULL OR (batch.created_at,batch.id)<(SELECT created_at,id FROM run_screening_batches WHERE tenant_id=$1 AND id=$2))
+         AND ($4::text IS NULL OR EXISTS (
+           SELECT 1 FROM run_screening_batch_runs member
+           JOIN admin_run_screening_terminal_runs run USING (tenant_id,run_id)
+           WHERE member.tenant_id=batch.tenant_id AND member.batch_id=batch.id
+             AND run.agent_definition_id=$4
+         ))
         ORDER BY batch.created_at DESC,batch.id DESC LIMIT $3`,
-          [tenantId, query.cursor ?? null, limit + 1],
+          [tenantId, query.cursor ?? null, limit + 1, query.agentDefinitionId ?? null],
         )
       ).rows;
       const items = rows.slice(0, limit).map(batchView);
@@ -1243,17 +1250,23 @@ export class PgRunScreeningRepository {
     return this.platform(actor, (client) => this.getGroupInside(client, groupId));
   }
 
-  listGroups(actor: string, query: RunScreeningPageQuery) {
+  listGroups(actor: string, query: RunScreeningBatchListQuery) {
     return this.platform(actor, async (client) => {
       const limit = query.limit ?? 50;
       const page = (
         await client.query<{ group_id: string }>(
           `WITH grouped AS (
-             SELECT group_id,min(created_at) AS created_at FROM admin_run_screening_groups GROUP BY group_id
+             SELECT group_id,min(created_at) AS created_at FROM admin_run_screening_groups
+             ${query.agentDefinitionId === undefined ? "" : "WHERE group_id IN (SELECT group_id FROM admin_run_screening_group_agents WHERE agent_definition_id=$3)"}
+             GROUP BY group_id
            ) SELECT group_id FROM grouped
              WHERE $1::text IS NULL OR (created_at,group_id)<(SELECT created_at,group_id FROM grouped WHERE group_id=$1)
              ORDER BY created_at DESC,group_id DESC LIMIT $2`,
-          [query.cursor ?? null, limit + 1],
+          [
+            query.cursor ?? null,
+            limit + 1,
+            ...(query.agentDefinitionId === undefined ? [] : [query.agentDefinitionId]),
+          ],
         )
       ).rows.map((row) => row.group_id);
       const ids = page.slice(0, limit);

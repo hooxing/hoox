@@ -198,6 +198,9 @@ export interface AgentDefinitionAdminRepositoryPort
     readonly items: readonly {
       readonly definition: StoredAgentDefinition;
       readonly revision?: StoredAgentRevisionSummary;
+      readonly description: string;
+      readonly pendingDraftRevisionId: string | null;
+      readonly pendingDraftRevision: number | null;
     }[];
   }>;
   listRevisions(
@@ -206,7 +209,9 @@ export interface AgentDefinitionAdminRepositoryPort
   ): Promise<
     | {
         readonly definition: StoredAgentDefinition;
-        readonly items: readonly StoredAgentRevisionSummary[];
+        readonly items: readonly (StoredAgentRevisionSummary & {
+          readonly hasEvaluations: boolean;
+        })[];
       }
     | undefined
   >;

@@ -34,6 +34,11 @@ import {
 } from "../../runtime-ts/packages/persistence/src/postgres.js";
 import { RunTrajectoryCipher } from "../../runtime-ts/packages/persistence/src/run-trajectory-cipher.js";
 import { PgRunTrajectoryStore } from "../../runtime-ts/packages/persistence/src/run-trajectory-store.js";
+import type {
+  AdminAgentDefinitionList,
+  AdminAgentRevisionHistory,
+} from "../../runtime-ts/packages/protocol/src/admin-agent-definition.js";
+import type { EvaluationRedesignResponse } from "../../runtime-ts/packages/protocol/src/admin-evaluation-redesign.js";
 import { serializeAgentConfiguration } from "../../runtime-ts/packages/protocol/src/agent-configuration.js";
 import {
   createIsolationDatabase,
@@ -1113,6 +1118,142 @@ it("Agent 目录、修订与 YAML 导入导出遵守工作流归属，浏览器�
       status: "revoked",
     });
   }
+});
+
+it("Agent 评测跨集分页，每个评测集按 Agent 汇总最近完成批次和次数", async () => {
+  const admin = tenants.platformAdmin;
+  const { a, b } = workspaces;
+  const first = await createAgent(a, "history");
+  const second = await createAgent(b, "history");
+  const source = await agents.readAdminRevision(
+    admin.user.id,
+    first.definitionId,
+    first.revisionId,
+  );
+  if (!source) throw new Error("缺少 Agent 历史夹具");
+  const revisionPath = `${agentBase}/${first.definitionId}/revisions`;
+  const evaluated = `${first.definitionId}_evaluated`;
+  const draft = `${first.definitionId}_draft`;
+  for (const [revisionId, expectedGeneration] of [
+    [evaluated, 1],
+    [draft, 2],
+  ] as const) {
+    data(
+      await request(admin, "POST", revisionPath, {
+        revisionId,
+        expectedGeneration,
+        content: { ...source.content, description: "只写在草稿里的简介" },
+      }),
+      201,
+    );
+  }
+  const suites = "/v1/admin/control/evaluation-suites";
+  const one = await evaluations.independent.createSuite(admin.user.id, {
+    name: "历史甲",
+    description: "",
+  });
+  const two = await evaluations.independent.createSuite(admin.user.id, {
+    name: "历史乙",
+    description: "",
+  });
+  const groupId = "history_samples";
+  await database.admin.query(
+    `INSERT INTO agent_evaluation_runs
+       (id,definition_id,revision_id,suite_id,suite_version,tenant_id,created_by,status,
+        max_concurrency,total_cases,passed_cases,failed_cases,created_at,finished_at,sample_group_id)
+     VALUES
+       ('history_finished',$1,$2,$3,1,$4,$5,'completed',1,2,2,0,now()-interval '4 hours',now()-interval '1 hour',$6),
+       ('history_repeat',$1,$2,$3,1,$4,$5,'completed',1,2,1,1,now()-interval '3 hours',now()-interval '2 hours',$6),
+       ('history_new',$1,$7,$3,1,$4,$5,'queued',1,2,0,0,now()-interval '30 minutes',NULL,NULL),
+       ('history_other_suite',$1,$7,$8,1,$4,$5,'completed',1,1,1,0,now()-interval '1 hour',now(),NULL),
+       ('history_other_agent',$9,$10,$3,1,$4,$5,'queued',1,2,0,0,now(),NULL,NULL)`,
+    [
+      first.definitionId,
+      evaluated,
+      one.suiteId,
+      admin.scope.tenantId,
+      admin.user.id,
+      groupId,
+      first.revisionId,
+      two.suiteId,
+      second.definitionId,
+      second.revisionId,
+    ],
+  );
+  const list = data<AdminAgentDefinitionList>(await request(admin, "GET", agentBase));
+  expect(list.items.find(({ definition }) => definition.id === first.definitionId)).toMatchObject({
+    description: source.content.description,
+    pendingDraftRevisionId: draft,
+    pendingDraftRevision: 3,
+  });
+  expect(list.items.find(({ definition }) => definition.id === second.definitionId)).toMatchObject({
+    pendingDraftRevisionId: null,
+    pendingDraftRevision: null,
+  });
+  const revisions = data<AdminAgentRevisionHistory>(await request(admin, "GET", revisionPath));
+  expect(revisions.items.map(({ id, hasEvaluations }) => [id, hasEvaluations])).toEqual([
+    [draft, false],
+    [evaluated, true],
+    [first.revisionId, true],
+  ]);
+  type BatchPage = EvaluationRedesignResponse<"listAgentBatches">["data"];
+  type SuitePage = EvaluationRedesignResponse<"listSuiteAgents">["data"];
+  const history = `/v1/admin/control/evaluations/batches?definitionId=${first.definitionId}`;
+  const page = data<BatchPage>(await request(admin, "GET", `${history}&limit=1`));
+  expect(page.items.map(({ batchId }) => batchId)).toEqual(["history_new"]);
+  expect(page.nextCursor).toBeDefined();
+  const tail = data<BatchPage>(await request(admin, "GET", `${history}&cursor=${page.nextCursor}`));
+  expect(tail.items.map(({ batchId, suiteName }) => [batchId, suiteName])).toEqual([
+    ["history_other_suite", "历史乙"],
+    ["history_repeat", "历史甲"],
+    ["history_finished", "历史甲"],
+  ]);
+  const filtered = `${history}&suiteId=${one.suiteId}&revisionId=${evaluated}`;
+  expect((await request(admin, "GET", `${filtered}&cursor=${page.nextCursor}`)).statusCode).toBe(
+    400,
+  );
+  const repeated = data<BatchPage>(await request(admin, "GET", filtered));
+  expect(repeated.items).toMatchObject([
+    {
+      batchId: "history_repeat",
+      revision: 2,
+      passedCases: 1,
+      totalCases: 2,
+      sampleGroupId: groupId,
+    },
+    {
+      batchId: "history_finished",
+      revision: 2,
+      passedCases: 2,
+      totalCases: 2,
+      sampleGroupId: groupId,
+    },
+  ]);
+  expect(
+    repeated.items[0]?.samples?.map(({ batchId, passedCases }) => [batchId, passedCases]),
+  ).toEqual([
+    ["history_finished", 2],
+    ["history_repeat", 1],
+  ]);
+  const suiteAgents = `${suites}/${one.suiteId}/agents`;
+  const agentsPage = data<SuitePage>(await request(admin, "GET", `${suiteAgents}?limit=1`));
+  expect(agentsPage.nextCursor).toBeDefined();
+  const agentsTail = data<SuitePage>(
+    await request(admin, "GET", `${suiteAgents}?cursor=${agentsPage.nextCursor}`),
+  );
+  expect([...agentsPage.items, ...agentsTail.items]).toMatchObject([
+    {
+      definitionId: first.definitionId,
+      displayName: source.content.displayName,
+      batchCount: 3,
+      latestCompletedBatch: { batchId: "history_finished", passedCases: 2, revision: 2 },
+    },
+    { definitionId: second.definitionId, batchCount: 1, latestCompletedBatch: null },
+  ]);
+  denied(await request(b.side.member, "GET", history), 403);
+  denied(await request(b.side.member, "GET", suiteAgents), 403);
+  denied(await request(a, "GET", history), 403);
+  denied(await request(a, "GET", suiteAgents), 403);
 });
 
 it("评测导入校验源运行所属空间和内容权限", async () => {

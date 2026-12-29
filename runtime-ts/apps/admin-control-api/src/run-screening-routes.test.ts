@@ -37,12 +37,20 @@ it("后台筛查校验会话、幂等键，设置响应只返回凭据配置状�
     questionSetVersion: "full-context-v1" as const,
     versions: [],
   }));
+  const listBatches = vi.fn(async () => ({ items: [] }));
+  const listGroups = vi.fn(async () => ({ items: [] }));
   const app = createAdminControlApiApp({
     auth: {
       resolve: async ({ authorization }) =>
         authorization === "Bearer member" ? { userId: userId("user_member") } : undefined,
     },
-    runScreening: { launch, saveSettings, trends } as unknown as RunScreeningRoutesPort,
+    runScreening: {
+      launch,
+      saveSettings,
+      trends,
+      listBatches,
+      listGroups,
+    } as unknown as RunScreeningRoutesPort,
     control: {} as AdminControlApiDependencies["control"],
     identity: {} as AdminControlApiDependencies["identity"],
     modelCatalog: {} as AdminControlApiDependencies["modelCatalog"],
@@ -99,6 +107,17 @@ it("后台筛查校验会话、幂等键，设置响应只返回凭据配置状�
       },
       undefined,
     );
+    const query = { agentDefinitionId: "agent_a" };
+    expect(
+      (
+        await app.inject({ url: `${adminRunScreeningPath}/tenant_a/batches`, query, headers })
+      ).json().data,
+    ).toEqual({ items: [] });
+    expect(
+      (await app.inject({ url: `${adminRunScreeningPath}/groups`, query, headers })).json().data,
+    ).toEqual({ items: [] });
+    expect(listBatches).toHaveBeenCalledWith("user_member", "tenant_a", query);
+    expect(listGroups).toHaveBeenCalledWith("user_member", query);
   } finally {
     await app.close();
   }

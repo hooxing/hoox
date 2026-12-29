@@ -17,6 +17,7 @@ import {
 } from "./admin-external-tool.js";
 import { adminRunScreeningPath } from "./admin-run-screening.js";
 import { evaluationCaseInputErrors } from "./evaluation-case-input.js";
+import { IdSchema } from "./schemas.js";
 import {
   CreateSkillSubmissionRequestSchema,
   PublishSkillSubmissionRequestSchema,
@@ -145,6 +146,8 @@ export const adminOperations = {
   launchEvaluationBatches: evaluation("launchBatches", "evaluations:run", keyed),
   getEvaluationBatch: evaluation("getBatch", "evaluations:read"),
   listEvaluationBatches: evaluation("listBatches", "evaluations:read"),
+  listAgentEvaluationBatches: evaluation("listAgentBatches", "administrator:session"),
+  listEvaluationSuiteAgents: evaluation("listSuiteAgents", "administrator:session"),
   cancelEvaluationBatch: evaluation("cancelBatch", "evaluations:run"),
   getEvaluationMatrix: evaluation("getMatrix", "evaluations:read"),
   getEvaluationBatchCase: evaluation("getBatchCase", "evaluations:read"),
@@ -209,6 +212,8 @@ export const adminOperations = {
     success: [202],
   }),
   getScreeningBatch: operation("GET", screeningBatch, "screening:read"),
+  listScreeningBatches: operation("GET", `${screeningTenant}/batches`, "administrator:session"),
+  listScreeningGroups: operation("GET", `${adminRunScreeningPath}/groups`, "administrator:session"),
   listScreeningResults: operation("GET", `${screeningBatch}/results`, "screening:read"),
   cancelScreeningBatch: operation("POST", `${screeningBatch}/cancel`, "screening:run"),
   getScreeningTrends: operation("GET", `${screeningTenant}/trends`, "screening:read"),
@@ -219,6 +224,7 @@ const cliPlaygroundRunSchema = Type.Object(
   {
     definitionId: Type.String({ minLength: 1 }),
     revisionId: Type.String({ minLength: 1 }),
+    threadId: Type.Optional(IdSchema),
     message: Type.String({ minLength: 1 }),
     mocks: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
   },

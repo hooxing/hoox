@@ -254,7 +254,7 @@ const batchDetails: Record<string, unknown> = {
     turnCount: 4,
     stopReason: "blocked",
     assertions: [
-      { assertionIndex: 0, outcome: "failed", reasonCode: "tool_missing" },
+      { assertionIndex: 0, outcome: "failed", reasonCode: "args_mismatch" },
       { assertionIndex: 1, outcome: "failed" },
       { assertionIndex: 2, outcome: "failed" },
     ],
@@ -597,26 +597,40 @@ test.describe("多轮对话评测界面与防溢出验证", () => {
 
       await editBtn.click();
       await expect(page.getByText("检查看整段对话")).toBeVisible();
+      // 「回复包含文本」的类型选择、输入框、移除断言按钮应在同一行。
+      const containsRow = page
+        .locator(".eval-assertion-editor-row")
+        .filter({ has: page.locator('input[value="申请编号"]') });
+      const containsInputBox = await containsRow.locator('input[value="申请编号"]').boundingBox();
+      const containsRemoveBox = await containsRow
+        .getByRole("button", { name: "移除断言" })
+        .boundingBox();
+      expect(containsInputBox).not.toBeNull();
+      expect(containsRemoveBox).not.toBeNull();
+      expect(Math.abs((containsInputBox?.y ?? 0) - (containsRemoveBox?.y ?? 0))).toBeLessThan(12);
       await assertNoHorizontalOverflow(page, width);
       if (width === 1280) await maybeShot(page, "1-edit-1280-zh-light.png");
       if (width === 1470) await maybeShot(page, "1-edit-1470-zh-light.png");
 
-      // ③ 结果矩阵：第 1/2/3 次、轮数与停止原因。
+      // ③ 结果矩阵：第 1/2/3 次、轮数与停止原因；单轮行不显示多余的「—」。
       await page.getByRole("tab", { name: "结果矩阵" }).click();
       const matrixTable = page.locator(".eval-matrix-table");
       await expect(matrixTable.getByText("第 1 次", { exact: true })).toBeVisible();
       await expect(matrixTable.getByText("第 3 次", { exact: true })).toBeVisible();
       await expect(matrixTable.getByText("5 轮 · 办完了")).toBeVisible();
       await expect(matrixTable.getByText("4 轮 · 办不下去")).toBeVisible();
+      const singleRow = matrixTable.locator("tbody tr").filter({ hasText: "直接办理 · 24 期" });
+      await expect(singleRow.getByText("—", { exact: true })).toHaveCount(0);
       await assertNoHorizontalOverflow(page, width);
       if (width === 1470) await maybeShot(page, "3-matrix-1470-zh-light.png");
 
-      // ② 单题结果（通过 & 失败）：完整对话、模型扮演、每轮超长工具名、停止原因。
+      // ② 单题结果（通过 & 失败）：完整对话、模型扮演、每轮超长工具名、停止原因；无轨迹时不显示空轨迹段。
       await matrixTable.getByText("5 轮 · 办完了").click();
       await expect(page.getByText("停止原因：扮演用户的模型认为办完了")).toBeVisible();
       await expect(page.getByText("第 1 次，共 3 次")).toBeVisible();
       await expect(page.getByText("模型扮演").first()).toBeVisible();
       await expect(page.getByText(LONG_TOOL_NAME).first()).toBeVisible();
+      await expect(page.getByText("当前执行记录无可展示的轨迹事件")).toHaveCount(0);
       await waitForDrawerSettled(page);
       await assertNoHorizontalOverflow(page, width);
       if (width === 1470) {

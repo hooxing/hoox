@@ -728,6 +728,13 @@ thead .eval-matrix-sticky-col {
   gap: var(--space-2);
 }
 
+.eval-assertion-editor-row > .ant-input,
+.eval-assertion-editor-row > .ant-input-affix-wrapper {
+  flex: 1;
+  min-width: 240px;
+  width: auto;
+}
+
 .eval-tool-assertion-fields {
   display: grid;
   flex: 1;

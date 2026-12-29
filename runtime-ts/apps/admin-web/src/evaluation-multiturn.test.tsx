@@ -527,6 +527,9 @@ describe("多轮对话评测后台界面", () => {
       expect(document.body.textContent).toContain("模型扮演");
       expect(document.body.textContent).toContain(LONG_TOOL_NAME);
       expect(document.body.textContent).toContain("含扮演用户");
+      // 多轮对话且无轨迹事件时不展示空执行轨迹段。
+      expect(document.body.textContent).not.toContain("当前执行记录无可展示的轨迹事件");
+      expect(document.body.textContent).not.toContain("执行轨迹");
     });
 
     const debugBtn = Array.from(document.body.querySelectorAll("button")).find((btn) =>
@@ -596,6 +599,10 @@ describe("多轮对话评测后台界面", () => {
       expect(root.textContent).toContain("4 轮 · 办不下去");
       expect(root.textContent).toContain("采样 · 通过 2 · 失败 1");
     });
+    const singleRow = Array.from(root.querySelectorAll("tbody tr")).find((row) =>
+      row.textContent?.includes("直接办理 · 24 期"),
+    );
+    expect(singleRow?.textContent).not.toContain("—");
   });
 
   it("发起预检：含多轮题时显示 Agent 回复上限和扮演用户次数上限，单轮题保持原样", async () => {

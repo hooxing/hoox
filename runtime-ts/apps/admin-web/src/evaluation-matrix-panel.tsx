@@ -837,15 +837,11 @@ export function EvaluationMatrixPanel({
                               {cellMultiTurnSummary && (
                                 <div className="eval-cell-multiturn">{cellMultiTurnSummary}</div>
                               )}
-                              {(cell.score !== undefined ||
-                                cell.changeReason !== undefined ||
-                                !cellMultiTurnSummary) && (
+                              {(cell.score !== undefined || cell.changeReason !== undefined) && (
                                 <div className="eval-cell-bottom">
-                                  {(cell.score !== undefined || !cellMultiTurnSummary) && (
+                                  {cell.score !== undefined && (
                                     <span className="eval-mono">
-                                      {cell.score !== undefined
-                                        ? t("scoreN", cell.score.toFixed(2))
-                                        : "—"}
+                                      {t("scoreN", cell.score.toFixed(2))}
                                     </span>
                                   )}
                                   {cell.changeReason && (

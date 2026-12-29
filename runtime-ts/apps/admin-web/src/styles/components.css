@@ -588,6 +588,21 @@
   font-weight: var(--weight-semibold);
 }
 
+/* 工具名、文件名常常没有空格：列表里的标签和代码块内换行，不能把表格和卡片撑宽。
+   表格单元格里的状态标签不在此列，窄列中保持整词。 */
+body :is(.ant-space-item, .agent-summary-chips) > .ant-tag {
+  max-width: 100%;
+  /* 单行时与胶囊外观相同，换行后不会变成椭圆。 */
+  border-radius: var(--radius-input);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+body .assistant-markdown pre,
+body .assistant-markdown pre code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .ant-modal .ant-modal-content {
   border: 1px solid var(--border-hairline);
   border-radius: var(--radius-card);

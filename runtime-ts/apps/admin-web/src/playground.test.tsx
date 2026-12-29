@@ -127,11 +127,22 @@ function mount({
   return { page, fetcher };
 }
 
+function pickRevisionOption(page: HTMLElement, optionText: string) {
+  const trigger = page.querySelector<HTMLButtonElement>('[role="combobox"][aria-label="版本"]');
+  if (!trigger) throw new Error("未找到版本下拉框");
+  act(() => trigger.click());
+  const option = [...document.querySelectorAll<HTMLButtonElement>('[role="option"]')].find((el) =>
+    el.textContent?.includes(optionText),
+  );
+  if (!option) throw new Error(`未找到版本选项：${optionText}`);
+  act(() => option.click());
+}
+
 async function chooseDraft(page: HTMLElement) {
   await settle();
   select(field<HTMLSelectElement>(page, "Agent"), input.definitionId);
   await settle();
-  select(field<HTMLSelectElement>(page, "版本"), input.revisionId);
+  pickRevisionOption(page, "第 3 版");
   await settle();
   enter(page.querySelector<HTMLTextAreaElement>('textarea[aria-label="用户消息"]')!, input.message);
 }
@@ -328,14 +339,16 @@ describe("后台 Playground", () => {
     await chooseDraft(page);
     select(field<HTMLSelectElement>(page, "Agent"), "agent_second");
     await settle();
-    const revision = field<HTMLSelectElement>(page, "版本");
-    expect(revision.value).toBe("");
-    expect(revision.textContent).toContain("已发布");
-    expect(
-      revision.querySelector<HTMLOptionElement>('option[value="rev_second_revoked"]')?.disabled,
-    ).toBe(true);
+    const trigger = page.querySelector<HTMLButtonElement>('[role="combobox"][aria-label="版本"]')!;
+    expect(trigger.textContent).toContain("选择版本");
+    act(() => trigger.click());
+    const options = [...document.querySelectorAll<HTMLButtonElement>('[role="option"]')];
+    const revokedOption = options.find((el) => el.textContent?.includes("第 1 版"));
+    expect(revokedOption?.disabled).toBe(true);
+    const publishedOption = options.find((el) => el.textContent?.includes("第 2 版"));
+    expect(publishedOption).toBeTruthy();
     expect(button(page, "发起运行").disabled).toBe(true);
-    select(revision, "rev_second_published");
+    act(() => publishedOption!.click());
     enter(page.querySelector<HTMLTextAreaElement>('textarea[aria-label="用户消息"]')!, "   ");
     expect(button(page, "发起运行").disabled).toBe(true);
     expect(fetcher.mock.calls.some(([path]) => path === endpoint)).toBe(false);

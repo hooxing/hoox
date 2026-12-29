@@ -590,7 +590,7 @@
 
 /* 工具名、文件名常常没有空格：列表里的标签和代码块内换行，不能把表格和卡片撑宽。
    表格单元格里的状态标签不在此列，窄列中保持整词。 */
-body :is(.ant-space-item, .agent-summary-chips) > .ant-tag {
+body .ant-space-item > .ant-tag {
   max-width: 100%;
   /* 单行时与胶囊外观相同，换行后不会变成椭圆。 */
   border-radius: var(--radius-input);
@@ -759,4 +759,417 @@ time[datetime] {
   body .ant-segmented .ant-segmented-thumb {
     opacity: 0;
   }
+}
+
+/* ── 10. 统一非原生勾选框、单选框、下拉框、头像与版本标签 ── */
+input[type="checkbox"]:not(.ant-checkbox-input):not([role="switch"]),
+input[type="radio"]:not(.ant-radio-input) {
+  appearance: none;
+  -webkit-appearance: none;
+  position: relative;
+  display: inline-grid;
+  place-content: center;
+  flex: 0 0 auto;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  border: 1.5px solid var(--border-control);
+  background: var(--surface-card);
+  color: var(--color-on-primary);
+  vertical-align: middle;
+  cursor: pointer;
+  transition:
+    background var(--motion-fast) ease,
+    border-color var(--motion-fast) ease,
+    box-shadow var(--motion-fast) ease;
+}
+
+input[type="checkbox"]:not(.ant-checkbox-input):not([role="switch"]) {
+  border-radius: 5px;
+}
+
+input[type="radio"]:not(.ant-radio-input) {
+  border-radius: 50%;
+}
+
+input[type="checkbox"]:not(.ant-checkbox-input):not([role="switch"]):hover:not(:disabled),
+input[type="radio"]:not(.ant-radio-input):hover:not(:disabled) {
+  border-color: var(--ink-primary);
+}
+
+input[type="checkbox"]:not(.ant-checkbox-input):not([role="switch"]):focus-visible,
+input[type="radio"]:not(.ant-radio-input):focus-visible {
+  outline: 2px solid var(--focus-outline);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 3px var(--focus-halo);
+}
+
+input[type="checkbox"]:not(.ant-checkbox-input):not([role="switch"]):checked,
+input[type="checkbox"]:not(.ant-checkbox-input):not([role="switch"]):indeterminate {
+  border-color: var(--color-primary);
+  background: var(--color-primary);
+}
+
+input[type="checkbox"]:not(.ant-checkbox-input):not([role="switch"]):checked::after {
+  content: "";
+  width: 5px;
+  height: 9px;
+  margin-top: -1.5px;
+  border-right: 2px solid var(--color-on-primary);
+  border-bottom: 2px solid var(--color-on-primary);
+  transform: rotate(42deg);
+}
+
+input[type="checkbox"]:not(.ant-checkbox-input):not([role="switch"]):indeterminate::after {
+  content: "";
+  width: 8px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--color-on-primary);
+}
+
+input[type="radio"]:not(.ant-radio-input):checked {
+  border-color: var(--color-primary);
+  background: var(--surface-card);
+}
+
+input[type="radio"]:not(.ant-radio-input):checked::after {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--color-primary);
+}
+
+input[type="checkbox"]:not(.ant-checkbox-input):not([role="switch"]):disabled,
+input[type="radio"]:not(.ant-radio-input):disabled {
+  cursor: not-allowed;
+  opacity: var(--opacity-disabled);
+  background: var(--surface-subtle);
+}
+
+input[type="checkbox"]:not(.ant-checkbox-input):not([role="switch"]):checked:disabled,
+input[type="checkbox"]:not(.ant-checkbox-input):not([role="switch"]):indeterminate:disabled {
+  background: var(--color-primary);
+}
+
+/* 原生下拉框外观只此一套，页面样式只定尺寸与校验状态；:where 让页面的类选择器能覆盖。 */
+select:where(:not([multiple]):not([size])) {
+  min-height: var(--control-h);
+  border: 1.5px solid var(--border-control);
+  border-radius: var(--radius-input);
+  padding-inline-start: 12px;
+  background-color: var(--surface-card);
+  color: var(--ink-body);
+  transition:
+    border-color var(--motion-fast) ease,
+    box-shadow var(--motion-fast) ease;
+}
+
+select:where(:not([multiple]):not([size]):hover:not(:disabled)) {
+  border-color: var(--ink-secondary);
+}
+
+select:where(:not([multiple]):not([size]):disabled) {
+  background-color: var(--surface-subtle);
+  color: var(--ink-subtle);
+}
+
+/* 自定义非原生下拉框 */
+.admin-dropdown-select {
+  position: relative;
+  display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.admin-dropdown-select.is-full {
+  display: flex;
+  width: 100%;
+}
+
+.admin-dropdown-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  height: 36px;
+  padding: 0 12px;
+  border: 1.5px solid var(--border-control);
+  border-radius: var(--radius-input);
+  background: var(--surface-card);
+  color: var(--ink-body);
+  font-size: var(--text-sm);
+  line-height: 1.3;
+  text-align: left;
+  transition:
+    border-color var(--motion-fast) ease,
+    box-shadow var(--motion-fast) ease,
+    background var(--motion-fast) ease;
+}
+
+.admin-dropdown-trigger:hover:not(:disabled) {
+  border-color: var(--ink-secondary);
+}
+
+.admin-dropdown-trigger[aria-expanded="true"],
+.admin-dropdown-trigger:focus-visible {
+  border-color: var(--ink-primary);
+  outline: 2px solid var(--focus-outline);
+  outline-offset: 1px;
+}
+
+.admin-dropdown-trigger:disabled {
+  color: var(--ink-subtle);
+  background: var(--surface-subtle);
+  border-color: var(--border-hairline);
+  opacity: 1;
+}
+
+.admin-dropdown-trigger-value {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.admin-dropdown-trigger-value.is-placeholder {
+  color: var(--ink-subtle);
+}
+
+.admin-dropdown-chevron {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  color: var(--ink-subtle);
+  transition: transform var(--motion-fast) ease;
+}
+
+.admin-dropdown-trigger[aria-expanded="true"] .admin-dropdown-chevron {
+  transform: rotate(180deg);
+}
+
+.admin-dropdown-popover {
+  position: fixed;
+  z-index: 1060;
+  min-width: 200px;
+  max-width: min(420px, calc(100vw - 24px));
+  max-height: min(360px, calc(100vh - 32px));
+  overflow-y: auto;
+  padding: 6px;
+  border: 1px solid var(--border-hairline);
+  border-radius: 14px;
+  background: var(--surface-card);
+  box-shadow: var(--shadow-popover);
+}
+
+.admin-dropdown-group-label {
+  padding: 6px 10px 4px;
+  color: var(--ink-subtle);
+  font-size: 11.5px;
+  font-weight: var(--weight-semibold);
+}
+
+.admin-dropdown-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-height: 34px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--ink-body);
+  font-size: 13px;
+  line-height: 1.35;
+  text-align: left;
+  cursor: pointer;
+}
+
+.admin-dropdown-option:hover:not(:disabled),
+.admin-dropdown-option.is-active:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--ink-primary);
+}
+
+.admin-dropdown-option.is-selected {
+  background: var(--surface-nav-active);
+  color: var(--ink-primary);
+  font-weight: var(--weight-semibold);
+}
+
+.admin-dropdown-option:disabled {
+  color: var(--ink-subtle);
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.admin-dropdown-option-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.admin-dropdown-option-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.admin-dropdown-option-meta {
+  flex: 0 0 auto;
+  color: var(--ink-subtle);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.admin-dropdown-option-check {
+  flex: 0 0 auto;
+  color: var(--ink-primary);
+  font-size: 12px;
+}
+
+.admin-dropdown-fold-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--ink-subtle);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.admin-dropdown-fold-toggle:hover {
+  background: var(--surface-hover);
+  color: var(--ink-primary);
+}
+
+.admin-dropdown-sep {
+  height: 1px;
+  margin: 5px 4px;
+  background: var(--border-hairline);
+}
+
+/* 共用 Agent 头像 */
+.agent-avatar {
+  display: inline-grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  color: var(--agent-avatar-ink);
+  font-weight: var(--weight-bold);
+  font-size: 14px;
+  line-height: 1;
+  user-select: none;
+}
+
+.agent-avatar.is-lg {
+  width: 46px;
+  height: 46px;
+  border-radius: 13px;
+  font-size: 21px;
+}
+
+.agent-avatar.is-sm {
+  width: 22px;
+  height: 22px;
+  border-radius: 7px;
+  font-size: 12px;
+}
+
+.agent-avatar.hue-0 {
+  background: var(--agent-avatar-0);
+}
+.agent-avatar.hue-1 {
+  background: var(--agent-avatar-1);
+}
+.agent-avatar.hue-2 {
+  background: var(--agent-avatar-2);
+}
+.agent-avatar.hue-3 {
+  background: var(--agent-avatar-3);
+}
+.agent-avatar.hue-4 {
+  background: var(--agent-avatar-4);
+}
+.agent-avatar.hue-5 {
+  background: var(--agent-avatar-5);
+}
+.agent-avatar.hue-6 {
+  background: var(--agent-avatar-6);
+}
+.agent-avatar.hue-7 {
+  background: var(--agent-avatar-7);
+}
+
+/* 共用版本标签 */
+.agent-ver {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1.5px solid transparent;
+  background: var(--surface-subtle);
+  color: var(--ink-primary);
+  font-size: 12px;
+  font-weight: var(--weight-bold);
+  line-height: 1;
+  white-space: nowrap;
+  flex: 0 0 auto;
+  font-variant-numeric: tabular-nums;
+}
+
+.agent-ver em {
+  font-style: normal;
+  font-weight: var(--weight-semibold);
+  font-size: 11px;
+  opacity: 0.85;
+}
+
+.agent-ver.is-live {
+  background: var(--color-accent);
+  color: var(--color-on-accent);
+}
+
+.agent-ver.is-draft {
+  background: transparent;
+  border: 1.5px dashed var(--ink-subtle);
+  color: var(--ink-primary);
+}
+
+.agent-ver.is-revoked {
+  background: var(--color-alert-soft);
+  color: var(--color-alert-text);
+}
+
+button.agent-ver {
+  cursor: pointer;
+}
+
+button.agent-ver:hover:not(:disabled) {
+  filter: brightness(0.96);
+}
+
+.agent-ver-chevron {
+  display: inline-flex;
+  align-items: center;
+  font-size: 10px;
+  opacity: 0.78;
 }

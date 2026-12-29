@@ -102,7 +102,8 @@ for (const outcome of ["succeeded", "failed"] as const) {
     });
     await page.goto("/admin/playground");
     await page.getByRole("combobox", { name: /^Agent/ }).selectOption(definition.id);
-    await page.getByRole("combobox", { name: /^版本/ }).selectOption(revision.id);
+    await page.getByRole("combobox", { name: /^版本/ }).click();
+    await page.locator('.admin-dropdown-popover [role="option"]').first().click();
     await page.getByLabel("用户消息").fill(question);
     await page.getByRole("button", { name: "发起运行" }).click();
     for (const [i, [, message]] of stages.entries()) {

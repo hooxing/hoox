@@ -2,6 +2,8 @@ import { type EvaluationRedesignResponse, evaluationMaxRepeats } from "@hoox/pro
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Alert, Button, InputNumber, Select, Space, Spin, Typography } from "antd";
 import { useEffect, useId, useMemo, useState } from "react";
+import { type RevisionSummaryItem } from "./agent-harness.js";
+import { RevisionSelect } from "./agent-ui.js";
 import { displayError } from "./admin-error-message.js";
 import { isWriteDiscarded } from "./api.js";
 import type {
@@ -26,8 +28,6 @@ import {
 } from "./evaluation-redesign-session.js";
 import {
   buildRevisionLabelMap,
-  formatRevisionLabel,
-  formatRevisionTooltip,
   lookupRevisionLabel,
   RevisionLabel,
   type RevisionLabelEntry,
@@ -502,24 +502,22 @@ function EvaluationLaunchForm({
                     setPickerRevisionId("");
                   }}
                 />
-                <Select
-                  aria-label={t("targetVersion")}
+                <RevisionSelect
+                  ariaLabel={t("targetVersion")}
                   placeholder={
-                    pickerDefinitionId ? t("selectDraftOrPublished") : t("selectAgentFirst")
+                    pickerDefinitionId
+                      ? revisionsQuery.isLoading
+                        ? t("loadingVersions")
+                        : t("selectDraftOrPublished")
+                      : t("selectAgentFirst")
                   }
-                  disabled={!pickerDefinitionId}
-                  loading={revisionsQuery.isLoading}
-                  virtual={false}
-                  value={pickerRevisionId || undefined}
-                  options={testableRevisions.map((rev) => {
-                    const info = lookupRevisionLabel(pickerRevisionMap, pickerDefinitionId, rev.id);
-                    return {
-                      value: rev.id,
-                      label: formatRevisionLabel({ info, fallbackStatus: rev.status }, t),
-                      title: formatRevisionTooltip(info, t),
-                    };
-                  })}
-                  onChange={(value) => setPickerRevisionId(value ?? "")}
+                  disabled={!pickerDefinitionId || revisionsQuery.isLoading}
+                  items={testableRevisions as readonly RevisionSummaryItem[]}
+                  definitionId={pickerDefinitionId}
+                  revisionMap={pickerRevisionMap}
+                  onlineRevisionId={revisionsQuery.data?.definition?.currentRevisionId}
+                  value={pickerRevisionId}
+                  onChange={setPickerRevisionId}
                 />
                 <Button
                   disabled={

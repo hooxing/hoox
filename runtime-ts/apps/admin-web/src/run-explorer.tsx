@@ -14,8 +14,6 @@ import type { EvaluationRedesignApiContract } from "./evaluation-redesign-api.js
 import {
   type AgentRevisionSummaryItem,
   buildRevisionLabelMap,
-  formatRevisionLabel,
-  lookupRevisionLabel,
 } from "./evaluation-revision-labels.js";
 import { type AdminTranslate, localeOf, useAdminCopy, zh } from "./i18n/copy.js";
 import { apiErrorNotice, useAdminNotice } from "./i18n/notice.js";
@@ -52,6 +50,8 @@ import {
 import { RunScreeningEvidenceDrawer } from "./run-screening-evidence-drawer.js";
 import { RunScreeningLaunchDrawer } from "./run-screening-launch-drawer.js";
 import { RunScreeningSettingsDrawer } from "./run-screening-settings-drawer.js";
+import { type RevisionSummaryItem } from "./agent-harness.js";
+import { RevisionSelect } from "./agent-ui.js";
 import { runUserName, workspaceOptions, workspacePopupClassNames } from "./workspace-label.js";
 import { WorkspacePageHead } from "./workspace-page-head.js";
 
@@ -1016,24 +1016,18 @@ export function RunExplorerList({
               )}
 
               {revisionOptions.length > 0 ? (
-                <label>
-                  {t("agentVersion")}
-                  <select
-                    aria-label={t("agentVersion")}
+                <div className="run-filter-field">
+                  <span>{t("agentVersion")}</span>
+                  <RevisionSelect
+                    ariaLabel={t("agentVersion")}
+                    items={revisionOptions as readonly RevisionSummaryItem[]}
+                    definitionId={agentDefinitionId}
+                    revisionMap={revisionMap}
+                    emptyLabel={t("allVersions")}
                     value={agentRevisionId}
-                    onChange={(event) => setAgentRevisionId(event.target.value)}
-                  >
-                    <option value="">{t("allVersions")}</option>
-                    {revisionOptions.map((item) => {
-                      const info = lookupRevisionLabel(revisionMap, agentDefinitionId, item.id);
-                      return (
-                        <option key={item.id} value={item.id}>
-                          {formatRevisionLabel({ info, fallbackStatus: item.status }, t)}
-                        </option>
-                      );
-                    })}
-                  </select>
-                </label>
+                    onChange={setAgentRevisionId}
+                  />
+                </div>
               ) : (
                 <label>
                   {t("agentVersion")}

@@ -58,7 +58,6 @@ function useOpenDetails(selector: string) {
   }, [selector]);
 }
 function AgentPane() {
-  useOpenDetails(".agent-summary-instructions");
   return (
     <EvaluationExecutionNotice.Provider
       value={demoText("离线展示，可查看用例、筛选历史批次并展开结果。")}

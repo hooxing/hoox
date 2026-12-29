@@ -97,22 +97,25 @@ test("运行详情的问题标记打开筛查原因与证据", async ({ page }) 
   expect(observed).toEqual({ requests: [], errors: [] });
 });
 
-// 打开下拉框并选第一项。
+// 打开下拉框并选第一项（兼容 AntD Select 与自定义 AdminDropdownSelect）。
 async function pick(page: Page, label: string) {
   await page.getByRole("combobox", { name: label }).click();
-  // 回车选中当前高亮项；浮层带进场动画，点选项不稳定。
-  const dropdown = page.locator(".ant-select-dropdown:visible:not(.ant-slide-up-leave)");
-  await expect(dropdown).toHaveCount(1);
-  // 选项还没读到时回车什么也选不中。
-  await expect(dropdown.locator(".ant-select-item-option-active")).toHaveCount(1);
+  const customPop = page.locator(".admin-dropdown-popover:visible");
+  const antPop = page.locator(".ant-select-dropdown:visible:not(.ant-slide-up-leave)");
+  await expect(customPop.or(antPop)).toHaveCount(1);
+  if ((await customPop.count()) > 0) {
+    await customPop.locator('[role="option"]:not([disabled])').first().click();
+    await expect(customPop).toHaveCount(0);
+    return;
+  }
+  await expect(antPop.locator(".ant-select-item-option-active")).toHaveCount(1);
   await page.keyboard.press("Enter");
-  // 浮层退场完再继续，否则它的文字会混进写操作前的页面快照。
   await expect(page.locator(".ant-select-dropdown:visible")).toHaveCount(0);
 }
 
 const pages: ReadonlyArray<readonly [path: string, zh: string, en: string]> = [
   ["agent-definitions", "车辆调度助理", "Fleet dispatch assistant"],
-  [`${agent}?tab=config`, "Agent 指令", "Agent instructions"],
+  [`${agent}?tab=config`, "指令", "Instructions"],
   [`${agent}?tab=verify`, "就地发起评测", "Run evaluation here"],
   [`${agent}?tab=delivery`, "API 接入", "API access"],
   ["evaluations", "共享单车复盘报告核验", "Bike-share review checks"],
@@ -213,9 +216,8 @@ const button = (scope: Page | Locator, name: string) =>
     })
     .first();
 
-// 交付页分几批读取：归属操作、最近评测与版本对比都出来后页面才不再变化。
+// 交付页分几批读取：最近评测与版本对比都出来后页面才不再变化。
 async function deliveryReady(page: Page, say: (zh: string, en: string) => string) {
-  await expect(button(page, say("交给我的 CLI 管理", "Assign to my CLI"))).toBeVisible();
   await expect(page.locator(".platform-content")).toContainText(
     say("最近评测：", "Latest evaluation:"),
   );
@@ -229,9 +231,8 @@ const writes: readonly Write[] = [
     name: "保存配置",
     path: `${agent}?tab=config`,
     prepare: async (page, say) => {
-      await button(page, say("继续编辑", "Continue editing")).click();
-      await page.locator('input[id$="-display-name"]').fill("Sample edit");
-      return button(page, say("保存新草稿", "Save new draft"));
+      await page.getByLabel(say("显示名称", "Display name")).fill("Sample edit");
+      return button(page, say("保存", "Save"));
     },
   },
   {
@@ -333,7 +334,15 @@ const writes: readonly Write[] = [
     name: "更换用户端 Agent",
     path: "agent-definitions",
     prepare: async (page, say) => {
-      await button(page, say("设为用户端", "Set as user app agent")).click();
+      await page
+        .locator(".agent-card:not(.is-bound)")
+        .first()
+        .locator(".agent-card-menu button")
+        .click();
+      await page
+        .getByRole("menuitem", { name: say("设为用户端", "Set as user app agent") })
+        .click();
+      await expect(page.locator(".ant-dropdown:visible")).toHaveCount(0);
       return page.locator(".ant-modal-footer .ant-btn-primary:visible");
     },
   },
@@ -483,8 +492,8 @@ test("手机尺寸下示例后台不横向溢出", async ({ page }) => {
 });
 
 for (const [lang, tab] of [
-  ["zh-CN", "验证"],
-  ["en", "Verify"],
+  ["zh-CN", "评测"],
+  ["en", "Evaluations"],
 ] as const) {
   test(`手机尺寸下 Agent 验证页与版本筛选条不超出屏幕（${lang}）`, async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });

@@ -676,8 +676,14 @@
   margin-top: 2px;
 }
 
-.mc-input,
 .mc-select {
+  width: 100%;
+  height: var(--control-h);
+  padding: 0 12px;
+  font-size: 13px;
+}
+
+.mc-input {
   width: 100%;
   height: var(--control-h);
   border: 1px solid var(--border-control);
@@ -697,13 +703,11 @@
   color: var(--text-disabled);
 }
 
-.mc-input:hover:not(:disabled):not(:read-only):not(.is-invalid),
-.mc-select:hover:not(:disabled):not(.is-invalid) {
+.mc-input:hover:not(:disabled):not(:read-only):not(.is-invalid) {
   border-color: var(--border-strong);
 }
 
-.mc-input:focus,
-.mc-select:focus {
+.mc-input:focus {
   outline: 2px solid var(--focus-outline);
   outline-offset: 1px;
 }
@@ -732,6 +736,7 @@
 .mc-input-sm,
 .mc-select-sm {
   height: 34px;
+  min-height: 34px;
   padding: 0 10px;
   font-size: 13px;
 }
@@ -1195,18 +1200,6 @@
   cursor: default;
 }
 
-.mc-check-label input[type="checkbox"] {
-  width: 15px;
-  height: 15px;
-  accent-color: var(--ink-primary);
-  margin: 0;
-  cursor: pointer;
-}
-
-.mc-check-label.is-locked input[type="checkbox"] {
-  cursor: default;
-}
-
 .mc-pricing-subpanel {
   padding-top: 10px;
   border-top: 1px dashed var(--border-subtle);
@@ -1618,14 +1611,6 @@
   align-items: center;
   gap: 10px;
   min-width: 0;
-}
-
-.mc-picker-row-left input[type="checkbox"] {
-  width: 15px;
-  height: 15px;
-  accent-color: var(--ink-primary);
-  flex: 0 0 auto;
-  margin: 0;
 }
 
 .mc-picker-row-copy {

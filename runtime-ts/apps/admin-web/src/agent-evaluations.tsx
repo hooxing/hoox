@@ -20,7 +20,8 @@ import {
   Typography,
 } from "antd";
 import { createContext, useContext, useEffect, useId, useMemo, useState } from "react";
-import { agentSessionKey } from "./agent-harness.js";
+import { agentSessionKey, type RevisionSummaryItem } from "./agent-harness.js";
+import { RevisionSelect } from "./agent-ui.js";
 import type { EvaluationRedesignApiContract } from "./evaluation-redesign-api.js";
 import {
   batchStatusLabels,
@@ -48,7 +49,6 @@ import {
   type AgentRevisionSummaryItem,
   buildRevisionLabelMap,
   formatRevisionLabel,
-  formatRevisionTooltip,
   lookupRevisionLabel,
   RevisionLabel,
 } from "./evaluation-revision-labels.js";
@@ -647,21 +647,15 @@ function AgentInlineEvaluationForm({
               <div className="agent-eval-form-row">
                 <div className="eval-field">
                   <span>{t("selectVersionToValidateLabel")}</span>
-                  <Select
-                    aria-label={t("selectVersionToValidateLabel")}
-                    style={{ width: "100%" }}
-                    virtual={false}
-                    value={selectedRevisionId || undefined}
-                    options={testableRevisions.map((item) => {
-                      const info = lookupRevisionLabel(revisionMap, definitionId, item.id);
-                      const isCurrent = item.id === currentRevisionId;
-                      return {
-                        value: item.id,
-                        label: `${formatRevisionLabel({ info, fallbackStatus: item.status }, t)}${isCurrent ? t("liveParen") : ""}`,
-                        title: formatRevisionTooltip(info, t),
-                      };
-                    })}
-                    onChange={(value) => setSelectedRevisionId(value ?? "")}
+                  <RevisionSelect
+                    ariaLabel={t("selectVersionToValidateLabel")}
+                    items={testableRevisions as readonly RevisionSummaryItem[]}
+                    definitionId={definitionId}
+                    revisionMap={revisionMap}
+                    onlineRevisionId={currentRevisionId}
+                    pendingDraftId={latestDraft?.id}
+                    value={selectedRevisionId}
+                    onChange={setSelectedRevisionId}
                   />
                 </div>
                 <div className="eval-field">

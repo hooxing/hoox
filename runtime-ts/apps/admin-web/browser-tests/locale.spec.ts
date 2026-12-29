@@ -805,7 +805,7 @@ test("main pages fit 1280px and 1470px with long tool names", async ({ page }) =
   };
   const pages = [
     ["evaluations/suite_locale/cases", ".eval-redesign-table tbody tr"],
-    ["agent-definitions", ".agent-table tbody tr"],
+    ["agent-definitions", ".agent-card"],
     ["evaluations", ".eval-redesign-table tbody tr"],
     ["runs", ".run-table tbody tr"],
     ["access-tokens", ".ant-table-row"],
@@ -863,9 +863,11 @@ for (const locale of ["zh-CN", "en"] as const) {
       ),
     };
     await page.goto(`/admin/agent-definitions/${agent.id}?tab=versions`);
-    await expect(page.getByText(zh ? "当前线上" : "Live", { exact: true })).toBeVisible();
-    await expect(page.getByText(reason, { exact: false })).toBeVisible();
     const historyPanel = page.locator(".agent-rev-timeline");
+    await expect(
+      historyPanel.getByText(zh ? "线上" : "Live", { exact: true }).first(),
+    ).toBeVisible();
+    await expect(page.getByText(reason, { exact: false })).toBeVisible();
     await expect(historyPanel).not.toContainText(/agent_locale|revision_locale/);
     await historyPanel.scrollIntoViewIfNeeded();
     await capture(page, info, "agent-publication-history", false, locale);
@@ -1524,7 +1526,7 @@ test.describe("Admin trim batch 4", () => {
           capture(page, info, `trim-b4-${theme}-${name}`, false, locale);
         const sidebar = page.locator(".platform-menu");
         const card = page.getByRole("region", { name: zh ? "下一步" : "Next step" });
-        const create = page.locator(".agent-page-heading").getByRole("button", {
+        const create = page.locator(".agent-list-head").getByRole("button", {
           name: zh ? "新建 Agent" : "New agent",
           exact: true,
         });
@@ -1562,21 +1564,17 @@ test.describe("Admin trim batch 4", () => {
         await page.goto("/admin/agent-definitions");
         await expect(card.getByRole("heading")).toContainText(name);
         await expect(card).toContainText(zh ? "已完成 3 / 4 步" : "3 of 4 steps done");
-        const table = page.getByRole("table");
-        const longName = table.getByRole("button", { name: longAgentName, exact: true });
-        await longName.hover();
-        await expect(longName).toHaveAttribute("title", longAgentName);
-        const nameLayout = await longName.locator("span").evaluate((element) => ({
+        const cardGrid = page.locator(".agent-card-grid");
+        const longNameBtn = cardGrid.locator(".agent-card-title-btn", { hasText: longAgentName });
+        await longNameBtn.hover();
+        await expect(longNameBtn).toHaveAttribute("title", longAgentName);
+        const nameLayout = await longNameBtn.locator("span").evaluate((element) => ({
           displayed: element.clientHeight,
           full: element.scrollHeight,
           clamp: getComputedStyle(element).webkitLineClamp,
         }));
         expect(nameLayout.clamp).toBe("2");
         expect(nameLayout.full).toBeGreaterThan(nameLayout.displayed);
-        const [nameColumn, , versionColumn] = await table.getByRole("columnheader").all();
-        expect((await nameColumn?.boundingBox())?.width).toBeGreaterThan(
-          (await versionColumn?.boundingBox())?.width ?? 0,
-        );
         await create.click();
         await expect(blank).toBeVisible();
         await page.keyboard.press("Escape");
@@ -1586,7 +1584,7 @@ test.describe("Admin trim batch 4", () => {
         await expect(publish).toBeEnabled();
         await publish.click({ trial: true });
         await shot("4a-agent-list");
-        await expect(table).not.toContainText(agent.id);
+        await expect(cardGrid).not.toContainText(agent.id);
         await page.getByRole("button", { name: `${zh ? "管理" : "Manage"} ${name}` }).click();
         await page
           .getByRole("menuitem", { name: zh ? "复制 Agent 标识" : "Copy agent ID" })
@@ -1597,7 +1595,7 @@ test.describe("Admin trim batch 4", () => {
 
         stage = "published";
         await page.goto("/admin/agent-definitions");
-        await expect(page.getByRole("button", { name, exact: true })).toBeVisible();
+        await expect(page.locator(".agent-card", { hasText: name })).toBeVisible();
         await expect(card).toHaveCount(0);
         await platform.click();
         await expect(sidebar.locator(".ant-menu-sub > .ant-menu-item")).toHaveCount(5);
@@ -1719,21 +1717,20 @@ test.describe("Admin trim batch 2", () => {
         await expect(newDraft).toBeVisible();
 
         await page.goto(`/admin/agent-definitions/${agent.id}?tab=config`);
-        await page
-          .getByRole("button", { name: zh ? "编辑为新草稿" : "Edit as new draft" })
-          .first()
-          .click();
         await expect(
           page.getByRole("region", {
             name: zh ? "工作台展示预览" : "User app preview",
           }),
         ).toHaveCount(0);
-        const questionInputs = page.locator(".agent-question-row input");
+        await page
+          .locator(".agent-cap-row", { hasText: zh ? "建议问题" : "Suggested questions" })
+          .locator(".agent-cap-act")
+          .click();
+        const questionInputs = page.locator(".agent-question-drawer-row input");
         await expect(questionInputs).toHaveCount(questions.length);
         for (const [index, question] of questions.entries()) {
           await expect(questionInputs.nth(index)).toHaveValue(question);
         }
-        await questionInputs.first().scrollIntoViewIfNeeded();
         await shot("2b-workspace-preview");
 
         await page.goto("/admin/user-app?tab=branding");
@@ -1815,36 +1812,48 @@ test.describe("Admin trim batch 3", () => {
         });
       });
       const configuration = zh ? "配置" : "Configuration";
-      const verify = zh ? "验证" : "Verify";
+      const verify = zh ? "评测" : "Evaluations";
       const delivery = zh ? "发布与交付" : "Publish & deliver";
       const shot = (name: string) =>
         capture(page, info, `trim-b3-${theme}-${name}`, false, language);
 
       await page.goto(`${detail}?tab=overview`);
-      const header = page.locator(".agent-detail-head");
-      await expect(header.getByRole("heading", { name })).toBeVisible();
+      const header = page.locator(".agent-workspace-bar");
+      await expect(header).toContainText(name);
       await expect(header).not.toContainText(agent.id);
       await expect(header).not.toContainText("Reviews incidents and prepares updates");
-      const copyIdLabel = zh ? "复制 Agent 标识" : "Copy agent ID";
-      const copyId = header.getByRole("button", { name: copyIdLabel });
-      await expect(copyId).toHaveText(copyIdLabel);
       await expect(page.getByRole("tab")).toHaveText([configuration, verify, delivery]);
-      const edit = header.getByRole("button", { name: zh ? "编辑为新草稿" : "Edit as new draft" });
-      await edit.click();
-      await expect(header.locator("button[type=submit]")).toHaveCount(0);
-      await expect(page.locator(".agent-save-dock button[type=submit]")).toHaveCount(1);
-      await expect(page.locator(".agent-edit-advanced")).not.toHaveAttribute("open", "");
+      await expect(page.locator(".agent-adv-card")).not.toHaveAttribute("open", "");
       await shot("configuration");
-      await copyId.click();
+      await header.getByRole("button", { name: zh ? "更多操作" : "More actions" }).click();
+      await page.getByRole("menuitem", { name: zh ? "复制 Agent 标识" : "Copy agent ID" }).click();
       await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(agent.id);
+
+      // 右侧试跑发消息
+      const message = "Prepare a regional escalation brief for the distribution center closure.";
+      await page.locator(".agent-chat-inbox textarea").fill(message);
+      await page.route("**/playground/runs", (route) =>
+        route.fulfill({
+          json: {
+            data: { tenantId: "tenant_locale", runId: "run_locale", threadId: "thread_locale" },
+          },
+        }),
+      );
+      const request = page.waitForRequest((request) => request.url().endsWith("/playground/runs"));
+      await page.getByRole("button", { name: zh ? "发送" : "Send", exact: true }).click();
+      expect((await request).postDataJSON()).toEqual({
+        definitionId: agent.id,
+        revisionId,
+        message,
+        mocks: {},
+      });
 
       await page.goto(`${detail}?tab=tools&revisionId=${revisionId}`);
       await expect(page.getByRole("tab", { selected: true })).toHaveText(configuration);
-      await expect(page.locator("#agent-sec-tools")).toBeInViewport();
+      await expect(page.locator(".agent-drawer")).toBeVisible();
 
       await page.goto(`${detail}?tab=evaluations&revisionId=${revisionId}`);
       await expect(page.getByRole("tab", { selected: true })).toHaveText(verify);
-      await expect(page.locator(".agent-verify-playground select")).toHaveValue(revisionId);
       const launchForm = page.locator(".agent-eval-launch-form");
       const concurrency = launchForm.getByRole("spinbutton", {
         name: zh ? "最大并发数" : "Max concurrency",
@@ -1865,24 +1874,6 @@ test.describe("Admin trim batch 3", () => {
       await preview;
       await advanced.press("Enter");
       await expect(concurrency).toBeHidden();
-      const message = "Prepare a regional escalation brief for the distribution center closure.";
-      await page.getByRole("textbox", { name: zh ? "用户消息" : "User message" }).fill(message);
-      await page.route("**/playground/runs", (route) =>
-        route.fulfill({
-          json: {
-            data: { tenantId: "tenant_locale", runId: "run_locale", threadId: "thread_locale" },
-          },
-        }),
-      );
-      const request = page.waitForRequest((request) => request.url().endsWith("/playground/runs"));
-      await page.getByRole("button", { name: zh ? "发起运行" : "Start run" }).click();
-      expect((await request).postDataJSON()).toEqual({
-        definitionId: agent.id,
-        revisionId,
-        message,
-        mocks: {},
-      });
-      await expect(page.locator(".playground-trace-caption")).toBeVisible();
 
       await page.goto(`${detail}?tab=versions`);
       await expect(page.getByRole("tab", { selected: true })).toHaveText(delivery);
@@ -1918,13 +1909,7 @@ test.describe("Admin trim batch 3", () => {
   test("publishes the draft, switches the user app, and exports the released YAML", async ({
     page,
   }, info) => {
-    const { data, revision, revisionSummary, draft } = await mockApi(
-      page,
-      true,
-      "light",
-      true,
-      true,
-    );
+    const { data, revisionSummary, draft } = await mockApi(page, true, "light", true, true);
     await page.addInitScript(() => localStorage.setItem("hoox.ui-locale", "zh-CN"));
     const revisionsPath = `/v1/admin/control/agent-definitions/${agent.id}/revisions`;
     const draftPath = `${revisionsPath}/${draft.id}`;
@@ -1982,15 +1967,17 @@ test.describe("Admin trim batch 3", () => {
     );
 
     await page.goto(`/admin/agent-definitions/${agent.id}?tab=delivery`);
-    const header = page.locator(".agent-detail-head");
-    await expect(header).toContainText("草稿 v14 · 待发布");
-    await expect(page.getByLabel("当前查看版本")).toHaveValue(draft.id);
-    await expect(page.getByLabel("对比版本")).toHaveValue(revision.id);
+    const header = page.locator(".agent-workspace-bar");
+    await expect(header).toContainText("第 14 版");
+    await expect(header).toContainText("草稿");
+    await expect(page.getByRole("combobox", { name: "当前查看版本" })).toContainText("第 14 版");
+    await expect(page.getByRole("combobox", { name: "对比版本" })).toContainText("第 13 版");
     await capture(page, info, "trim-b3-light-before-publish", false, "zh-CN");
     await header.getByRole("button", { name: "发布第 14 版" }).click();
     await page.getByRole("dialog").getByRole("button", { name: "确认发布" }).click();
-    await expect(header).toContainText("第 14 版线上");
-    await expect(header).not.toContainText("待发布");
+    await expect(header).toContainText("第 14 版");
+    await expect(header).toContainText("线上");
+    await expect(header).not.toContainText("草稿");
     await expect(page.getByRole("tab", { name: "发布与交付", selected: true })).toBeVisible();
     await expect(page.locator(".agent-delivery-address code")).toHaveText(
       new URL("/app", page.url()).href,
@@ -2041,10 +2028,10 @@ test.describe("Admin language", () => {
     for (const language of ["English", "中文"] as const) {
       await page.goto("/admin/agent-definitions/draft/new");
       await chooseLanguage(page, "English");
-      const editor = page.locator(".agent-config-layout");
-      await editor.locator('input[id$="-display-name"]').fill("Incident reviewer");
-      await editor.locator('textarea[id$="-description"]').fill("Review operational incidents.");
-      const prompt = editor.locator('textarea[id$="-instructions"]');
+      const editor = page.locator(".agent-split-cfg");
+      await editor.locator("input.agent-name-input").fill("Incident reviewer");
+      await editor.locator("textarea.agent-desc-input").fill("Review operational incidents.");
+      const prompt = editor.locator("textarea.agent-instr-textarea");
       await prompt.fill(instructions);
       await chooseLanguage(page, language);
       await expect(prompt).toHaveValue(instructions);
@@ -2052,8 +2039,9 @@ test.describe("Admin language", () => {
         (request) => request.url().endsWith("/agent-definitions") && request.method() === "POST",
       );
       await page
+        .locator(".agent-workspace-bar")
         .getByRole("button", {
-          name: language === "English" ? "Save as version 1 draft" : "保存为第 1 版草稿",
+          name: language === "English" ? "Save" : "保存",
           exact: true,
         })
         .click();
@@ -2065,7 +2053,8 @@ test.describe("Admin language", () => {
       await page.goto("/admin/playground");
       await chooseLanguage(page, "English");
       await page.getByRole("combobox", { name: "Agent", exact: true }).selectOption(agent.id);
-      await page.getByRole("combobox", { name: "Version", exact: true }).selectOption(revisionId);
+      await page.getByRole("combobox", { name: "Version", exact: true }).click();
+      await page.locator('.admin-dropdown-popover [role="option"]').first().click();
       await page.getByRole("textbox", { name: "User message" }).fill(message);
       await chooseLanguage(page, language);
       const runRequest = page.waitForRequest(
@@ -2142,33 +2131,37 @@ test.describe("Admin language", () => {
           await expect(page).toHaveURL(new RegExp(`/admin/${route.split("?")[0]}`));
           await expect(page.locator(".platform-content").first()).toBeVisible();
           if (width === 390) {
-            await expect(page.getByRole("button", { name: "Expand navigation" })).toBeVisible();
-            const breadcrumb = page.locator(".platform-breadcrumb strong");
-            if (await breadcrumb.count()) {
-              const height = await breadcrumb.first().evaluate((element) => element.clientHeight);
-              expect(height, route).toBeLessThanOrEqual(22);
+            if (route.startsWith("agent-definitions/")) {
+              await expect(page.locator(".agent-workspace-bar")).toBeVisible();
+            } else {
+              await expect(page.getByRole("button", { name: "Expand navigation" })).toBeVisible();
+              const breadcrumb = page.locator(".platform-breadcrumb strong");
+              if (await breadcrumb.count()) {
+                const height = await breadcrumb.first().evaluate((element) => element.clientHeight);
+                expect(height, route).toBeLessThanOrEqual(22);
+              }
+              await expect
+                .poll(
+                  () =>
+                    page.locator(".platform-header-actions").evaluate((container) => {
+                      const bounds = container.getBoundingClientRect();
+                      const controls = [...container.children].map((element) =>
+                        element.getBoundingClientRect(),
+                      );
+                      const first = controls[0];
+                      if (!first) return [];
+                      const center = first.top + first.height / 2;
+                      return controls.map(
+                        (control) =>
+                          control.left >= bounds.left - 1 &&
+                          control.right <= bounds.right + 1 &&
+                          Math.abs(control.top + control.height / 2 - center) <= 1,
+                      );
+                    }),
+                  { message: route },
+                )
+                .toEqual([true, true, true, true]);
             }
-            await expect
-              .poll(
-                () =>
-                  page.locator(".platform-header-actions").evaluate((container) => {
-                    const bounds = container.getBoundingClientRect();
-                    const controls = [...container.children].map((element) =>
-                      element.getBoundingClientRect(),
-                    );
-                    const first = controls[0];
-                    if (!first) return [];
-                    const center = first.top + first.height / 2;
-                    return controls.map(
-                      (control) =>
-                        control.left >= bounds.left - 1 &&
-                        control.right <= bounds.right + 1 &&
-                        Math.abs(control.top + control.height / 2 - center) <= 1,
-                    );
-                  }),
-                { message: route },
-              )
-              .toEqual([true, true, true, true]);
           }
           if (route === "evaluations/launch")
             await expect(

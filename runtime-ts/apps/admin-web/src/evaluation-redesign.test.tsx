@@ -1149,7 +1149,7 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
     );
     await settle();
     const evalTab = [...view.querySelectorAll<HTMLElement>('[role="tab"]')].find((el) =>
-      el.textContent?.includes("验证"),
+      el.textContent?.includes("评测"),
     );
     if (!evalTab) throw new Error("未找到评测标签");
     act(() => evalTab.click());
@@ -1553,9 +1553,8 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
     expect(launchView.textContent).toContain("第 2 版 · 优化退款参数 · 草稿");
     expect(launchView.textContent).not.toContain("rev_draft");
     const launchRevSelect = launchView.querySelector<HTMLElement>('[aria-label="目标版本"]');
-    expect(launchRevSelect?.closest(".ant-select")?.textContent).toContain(
-      "第 2 版 · 优化退款参数 · 草稿",
-    );
+    expect(launchRevSelect?.textContent).toContain("第 2 版");
+    expect(launchRevSelect?.textContent).toContain("优化退款参数");
 
     // 3. Agent 评测标签页与发布确认弹窗均使用可读版本标签且不泄露原始 revisionId
     const evalView = render(
@@ -1569,12 +1568,13 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
     );
     await settle();
     const evalTab = [...evalView.querySelectorAll<HTMLElement>('[role="tab"]')].find((el) =>
-      el.textContent?.includes("验证"),
+      el.textContent?.includes("评测"),
     );
     if (!evalTab) throw new Error("未找到评测标签");
     act(() => evalTab.click());
     await settle();
-    expect(evalView.textContent).toContain("第 2 版 · 优化退款参数 · 草稿");
+    expect(evalView.textContent).toContain("第 2 版");
+    expect(evalView.textContent).toContain("优化退款参数");
     expect(evalView.textContent).not.toContain("rev_draft");
 
     act(() => button(evalView, "发布第 2 版").click());

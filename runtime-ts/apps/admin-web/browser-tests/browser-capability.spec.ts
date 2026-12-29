@@ -427,23 +427,22 @@ test("沙箱浏览器模板配置、内存校验状态与 Agent 可选启用开�
   });
   await expect(policy.getByRole("button", { name: "保存配置" })).toBeInViewport({ ratio: 1 });
 
-  // 2) Agent 详情「工具与 Skill」：开启沙箱浏览器 -> 提示模板未带浏览器并支持一键跳沙箱服务
-  await page.goto(`/admin/agent-definitions/${agentDef.id}?tab=tools`);
-  await expect(page.locator(".agent-summary-grid")).toBeVisible();
-  await page.getByRole("button", { name: "编辑为新草稿" }).click();
-  await page.locator(".agent-edit-advanced summary").click();
-  const browserSwitch = page.getByRole("switch", { name: "启用沙箱浏览器" });
-  await browserSwitch.click();
-  await expect(browserSwitch).toHaveAttribute("aria-checked", "true");
-  await expect(page.getByText("沙箱未配置浏览器模板，发布前需先配置。")).toBeVisible();
-  await page.getByText("沙箱浏览器能力").scrollIntoViewIfNeeded();
+  // 2) Agent 详情「沙箱」面板：开启沙箱浏览器 -> 提示模板未带浏览器并支持一键跳沙箱服务
+  await page.goto(`/admin/agent-definitions/${agentDef.id}?tab=config`);
+  await expect(page.locator(".agent-split-cfg")).toBeVisible();
+  await page.locator(".agent-cap-row", { hasText: "沙箱" }).locator(".agent-cap-act").click();
+  const drawer = page.locator(".agent-drawer");
+  const browserCheck = drawer.getByRole("checkbox", { name: "启用沙箱浏览器" });
+  await browserCheck.check();
+  await expect(browserCheck).toBeChecked();
+  await expect(drawer.getByText("沙箱未配置浏览器模板，发布前需先配置。")).toBeVisible();
   await saveScreenshot(page, info, "agent-browser-missing-template.png", false);
 
-  await page.getByRole("button", { name: "前往沙箱服务" }).click();
-  await page.getByRole("button", { name: "放弃改动并继续" }).click();
+  await drawer.getByRole("button", { name: "前往沙箱服务" }).click();
+  await page.getByRole("button", { name: "放弃并离开" }).click();
   await expect(page).toHaveURL(/\/admin\/sandboxes$/u);
 
-  // 3) 沙箱模板已全部就绪时回到 Agent 工具与 Skill 页：展示绿色就绪状态并保存草稿
+  // 3) 沙箱模板已全部就绪时回到 Agent 沙箱面板：展示绿色就绪状态并保存草稿
   sandboxBrowserStatus = {
     status: "ready",
     configuredProviders: ["e2b", "tencent-ags"],
@@ -451,15 +450,17 @@ test("沙箱浏览器模板配置、内存校验状态与 Agent 可选启用开�
     minMemoryMb: 2048,
     summary: "当前生效的沙箱模板均已配置浏览器版并通过校验（内存至少 2048 MiB / 2 GiB）。",
   };
-  await page.goto(`/admin/agent-definitions/${agentDef.id}?tab=tools`);
-  await page.getByRole("button", { name: "编辑为新草稿" }).click();
-  await page.locator(".agent-edit-advanced summary").click();
-  await page.getByRole("switch", { name: "启用沙箱浏览器" }).click();
-  await expect(page.getByText("沙箱浏览器模板已就绪")).toBeVisible();
-  await page.getByText("沙箱浏览器能力").scrollIntoViewIfNeeded();
+  await page.goto(`/admin/agent-definitions/${agentDef.id}?tab=config`);
+  await page.locator(".agent-cap-row", { hasText: "沙箱" }).locator(".agent-cap-act").click();
+  await drawer.getByRole("checkbox", { name: "启用沙箱浏览器" }).check();
+  await expect(drawer.getByText("沙箱浏览器模板已就绪")).toBeVisible();
   await saveScreenshot(page, info, "agent-browser-ready.png", false);
 
-  await page.getByRole("button", { name: "保存新草稿" }).click();
+  await drawer.getByRole("button", { name: "完成" }).click();
+  await page
+    .locator(".agent-workspace-bar")
+    .getByRole("button", { name: "保存", exact: true })
+    .click();
   await expect.poll(() => savedPayloads.length).toBe(1);
   expect(savedPayloads[0]).toMatchObject({
     content: { browserEnabled: true },
@@ -476,64 +477,29 @@ test("沙箱浏览器模板配置、内存校验状态与 Agent 可选启用开�
   };
   const configUrl = `/admin/agent-definitions/${agentDef.id}?tab=config`;
   await page.goto(configUrl);
-  const version = page.getByRole("combobox", { name: "选择查看版本" });
-  await version.selectOption(liveRevision.id);
-  await expect(page.getByText("管理信息", { exact: true })).toBeVisible();
+  // 通过顶栏版本菜单切到线上版（只读视图）
+  await page.locator(".agent-ebar-versions button").first().click();
+  await page.locator(".agent-ver-menu .admin-dropdown-option", { hasText: "线上" }).click();
+  await expect(page.locator(".agent-ro-banner")).toBeVisible();
   await saveScreenshot(page, info, "admin-trim-1a-summary-zh-light.png", false);
-  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
-  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
-  const sidebar = page.locator(".platform-sider");
-  await expect(sidebar).toBeInViewport({ ratio: 0.99 });
-  await expect(sidebar).toHaveCSS("height", "920px");
-  await saveScreenshot(page, info, "admin-trim-1a-summary-zh-light-scrolled.png", false);
 
-  const instructions = page.locator(".agent-summary-instructions");
-  const toggle = instructions.locator("summary");
-  await expect(instructions).not.toHaveAttribute("open", "");
-  await expect(toggle).toHaveCSS("list-style-type", "none");
-  await expect(toggle).toHaveAccessibleName("查看全文 →");
-  await toggle.press("Enter");
-  await expect(instructions.locator("pre")).toBeVisible();
-  await expect(toggle).toHaveAccessibleName("收起");
-  await toggle.press("Space");
-  await expect(instructions).not.toHaveAttribute("open", "");
-
-  await page.getByRole("button", { name: "编辑为新草稿" }).click();
-  await expect(page.getByRole("button", { name: "保存新草稿" })).toHaveCount(1);
-  await saveScreenshot(page, info, "admin-trim-1b-edit-zh-light.png");
-  await page.locator(".agent-save-dock button").first().click();
+  // 切回英文深色查看含失效模型与冲突工具调用的草稿版本
   await chooseLanguage(page, "English");
   await chooseTheme(page, "dark");
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
-  await expect(page.getByText("Basics", { exact: true })).toBeVisible();
   await saveScreenshot(page, info, "admin-trim-1a-summary-en-dark.png", false);
-  await page.getByRole("button", { name: "Edit as new draft" }).click();
-  const saveDraft = page.getByRole("button", { name: "Save new draft" });
-  await expect(saveDraft).toHaveCount(1);
-  await expect(saveDraft).toBeEnabled();
-  // 保存栏固定在视口底部；滚到底时回到表单末尾，不盖住最后一项。
-  await page.evaluate(() => window.scrollTo(0, 0));
-  await expect(saveDraft).toBeInViewport({ ratio: 1 });
-  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
-  const advancedBottom = await page.locator(".agent-edit-advanced").boundingBox();
-  const dock = await page.locator(".agent-save-dock").boundingBox();
-  if (!advancedBottom || !dock) throw new Error("缺少高级设置或保存栏");
-  expect(dock.y).toBeGreaterThan(advancedBottom.y + advancedBottom.height);
-  await saveScreenshot(page, info, "admin-trim-1b-edit-en-dark.png");
-  await page.getByRole("button", { name: "Cancel", exact: true }).click();
 
-  await page.locator(".agent-inline-select select").selectOption(historicalDraft.id);
+  // 切到历史草稿版，验证失效模型、PTC 冲突及平台长期记忆关闭提示
+  await page.locator(".agent-ebar-versions button").first().click();
+  await page.locator(".agent-ver-menu .admin-dropdown-option", { hasText: "Version 2" }).click();
   await expect(page.getByText(/Pinned model regional-research/u)).toBeVisible();
-  await page.getByRole("button", { name: "Continue editing" }).click();
+  const saveDraft = page
+    .locator(".agent-workspace-bar")
+    .getByRole("button", { name: "Save", exact: true });
   await expect(saveDraft).toBeDisabled();
-  await expect(page.locator(".agent-edit-advanced")).toHaveAttribute("open", "");
-  await expect(
-    page
-      .locator(".agent-notice.is-blocking")
-      .filter({ hasText: "Programmatic calling cannot be used with client tools" }),
-  ).toBeVisible();
-  await expect(
-    page.locator(".agent-notice.is-inert").filter({ hasText: "Platform long-term memory is off" }),
-  ).toBeVisible();
+  await expect(page.locator(".agent-adv-card")).toHaveAttribute("open", "");
+  await expect(page.locator(".agent-cap-row", { hasText: "Long-term memory" })).toContainText(
+    "Platform off",
+  );
   await saveScreenshot(page, info, "admin-trim-1c-unavailable-en-dark.png");
 });

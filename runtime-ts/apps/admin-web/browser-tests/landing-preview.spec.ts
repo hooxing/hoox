@@ -6,31 +6,29 @@ const cases = [
     // 600px 以下的演示收起版本历史，这里取仍显示它的窄屏宽度。
     width: 700,
     height: 844,
-    tabs: ["配置", "验证", "发布与交付"],
+    tabs: ["配置", "评测", "发布与交付"],
     liveVersion: "第 3 版线上",
-    history: "全部版本 →",
     liveDelivery: "使用中",
     apiTitle: "月度复盘",
     evaluation: "去评测",
-    tryRun: "试跑",
-    message: "用户消息",
-    startRun: "发起运行",
+    messagePlaceholder: "发一条消息试跑…（Enter 发送，Shift+Enter 换行）",
+    sendRun: "发送",
     offlineNotice: "此处为离线展示，未执行该操作。",
+    narrowChat: "试跑",
   },
   {
     locale: "en",
     width: 1440,
     height: 900,
-    tabs: ["Configuration", "Verify", "Publish & deliver"],
-    liveVersion: "Version 3 live",
-    history: "All versions →",
+    tabs: ["Configuration", "Evaluations", "Publish & deliver"],
+    liveVersion: "Version 3live",
     liveDelivery: "In use",
     apiTitle: "Monthly review",
     evaluation: "Run evaluation",
-    tryRun: "Playground",
-    message: "User message",
-    startRun: "Start run",
+    messagePlaceholder: "Send a message to test… (Enter to send, Shift+Enter for newline)",
+    sendRun: "Send",
     offlineNotice: "This action is disabled in the offline demo.",
+    narrowChat: "Playground",
   },
 ] as const;
 
@@ -46,12 +44,19 @@ for (const copy of cases) {
 
     const tabs = page.getByRole("tablist").getByRole("tab");
     await expect(tabs).toHaveText([...copy.tabs]);
-    await expect(page.getByText(copy.liveVersion, { exact: true })).toBeVisible();
-    await expect(page.locator(".agent-summary-grid")).toBeVisible();
-    const version = page.getByRole("tabpanel").getByRole("combobox");
-    expect((await version.boundingBox())?.width).toBeGreaterThan(150);
+    await expect(page.locator(".agent-ebar-versions")).toContainText(
+      copy.locale === "en" ? "Version 3" : "第 3 版",
+    );
+    await expect(page.locator(".agent-split-cfg")).toBeVisible();
 
-    await page.getByRole("button", { name: copy.history, exact: true }).click();
+    if (copy.width < 1100) {
+      await page.getByRole("button", { name: copy.narrowChat, exact: true }).click();
+    }
+    await page.locator(".agent-chat-inbox textarea").fill("Bike-share review");
+    await page.getByRole("button", { name: copy.sendRun, exact: true }).click();
+    await expect(page.locator("#preview-notice")).toHaveText(copy.offlineNotice);
+
+    await tabs.nth(2).click();
     await expect(tabs.nth(2)).toHaveAttribute("aria-selected", "true");
     await expect(page.getByText(copy.liveDelivery, { exact: true })).toBeVisible();
     await expect(page.getByText("https://app.rideops.example/", { exact: true })).toBeVisible();
@@ -62,10 +67,6 @@ for (const copy of cases) {
 
     await page.getByRole("button", { name: copy.evaluation, exact: true }).click();
     await expect(tabs.nth(1)).toHaveAttribute("aria-selected", "true");
-    await expect(page.getByRole("heading", { name: copy.tryRun, exact: true })).toBeVisible();
-    await page.getByRole("textbox", { name: copy.message, exact: true }).fill("Bike-share review");
-    await page.getByRole("button", { name: copy.startRun, exact: true }).click();
-    await expect(page.locator("#preview-notice")).toHaveText(copy.offlineNotice);
 
     await tabs.nth(2).click();
     await expect(tabs.nth(2)).toHaveAttribute("aria-selected", "true");

@@ -251,7 +251,15 @@ const agentList = {
       versionLabels: [{ version: "2026.12", versionLabel: "v2" }],
     },
   ],
-  items: [{ definition, revision: history.items[1] }],
+  items: [
+    {
+      definition,
+      revision: history.items[1],
+      description: content.description,
+      pendingDraftRevisionId: versions[0]!.id,
+      pendingDraftRevision: versions[0]!.revision,
+    },
+  ],
 } as unknown as AdminAgentDefinitionList;
 export const agentApi = {
   getAgentAccess: async () => ({ canRead: true, canWrite: true, canPublish: true }),

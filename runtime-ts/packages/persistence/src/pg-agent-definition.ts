@@ -795,19 +795,32 @@ export class PgAgentDefinitionRepository
 
   async listDefinitions(actorUserId: string, cliWorkspaceId?: string) {
     return adminRead(this.pool, actorUserId, async (client, canManage) => {
-      const result = await client.query<DefinitionRow & { summary: RevisionSummaryRow | null }>(
+      const result = await client.query<
+        DefinitionRow & {
+          summary: RevisionSummaryRow | null;
+          description: string | null;
+          draft_id: string | null;
+          draft_revision: string | null;
+        }
+      >(
         `SELECT d.id,d.status,d.generation::text,d.current_revision_id,
-           d.created_at,d.updated_at,
-
+           d.created_at,d.updated_at,summary.description,draft.id AS draft_id,draft.revision AS draft_revision,
            row_to_json(summary) AS summary
          FROM agent_definitions d
+         LEFT JOIN agent_revisions current_revision ON current_revision.id=d.current_revision_id
          LEFT JOIN LATERAL (
-           SELECT ${revisionSummaryColumns} FROM agent_revisions r
+           SELECT ${revisionSummaryColumns},r.content->>'description' AS description FROM agent_revisions r
           WHERE r.definition_id=d.id
              AND ($1 OR r.status IN ('published','revoked'))
              AND (r.id=d.current_revision_id OR d.current_revision_id IS NULL)
            ORDER BY r.revision DESC LIMIT 1
          ) summary ON true
+         LEFT JOIN LATERAL (
+           SELECT r.id,r.revision::text FROM agent_revisions r
+           WHERE $1 AND d.status<>'revoked' AND r.definition_id=d.id AND r.status='draft'
+             AND r.revision>COALESCE(current_revision.revision,0)
+           ORDER BY r.revision DESC LIMIT 1
+         ) draft ON true
          WHERE ($1 OR d.status<>'draft')${cliWorkspaceId === undefined ? "" : " AND d.cli_workspace_id=$2"}
          ORDER BY d.is_builtin DESC,d.id`,
         [canManage, ...(cliWorkspaceId === undefined ? [] : [cliWorkspaceId])],
@@ -867,6 +880,9 @@ export class PgAgentDefinitionRepository
           : [],
         items: result.rows.map((row) => ({
           definition: mapDefinition(row),
+          description: row.description ?? "",
+          pendingDraftRevisionId: row.draft_id,
+          pendingDraftRevision: row.draft_revision === null ? null : Number(row.draft_revision),
           ...(row.summary === null ? {} : { revision: mapRevisionSummary(row.summary) }),
         })),
       };
@@ -883,6 +899,7 @@ export class PgAgentDefinitionRepository
           decision: AgentPublicationDecision["outcome"] | null;
           decision_reason: string | null;
           decision_at: Date | string | null;
+          has_evaluations: boolean;
         }
       >(
         `WITH decisions AS (
@@ -892,6 +909,8 @@ export class PgAgentDefinitionRepository
            ORDER BY revision_id,audit_id DESC
          )
          SELECT ${revisionSummaryColumns},r.content,
+           EXISTS (SELECT 1 FROM agent_evaluation_runs b
+                   WHERE b.definition_id=r.definition_id AND b.revision_id=r.id) AS has_evaluations,
            decisions.action AS decision,decisions.reason AS decision_reason,decisions.created_at AS decision_at
           FROM agent_revisions r LEFT JOIN decisions ON decisions.revision_id=r.id
           WHERE r.definition_id=$1 AND ($2 OR r.status IN ('published','revoked')) ORDER BY r.revision DESC`,
@@ -903,6 +922,7 @@ export class PgAgentDefinitionRepository
           const previous = revisions.rows[index + 1];
           return {
             ...mapRevisionSummary(revision),
+            hasEvaluations: revision.has_evaluations,
             isCurrent: row.status === "published" && row.current_revision_id === revision.id,
             ...(revision.decision && revision.decision_reason && revision.decision_at
               ? {

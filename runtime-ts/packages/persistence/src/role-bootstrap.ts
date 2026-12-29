@@ -1542,6 +1542,7 @@ const runScreeningContextView = "admin_run_screening_context";
 const runScreeningSnapshotsTable = "run_screening_decision_snapshots";
 const runScreeningSharedTable = "run_screening_shared_settings";
 const runScreeningGroupsView = "admin_run_screening_groups";
+const runScreeningGroupAgentsView = "admin_run_screening_group_agents";
 const adminCliLoginTable = "admin_cli_login_requests";
 const adminCliPlaygroundView = "admin_cli_playground_principal";
 const adminCliLoginUpdateColumns = [
@@ -3729,6 +3730,7 @@ async function assertAdminControlBoundary(
     "admin_run_model_call_failures",
     "admin_run_trajectory_content",
     runScreeningGroupsView,
+    runScreeningGroupAgentsView,
   ])
     if (await tableExists(client, context.schema, view))
       await assertFeatureViewPrivileges(
@@ -5205,6 +5207,8 @@ async function grantAdminControlAccess(
       `GRANT SELECT,UPDATE ON TABLE ${schema}.${runScreeningSharedTable} TO ${control};
        GRANT SELECT ON TABLE ${schema}.${runScreeningGroupsView} TO ${control}`,
     );
+  if (await tableExists(client, context.schema, runScreeningGroupAgentsView))
+    await client.query(`GRANT SELECT ON ${schema}.${runScreeningGroupAgentsView} TO ${control}`);
   if (await tableExists(client, context.schema, "web_tools_configuration"))
     await client.query(
       `GRANT SELECT,UPDATE ON TABLE ${schema}.web_tools_configuration TO ${control}`,

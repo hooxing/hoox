@@ -55,6 +55,9 @@ function agentApiFixture(): AgentDefinitionApiContract {
       items: [
         {
           definition,
+          description: revision.content.description,
+          pendingDraftRevisionId: null,
+          pendingDraftRevision: null,
           revision: {
             id: revision.id,
             definitionId: definition.id,
@@ -80,6 +83,7 @@ function agentApiFixture(): AgentDefinitionApiContract {
           digest: revision.digest,
           displayName: revision.content.displayName,
           createdBy: "user_admin",
+          hasEvaluations: false,
           createdAt: timestamp,
           changedSections: ["display" as const],
         },

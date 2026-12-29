@@ -4,6 +4,8 @@ import type { createRequestHeaderGuards } from "@hoox/process-runtime";
 import {
   adminRunScreeningPath,
   ErrorEnvelopeSchema,
+  type RunScreeningBatchListQuery,
+  RunScreeningBatchListQuerySchema,
   RunScreeningBatchPageSchema,
   RunScreeningBatchPathSchema,
   RunScreeningBatchSchema,
@@ -166,12 +168,12 @@ export function registerRunScreeningRoutes(
     },
   );
   if (!userApp)
-    app.get<{ Params: Tenant; Querystring: RunScreeningPageQuery }>(
+    app.get<{ Params: Tenant; Querystring: RunScreeningBatchListQuery }>(
       `${tenant}/batches`,
       {
         schema: {
           params: RunScreeningTenantPathSchema,
-          querystring: RunScreeningPageQuerySchema,
+          querystring: RunScreeningBatchListQuerySchema,
           response: { 200: successEnvelopeSchema(RunScreeningBatchPageSchema) },
         },
       },
@@ -296,11 +298,11 @@ function registerGroupRoutes(
       return reply.status(202).send(success(request, data));
     },
   );
-  app.get<{ Querystring: RunScreeningPageQuery }>(
+  app.get<{ Querystring: RunScreeningBatchListQuery }>(
     groups,
     {
       schema: {
-        querystring: RunScreeningPageQuerySchema,
+        querystring: RunScreeningBatchListQuerySchema,
         response: { 200: successEnvelopeSchema(RunScreeningGroupPageSchema) },
       },
     },

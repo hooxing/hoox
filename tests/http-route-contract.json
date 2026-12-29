@@ -398,6 +398,10 @@
       ]
     },
     "runtime-ts/apps/admin-control-api/src/app.test.ts": {
+      "Agent 评测列表必填定义 ID，评测集 Agent 汇总沿用评测授权": [
+        "Admin GET /v1/admin/control/evaluations/batches",
+        "Admin GET /v1/admin/control/evaluation-suites/:suiteId/agents"
+      ],
       "脚本评分材料只接受个人空间凭据，响应禁止缓存": [
         "Admin GET /v1/admin/control/evaluation-suites/:suiteId/batches/:batchId/cases/:caseId/grader-evidence"
       ],

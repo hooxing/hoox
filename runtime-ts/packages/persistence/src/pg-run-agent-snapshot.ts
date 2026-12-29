@@ -64,6 +64,9 @@ export async function createPlaygroundConfigurationSnapshots(
      RETURNING definition_id,revision_id,revision_digest,content`,
     [input.tenantId, input.threadId, input.runId, input.revisionId],
   );
+  // Runtime 通过当前事务插入的快照取得该版本撤销记录的读取权限。
+  if (inserted.rowCount && (await isRunAgentRevoked(client, input)))
+    throw new RunAgentUnavailableError();
   return await finalizeSkillSnapshot(client, input, inserted.rows[0]);
 }
 

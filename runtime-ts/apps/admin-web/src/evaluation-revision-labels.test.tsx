@@ -23,6 +23,7 @@ function makeRevision(
     digest: "a".repeat(64),
     createdBy: "admin_fixture",
     displayName: "退款助手",
+    hasEvaluations: false,
     ...overrides,
   };
 }

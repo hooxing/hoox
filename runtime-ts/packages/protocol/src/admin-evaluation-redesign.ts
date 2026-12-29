@@ -739,6 +739,66 @@ const BatchPage = Type.Object(
   { items: Type.Array(EvaluationBatchSummarySchema, { maxItems: 100 }), ...pageResult },
   strict,
 );
+const historyBatchFields = Type.Pick(EvaluationBatchSummarySchema, [
+  "batchId",
+  "suiteId",
+  "suiteVersion",
+  "target",
+  "status",
+  "totalCases",
+  "passedCases",
+  "failedCases",
+  "unknownCases",
+  "passRate",
+  "canCancel",
+  "createdAt",
+  "finishedAt",
+  "sampleGroupId",
+]).properties;
+const EvaluationHistoryBatch = Type.Object(
+  {
+    ...historyBatchFields,
+    suiteName: suiteFields.name,
+    revision: Version,
+    samples: Type.Optional(
+      Type.Array(
+        Type.Object(
+          {
+            batchId: IdSchema,
+            passedCases: Count,
+            totalCases: Count,
+            status: EvaluationRunStatusSchema,
+          },
+          strict,
+        ),
+        { maxItems: evaluationMaxRepeats },
+      ),
+    ),
+  },
+  strict,
+);
+const AgentBatchHistoryPage = Type.Object(
+  { items: Type.Array(EvaluationHistoryBatch, { maxItems: 100 }), ...pageResult },
+  strict,
+);
+const SuiteAgentHistoryPage = Type.Object(
+  {
+    items: Type.Array(
+      Type.Object(
+        {
+          definitionId: IdSchema,
+          displayName: Type.String(),
+          batchCount: Count,
+          latestCompletedBatch: nullable(EvaluationHistoryBatch),
+        },
+        strict,
+      ),
+      { maxItems: 100 },
+    ),
+    ...pageResult,
+  },
+  strict,
+);
 const BatchCancel = Type.Object(
   {
     batchId: IdSchema,
@@ -1322,6 +1382,29 @@ export const evaluationRedesignRoutes = {
     query: BatchesQuery,
     status: 200,
     response: response(BatchPage),
+  },
+  listAgentBatches: {
+    method: "GET",
+    path: "/v1/admin/control/evaluations/batches",
+    query: Type.Object(
+      {
+        ...pageQuery,
+        definitionId: IdSchema,
+        suiteId: Type.Optional(IdSchema),
+        revisionId: Type.Optional(IdSchema),
+      },
+      strict,
+    ),
+    status: 200,
+    response: response(AgentBatchHistoryPage),
+  },
+  listSuiteAgents: {
+    method: "GET",
+    path: `${suite}/agents`,
+    params: SuitePath,
+    query: Type.Object(pageQuery, strict),
+    status: 200,
+    response: response(SuiteAgentHistoryPage),
   },
   getBatch: {
     method: "GET",

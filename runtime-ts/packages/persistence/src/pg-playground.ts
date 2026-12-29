@@ -1,29 +1,24 @@
 import { createHash, randomUUID } from "node:crypto";
 import { digestCanonical } from "@hoox/domain";
 
+import { PersistenceError } from "./errors.js";
 import {
   createEvaluationConfigurationSnapshots,
   createPlaygroundConfigurationSnapshots,
   RunAgentUnavailableError,
 } from "./pg-run-agent-snapshot.js";
 import { inputDigest } from "./pg-run-dispatch.js";
-import { enqueueThreadFollowUp } from "./pg-thread-run-queue.js";
+import { enqueueThreadFollowUp, lockThreadExecutionHead } from "./pg-thread-run-queue.js";
 import { type Pool, type PoolClient, withTenantTransaction, withTransaction } from "./postgres.js";
 
 interface PlaygroundRequest {
   readonly scope: { readonly tenantId: string; readonly userId: string };
   readonly definitionId: string;
   readonly revisionId: string;
+  readonly threadId?: string;
   readonly message: string;
   readonly mocks: Readonly<Record<string, unknown>>;
   readonly idempotencyKey: string;
-}
-
-export class PlaygroundIdempotencyConflictError extends Error {
-  readonly code = "PLAYGROUND_IDEMPOTENCY_CONFLICT";
-  constructor() {
-    super("同一 Playground 幂等键已用于不同请求");
-  }
 }
 
 class PlaygroundCliCredentialExpired extends Error {}
@@ -56,7 +51,7 @@ export class PgPlaygroundRepository {
         "SELECT 1 FROM agent_definitions WHERE id=$1 AND cli_workspace_id=$2",
         [input.definitionId, principal.tenant_id],
       );
-      if (target.rowCount !== 1) return undefined;
+      if (target.rowCount !== 1) return input.threadId === undefined ? undefined : null;
       const accepted = await this.acceptInTransaction(client, {
         ...input,
         scope: { tenantId: principal.tenant_id, userId: principal.user_id },
@@ -66,7 +61,7 @@ export class PgPlaygroundRepository {
          SELECT $1,token_id,user_id,'POST /v1/playground/runs','scope_allowed',
                 CASE WHEN $2::boolean THEN statement_timestamp() END
          FROM admin_cli_playground_principal WHERE token_id=$3`,
-        [randomUUID(), accepted !== undefined, principal.token_id],
+        [randomUUID(), accepted != null, principal.token_id],
       );
       if (audited.rowCount !== 1) throw new PlaygroundCliCredentialExpired();
       return accepted;
@@ -78,11 +73,23 @@ export class PgPlaygroundRepository {
 
   private async acceptInTransaction(
     client: PoolClient,
-    { scope, definitionId, revisionId, message, mocks, idempotencyKey }: PlaygroundRequest,
+    {
+      scope,
+      definitionId,
+      revisionId,
+      threadId: existingThreadId,
+      message,
+      mocks,
+      idempotencyKey,
+    }: PlaygroundRequest,
   ) {
     const { tenantId, userId } = scope;
     const bodyDigest = inputDigest(message);
-    const requestDigest = digestCanonical([definitionId, revisionId, message, mocks]);
+    const requestDigest = digestCanonical(
+      existingThreadId === undefined
+        ? [definitionId, revisionId, message, mocks]
+        : [definitionId, revisionId, message, mocks, existingThreadId],
+    );
     await client.query("SELECT set_config('app.playground_acceptance','true',true)");
     // 鉴权先于幂等读取，撤销资格后不能用旧键取回 Run。
     const allowed = await client.query("SELECT tenant_id FROM playground_acceptance_scope");
@@ -90,6 +97,17 @@ export class PgPlaygroundRepository {
     await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [
       JSON.stringify(["playground", tenantId, idempotencyKey]),
     ]);
+    if (existingThreadId !== undefined) {
+      const target = await client.query(
+        `SELECT 1 FROM threads t
+          JOIN agent_revisions r ON r.definition_id=t.agent_definition_id AND r.id=$5
+          WHERE t.tenant_id=$1 AND t.id=$2 AND t.created_by_user_id=$3
+            AND t.agent_definition_id=$4 AND t.is_playground AND t.status='active'
+          FOR NO KEY UPDATE OF t`,
+        [tenantId, existingThreadId, userId, definitionId, revisionId],
+      );
+      if (!target.rowCount) return null;
+    }
     const prior = await client.query<{
       thread_id: string;
       run_id: string;
@@ -102,20 +120,31 @@ export class PgPlaygroundRepository {
     );
     const receipt = prior.rows[0];
     if (receipt) {
-      if (receipt.request_digest !== requestDigest) throw new PlaygroundIdempotencyConflictError();
+      if (receipt.request_digest !== requestDigest)
+        throw new PersistenceError("CONFLICT", "同一 Playground 幂等键已用于不同请求");
       return { tenantId, threadId: receipt.thread_id, runId: receipt.run_id };
     }
-    const threadId = randomUUID(),
-      runId = randomUUID();
-    const snapshot = await createRevisionRun(client, {
-      tenantId,
-      userId,
-      threadId,
-      runId,
-      definitionId,
-      revisionId,
-      origin: "playground",
-    });
+    if (existingThreadId !== undefined) {
+      // 取得 Thread 锁后用新快照读队首。上一轮活跃时不等待 Worker 持有的队首锁。
+      const active = await client.query(
+        `SELECT 1 FROM thread_execution_heads
+           WHERE tenant_id=$1 AND thread_id=$2 AND active_run_id IS NOT NULL`,
+        [tenantId, existingThreadId],
+      );
+      if (
+        active.rowCount ||
+        (await lockThreadExecutionHead(client, tenantId, existingThreadId))?.active_run_id != null
+      ) {
+        throw new PersistenceError("CONFLICT", "上一轮 Playground 试跑尚未结束");
+      }
+    }
+    const threadId = existingThreadId ?? randomUUID();
+    const runId = randomUUID();
+    const run = { tenantId, userId, threadId, runId, revisionId, origin: "playground" as const };
+    const snapshot =
+      existingThreadId === undefined
+        ? await createRevisionRun(client, { ...run, definitionId })
+        : await createRevisionFollowUp(client, run);
     const allowedMockKeys = new Set(
       snapshot.content.tools.mode === "configured"
         ? [

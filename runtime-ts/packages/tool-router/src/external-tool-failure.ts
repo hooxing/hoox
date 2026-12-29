@@ -4,21 +4,27 @@ import type { ToolFailure } from "@hoox/run-contracts/runtime-agent-event";
 
 // 写出后的中断仍是未知结果。仅在路由层核实版本为只读后才可降为普通失败。
 export class ExternalDeliveryUnknown extends Error {
-  constructor(
-    readonly reason: ExternalToolFailureCode,
-    readonly httpStatus?: number,
-  ) {
+  constructor(readonly reason: ExternalToolFailureCode) {
     super("EXTERNAL_TOOL_RESULT_UNKNOWN");
   }
 }
 
-export function responseStatusFailure(status: number, readRejection = false): Error | undefined {
+export function responseFailureCode(status?: number) {
+  return status !== undefined && status >= 500 && status < 600
+    ? "EXTERNAL_TOOL_SERVER_ERROR"
+    : "EXTERNAL_TOOL_REJECTED";
+}
+
+export function respondedFailure(status?: number) {
+  return new ExternalToolTransportError("responded_failure", responseFailureCode(status), status);
+}
+
+export function responseHeadFailure(status: number, readRejection?: boolean): Error | undefined {
   if (status >= 200 && status < 300) return undefined;
   if (readRejection && status >= 400 && status < 500) return undefined;
-  if (status >= 300 && status < 500)
-    return new ExternalToolTransportError("responded_failure", "EXTERNAL_TOOL_REJECTED", status);
-  if (status >= 500 && status < 600)
-    return new ExternalDeliveryUnknown("EXTERNAL_TOOL_SERVER_ERROR", status);
+  if (status >= 300 && status < 500) return respondedFailure(status);
+  // MCP 探测不传正文策略。正式调用须收完整个 5xx 响应才结算失败。
+  if (readRejection !== undefined && status >= 500 && status < 600) return undefined;
   return new Error("EXTERNAL_TOOL_RESULT_UNKNOWN");
 }
 
@@ -37,7 +43,7 @@ export function responseReadFailure(error: Error, status?: number): Error {
 export function knownExternalFailure(tool: ExternalToolVersion, error: unknown) {
   if (error instanceof ExternalToolTransportError) return error;
   if (error instanceof ExternalDeliveryUnknown && tool.sideEffect === "read_only") {
-    return new ExternalToolTransportError("responded_failure", error.reason, error.httpStatus);
+    return new ExternalToolTransportError("responded_failure", error.reason);
   }
   return undefined;
 }

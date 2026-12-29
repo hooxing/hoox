@@ -32,6 +32,7 @@ import {
   useProtectedDownloadGuard,
 } from "./evaluation-redesign-session.js";
 import { RevisionLabel, type RevisionLabelEntry } from "./evaluation-revision-labels.js";
+import { EvaluationToolResponses } from "./evaluation-tool-responses.js";
 import { formatTimestamp } from "./format-time.js";
 import { type AdminTranslate, localeOf, useAdminCopy, zh } from "./i18n/copy.js";
 import { adminNotice, errorNotice, useAdminNotice } from "./i18n/notice.js";
@@ -816,6 +817,22 @@ export function EvaluationResultDrawer({
                   <div className="eval-io-head">{t("caseInputSnapshot")}</div>
                   <div className="eval-io-body">{detail.content.inputText || t("emptyInput")}</div>
                 </div>
+                <EvaluationToolResponses responses={detail.content.toolResponses} />
+                {detail.content.actualToolCalls?.some((call) => call.configured) && (
+                  <Space wrap>
+                    {[
+                      ...new Set(
+                        detail.content.actualToolCalls
+                          .filter((call) => call.configured)
+                          .map((call) => call.toolName),
+                      ),
+                    ].map((toolName) => (
+                      <Tag key={toolName}>
+                        {toolName} · {t("configuredToolResponseUsed")}
+                      </Tag>
+                    ))}
+                  </Space>
+                )}
                 {detail.content.attachments.length > 0 && (
                   <div className="eval-io-block">
                     <div className="eval-io-head">
@@ -1048,6 +1065,8 @@ export function EvaluationResultDrawer({
                                           ? (ev.callId ?? "—")
                                           : t("contentRedactedParen")}
                                 {argumentLabel && ` · ${argumentLabel}`}
+                                {content?.fields?.configured === true &&
+                                  ` · ${t("configuredToolResponseUsed")}`}
                               </span>
                               <span className="eval-mono eval-traj-time">
                                 {formatTimestamp(ev.occurredAt, localeOf(t))}

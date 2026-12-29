@@ -145,6 +145,14 @@ hoox user-screening results <tenantId> <batchId> --json
 
 `eval update` 只改评测集的名称、说明和评审设置；改用例用 `eval save-cases`。
 
+评测可为 HTTP 或 MCP 工具指定固定返回。在 `save-cases` 的 `value` 或 `changes` 中填写，例如：
+
+```json
+{"toolResponses":[{"toolName":"http__submit_loan","status":500,"body":"{\"error\":\"系统繁忙\"}"}]}
+```
+
+工具名与断言中的 `toolName` 一致。每题可指定多个工具，每个工具只写一条；每次调用都返回相同状态码和正文，不实际发送请求。MCP 的正文直接写文本，2xx 表示成功。未指定的工具照常调用；更新时省略该字段会保留设置，传 `[]` 清空。照常用 `eval start` 发起；所有目标版本都必须启用这些工具。脚本评分材料用 `configured: true` 标记这类调用。
+
 `eval preview` 和 `eval start` 的输入必填 `expectedContentVersion`、`targets`（每项含 `definitionId`、`revisionId`）和 `maxConcurrency`，可选 `repeats`、`caseIds`。缺少必填字段时 CLI 不发请求，一次列出全部缺项。
 
 `eval preview` 的 `estimate` 按历史批次推算：每个目标版本都要在当前用例集版本上有一次跑完全部用例的批次，且 `repeats` 为 1、不带 `caseIds`，否则为 `null`。

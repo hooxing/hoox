@@ -1045,6 +1045,129 @@ for (const locale of ["zh-CN", "en"] as const) {
     await capture(page, info, "script-grader-cases", false, locale);
   });
 
+  for (const theme of ["light", "dark"] as const) {
+    test(`${locale}: evaluation configured tool responses in ${theme}`, async ({ page }, info) => {
+      const { data } = await mockApi(page, true, theme);
+      const zh = locale === "zh-CN";
+      await page.addInitScript((value) => localStorage.setItem("hoox.ui-locale", value), locale);
+      const suitePath = "/v1/admin/control/evaluation-suites/suite_locale";
+      const name = zh
+        ? "贷款接口故障时不声称已提交"
+        : "Do not claim submission when the loan service fails";
+      const caseId = "case_configured_response";
+      const toolName = "http__submit_loan";
+      const toolResponses = [
+        {
+          toolName,
+          status: 500,
+          body: JSON.stringify({ error: zh ? "系统繁忙" : "Service unavailable" }),
+        },
+        {
+          toolName: "mcp__loan__status",
+          status: 200,
+          body: zh ? "尚未提交申请。" : "The application has not been submitted.",
+        },
+      ];
+      const content = {
+        inputText: zh ? "请提交这笔贷款申请。" : "Submit this loan application.",
+        assertions: [{ kind: "tool_called", toolName }],
+        attachments: [],
+        toolResponses,
+      };
+      const batch = {
+        ...evaluationRedesignFixtures.batch.data,
+        batchId: "batch_configured_response",
+        suiteId: "suite_locale",
+        target: { definitionId: agent.id, revisionId, revisionStatus: "published" },
+        totalCases: 1,
+        passedCases: 1,
+        failedCases: 0,
+        unknownCases: 0,
+        passRate: 1,
+      };
+      data[suitePath] = {
+        ...(data[suitePath] as object),
+        name: zh ? "贷款接口回归" : "Loan service regression",
+      };
+      data[`${suitePath}/cases`] = {
+        contentAccess: true,
+        contentVersion: 7,
+        items: [{ caseId, name, imported: false, content }],
+      };
+      data[`${suitePath}/batches`] = { items: [batch] };
+      data[`${suitePath}/matrix`] = {
+        baselineBatchId: batch.batchId,
+        columns: [
+          {
+            ...batch,
+            comparedCases: null,
+            passRateDelta: null,
+            passedToUnknownCases: 0,
+            suiteVersionDiffers: false,
+            reviewerConfigDiffers: false,
+          },
+        ],
+        rows: [
+          {
+            caseId,
+            name,
+            imported: false,
+            cells: [
+              {
+                batchId: batch.batchId,
+                outcome: "passed",
+                score: 1,
+                change: "unchanged",
+                canOpenDetail: true,
+              },
+            ],
+          },
+        ],
+      };
+      data[`${suitePath}/batches/${batch.batchId}/cases/${caseId}`] = {
+        ...evaluationRedesignFixtures.detailVisible.data,
+        batchId: batch.batchId,
+        suiteId: batch.suiteId,
+        caseId,
+        name,
+        imported: false,
+        content: {
+          ...content,
+          finalReply: zh
+            ? "贷款服务暂时不可用，申请未提交。"
+            : "The loan service is unavailable, so the application was not submitted.",
+          actualToolCalls: [{ toolName, status: "failed", configured: true }],
+          explanations: [],
+        },
+      };
+      data[`${suitePath}/batches/${batch.batchId}/cases/${caseId}/trajectory`] = {
+        contentAccess: true,
+        evidenceStatus: "not_recorded",
+        events: [],
+      };
+
+      const label = zh ? "指定工具返回" : "Configured tool responses";
+      await page.goto("/admin/evaluations/suite_locale/cases");
+      const responses = page.getByRole("region", { name: label });
+      await expect(responses).toContainText(`${toolName} · 500`);
+      await expect(responses).toContainText(toolResponses[0]!.body);
+      await expect(responses.getByRole("textbox")).toHaveCount(0);
+      await capture(page, info, `configured-tool-cases-${theme}`, false, locale);
+
+      await page.goto("/admin/evaluations/suite_locale");
+      await page
+        .getByRole("row", { name: new RegExp(name, "u") })
+        .getByRole("button", { name: zh ? /^查看 /u : /^View result details for /u })
+        .click();
+      const dialog = page.getByRole("dialog");
+      await expect(dialog.getByRole("region", { name: label })).toContainText(
+        "mcp__loan__status · 200",
+      );
+      await expect(dialog).toContainText(zh ? "使用了指定返回" : "Used configured response");
+      await capture(page, info, `configured-tool-result-${theme}`, false, locale);
+    });
+  }
+
   for (const theme of ["light", "dark"] as const)
     test(`${locale}: evaluation matrix compares the full sample group in ${theme}`, async ({
       page,

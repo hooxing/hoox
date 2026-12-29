@@ -40,6 +40,7 @@ import {
   useProtectedDownloadGuard,
 } from "./evaluation-redesign-session.js";
 import { EvaluationRedesignThreadImportModal } from "./evaluation-redesign-thread-import-modal.js";
+import { EvaluationToolResponses } from "./evaluation-tool-responses.js";
 import { type AdminTranslate, useAdminCopy, zh } from "./i18n/copy.js";
 import { adminNotice, errorNotice, useAdminNotice } from "./i18n/notice.js";
 
@@ -1062,6 +1063,7 @@ export function EvaluationCasesPanel({
                               {draft.inputText}
                             </Typography.Paragraph>
                           )}
+                          <EvaluationToolResponses responses={item.content.toolResponses} />
                         </td>
                         <td>
                           <Space orientation="vertical" size={4}>
@@ -1321,7 +1323,7 @@ function CaseFileImportModal({
     readonly rowCount: number;
     readonly issues: readonly {
       readonly row: number;
-      readonly field: "row" | "name" | "inputText" | "assertions";
+      readonly field: "row" | "name" | "inputText" | "assertions" | "toolResponses";
       readonly path?: string;
       readonly code:
         | "INVALID_HEADER"

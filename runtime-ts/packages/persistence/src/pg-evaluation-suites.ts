@@ -6,6 +6,7 @@ import {
   parseEvaluationCaseFile,
   renderEvaluationCaseFile,
   validateEvaluationAssertions,
+  validateEvaluationToolResponses,
 } from "@hoox/admin-control";
 import { digestCanonical } from "@hoox/domain";
 import {
@@ -302,9 +303,10 @@ async function selectCases(
            FROM agent_evaluation_cases prior WHERE prior.suite_id=$1 AND prior.id=$4))
        ORDER BY c.created_at,c.id COLLATE "C" LIMIT ($5 + 1)
      ), selected AS MATERIALIZED (
-       SELECT p.*,${evaluationReplayColumn("p", "prior_turns")} AS replay_turns,
+       SELECT p.*,responses.tool_responses,${evaluationReplayColumn("p", "prior_turns")} AS replay_turns,
          ${evaluationReplayColumn("p", "judgement")} AS source_judgement FROM (SELECT id FROM picked ORDER BY created_at,id COLLATE "C" LIMIT $5) ids
        JOIN admin_evaluation_case_projection p ON p.id=ids.id AND p.suite_id=$1
+       LEFT JOIN admin_evaluation_case_tool_responses responses ON (responses.suite_id,responses.id)=(p.suite_id,p.id)
      ), access AS MATERIALIZED (
        SELECT scope.allowed${
          cli
@@ -332,7 +334,8 @@ async function selectCases(
            'importedByUserId',p.imported_by_user_id,'importAuditId',p.import_audit_id
          )) ELSE '{}'::jsonb END
            || CASE WHEN p.replay_turns IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('priorTurns',p.replay_turns) END
-           || CASE WHEN p.source_judgement IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('judgement',p.source_judgement) END END) ORDER BY p.created_at,p.id COLLATE "C")
+           || CASE WHEN p.source_judgement IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('judgement',p.source_judgement) END
+           || CASE WHEN p.tool_responses IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('toolResponses',p.tool_responses) END END) ORDER BY p.created_at,p.id COLLATE "C")
        FROM selected p CROSS JOIN LATERAL (SELECT NOT p.is_imported OR EXISTS (
          SELECT 1 FROM audited a WHERE a.tenant_id=p.source_tenant_id AND a.run_id=p.source_run_id
            AND a.query_summary->>'suiteId'=p.suite_id AND a.query_summary->>'caseId'=p.id
@@ -376,11 +379,12 @@ async function insertCases(
   // 用例按 created_at 展示，而默认值是事务时间，同批会并列。起点取一次时钟时间，批内按提交位置递增。
   await client.query(
     `WITH stamped AS MATERIALIZED (SELECT clock_timestamp() AS started)
-   INSERT INTO agent_evaluation_cases(id,suite_id,name,input_text,attachments,assertions,created_at)
+   INSERT INTO agent_evaluation_cases(id,suite_id,name,input_text,attachments,assertions,tool_responses,created_at)
    SELECT item.id,$1,item.name,item."inputText",item.attachments,item.assertions,
+          NULLIF(item."toolResponses",'[]'::jsonb),
           stamped.started+item.position*interval '1 microsecond'
    FROM stamped,jsonb_to_recordset($2::jsonb)
-     AS item(id text,name text,"inputText" text,attachments jsonb,assertions jsonb,position integer)`,
+     AS item(id text,name text,"inputText" text,attachments jsonb,assertions jsonb,"toolResponses" jsonb,position integer)`,
     [suiteId, JSON.stringify(rows)],
   );
   return rows.map((row) => row.id);
@@ -580,6 +584,10 @@ export class PgIndependentEvaluationSuites {
             op.value.assertions,
             `/operations/${index}/value/assertions`,
           );
+          validateEvaluationToolResponses(
+            op.value.toolResponses,
+            `/operations/${index}/value/toolResponses`,
+          );
           changedCaseIds.push(...(await insertCases(client, suiteId, [op.value])));
           continue;
         }
@@ -597,7 +605,11 @@ export class PgIndependentEvaluationSuites {
           );
           released += await releaseCopies(client, suiteId, op.caseId);
         } else {
-          const { name, inputText, assertions, attachments } = op.changes;
+          const { name, inputText, assertions, attachments, toolResponses } = op.changes;
+          validateEvaluationToolResponses(
+            toolResponses,
+            `/operations/${index}/changes/toolResponses`,
+          );
           if (assertions) {
             assertEvaluationArguments({ assertions });
             validateEvaluationAssertions(assertions, `/operations/${index}/changes/assertions`);
@@ -641,6 +653,11 @@ export class PgIndependentEvaluationSuites {
           for (const [column, value, cast] of [
             ["name", name, ""],
             ["input_text", inputText, ""],
+            [
+              "tool_responses",
+              toolResponses === undefined ? undefined : JSON.stringify(toolResponses),
+              "::jsonb",
+            ],
             [
               "assertions",
               assertions === undefined ? undefined : JSON.stringify(assertions),
@@ -763,6 +780,7 @@ export class PgIndependentEvaluationSuites {
             name: item.name,
             inputText: item.content.inputText,
             assertions: item.content.assertions,
+            ...(item.content.toolResponses ? { toolResponses: item.content.toolResponses } : {}),
           };
         }),
       );

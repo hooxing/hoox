@@ -700,7 +700,12 @@ function EvaluationLaunchForm({
             <Typography.Text type="secondary">{t("preflightHintAddTarget")}</Typography.Text>
           )}
 
-          <Alert type="warning" showIcon title={t("realCallWarning")} />
+          <Alert
+            type="warning"
+            showIcon
+            title={t("realCallWarning")}
+            description={t("configuredToolExecutionNotice")}
+          />
 
           {launchMutation.isError &&
             !isWriteDiscarded(launchMutation.error) &&

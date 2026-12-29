@@ -2085,6 +2085,14 @@ export const en = {
   importSourceLine: "Imported from: {1} · workspace {2}{3}· conversation {4} · run {5}",
   caseInputSnapshot: "Test case input snapshot",
   emptyInput: "(Empty input)",
+  configuredToolResponses: "Configured tool responses",
+  configuredToolResponseUsed: "Used configured response",
+  emptyToolResponseBody: "(Empty body)",
+  configuredToolExecutionNotice: "Only tools with a configured response are not called.",
+  configuredToolMissing:
+    "The target agent version does not have the HTTP or MCP tool “{1}” enabled.",
+  configuredToolBodyTooLarge:
+    "The configured body for “{1}” exceeds this version’s {2}-byte limit.",
   snapshotAttachments: "Snapshot attachments ({1})",
   agentFinalReply: "Agent final reply",
   copyFullText: "Copy full text",

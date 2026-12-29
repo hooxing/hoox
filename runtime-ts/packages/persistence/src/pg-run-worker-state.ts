@@ -14,6 +14,7 @@ import {
   type Workspace,
   workspaceRevisionId,
 } from "@hoox/domain";
+import { isEvaluationToolResponses } from "@hoox/protocol";
 import type {
   ClaimExecutionResult,
   ClaimedExecutionSnapshot,
@@ -1407,6 +1408,20 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
                   )
                 ).rows[0]?.mock_results ?? {})
               : {};
+          const evaluationToolResponses =
+            runOrigin === "evaluation"
+              ? (
+                  await client.query<{ tool_responses: unknown }>(
+                    `SELECT tool_responses FROM runtime_evaluation_tool_responses WHERE tenant_id=$1 AND run_id=$2`,
+                    [input.scope.tenantId, input.scope.runId],
+                  )
+                ).rows[0]?.tool_responses
+              : undefined;
+          if (
+            evaluationToolResponses != null &&
+            !isEvaluationToolResponses(evaluationToolResponses)
+          )
+            throw new Error("评测工具指定返回快照无效");
           const agentRevoked =
             agent !== undefined && (await isRunAgentRevoked(client, input.scope));
           const { skills, explicitSkillDisabled } = await readRunSkillSnapshotForExecution(
@@ -1428,6 +1443,7 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
               run: state.run,
               origin: runOrigin,
               playgroundMocks,
+              ...(evaluationToolResponses == null ? {} : { evaluationToolResponses }),
               tenantKind: row.tenant_kind === "personal" ? "personal" : "team",
               memorySubjectUserId: String(row.owner_user_id ?? row.thread_created_by_user_id),
               requestedByUserId,

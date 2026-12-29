@@ -734,7 +734,7 @@ function AgentInlineEvaluationForm({
 
               <div className="agent-eval-launch-actions">
                 <Typography.Text type="secondary" style={{ fontSize: 12, flex: "1 1 240px" }}>
-                  {executionNotice ?? t("realExecutionNotice")}
+                  {executionNotice ?? t("realExecutionNotice")} {t("configuredToolExecutionNotice")}
                 </Typography.Text>
                 <Button
                   type="primary"

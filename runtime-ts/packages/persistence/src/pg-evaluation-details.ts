@@ -259,6 +259,7 @@ async function attemptEvents(client: PoolClient, attempt: Attempt) {
     type: string | null;
     payload: Record<string, unknown> | null;
     arguments: Record<string, unknown> | null;
+    occurred_at: Date | null;
   }>(
     `WITH budget AS (
        SELECT count(*)::int AS count, min(sequence)::text AS first, max(sequence)::text AS last FROM (
@@ -267,7 +268,7 @@ async function attemptEvents(client: PoolClient, attempt: Attempt) {
        HAVING bool_and(body_access) AND count(*)<=10000
          AND sum(octet_length(payload::text))<=131072
      )
-     SELECT budget.count,budget.first,budget.last,e.event_type AS type,e.payload,e.arguments
+     SELECT budget.count,budget.first,budget.last,e.event_type AS type,e.payload,e.arguments,e.occurred_at
      FROM budget LEFT JOIN admin_evaluation_cell_events e
        ON e.kind='agent_event' AND e.event_type IN ('tool.started','tool.completed','message.delta','message.completed')
      ORDER BY e.sequence`,
@@ -286,6 +287,18 @@ async function attemptEvents(client: PoolClient, attempt: Attempt) {
     rows.flatMap(({ type, payload }) => (type === null ? [] : [{ type, payload }])),
   );
   const calls = rows.filter((event) => event.type === "tool.started");
+  const configuredIds = new Set(
+    rows.flatMap(({ type, payload }) =>
+      type === "tool.completed" &&
+      payload?.configured === true &&
+      typeof payload.callId === "string"
+        ? [payload.callId]
+        : [],
+    ),
+  );
+  const configuredCalls = calls.filter(
+    ({ payload }) => typeof payload?.callId === "string" && configuredIds.has(payload.callId),
+  );
   const toolCalls =
     calls.length <= 128
       ? calls.map(({ payload, arguments: args }, index) => {
@@ -300,12 +313,16 @@ async function attemptEvents(client: PoolClient, attempt: Attempt) {
           return {
             toolName,
             ...(status === undefined ? {} : { status }),
+            ...(typeof payload?.callId === "string" && configuredIds.has(payload.callId)
+              ? { configured: true as const }
+              : {}),
             ...(args === null ? {} : { arguments: args }),
           };
         })
       : undefined;
   return {
     finalReply: reply,
+    configuredCalls,
     actualToolCalls: toolCalls?.every((call) => call !== undefined) ? toolCalls : undefined,
   };
 }
@@ -386,7 +403,9 @@ export class PgEvaluationDetails {
             attachments: Content["attachments"];
             source: Content["source"] | null;
             prior_turns: Content["priorTurns"] | null;
-          }>("SELECT * FROM admin_evaluation_cell_snapshot");
+            tool_responses: Content["toolResponses"] | null;
+          }>(`SELECT snapshot.*,responses.tool_responses FROM admin_evaluation_cell_snapshot snapshot
+              LEFT JOIN admin_evaluation_cell_tool_responses responses ON true`);
           // 前文与正文同一事务读取；补写各轮审计失败时整个响应都不会返回。
           if (snapshot?.prior_turns?.length && cell.source)
             await auditSources(
@@ -506,6 +525,7 @@ export class PgEvaluationDetails {
             ...(gaps ? { evidenceGaps: gaps } : {}),
             ...(snapshot.source ? { source: snapshot.source } : {}),
             ...(snapshot.prior_turns ? { priorTurns: snapshot.prior_turns } : {}),
+            ...(snapshot.tool_responses ? { toolResponses: snapshot.tool_responses } : {}),
             ...(evidence.finalReply === undefined ? {} : { finalReply: evidence.finalReply }),
             ...(result && evidence.actualToolCalls !== undefined
               ? { actualToolCalls: evidence.actualToolCalls }
@@ -550,27 +570,55 @@ export class PgEvaluationDetails {
         async () => {
           const {
             rows: [snapshot],
-          } = await client.query<{ case_name: string; input_text: string }>(
-            "SELECT case_name,input_text FROM admin_evaluation_cell_snapshot",
+          } = await client.query<{
+            case_name: string;
+            input_text: string;
+            tool_responses: Content["toolResponses"] | null;
+          }>(
+            `SELECT snapshot.case_name,snapshot.input_text,responses.tool_responses
+             FROM admin_evaluation_cell_snapshot snapshot LEFT JOIN admin_evaluation_cell_tool_responses responses ON true`,
           );
           if (!snapshot) return undefined;
-          const { finalReply } = await attemptEvents(client, attempt);
+          const { finalReply, configuredCalls = [] } = await attemptEvents(client, attempt);
           if (finalReply === undefined) return undefined;
-          const { rows } = await client.query<{ evidence_json: string | null }>(
-            `SELECT evidence_json FROM admin_evaluation_local_grader_evidence
+          const { rows } = await client.query<{ evidence_json: string | null; consumed_at: Date }>(
+            `SELECT evidence_json,consumed_at FROM admin_evaluation_local_grader_evidence
              ORDER BY consumed_at,permit_id LIMIT 129`,
           );
-          if (rows.length > 128 || rows.some((row) => row.evidence_json === null)) return undefined;
-          const toolCalls: GraderEvidence["toolCalls"] = [];
+          if (
+            rows.length + configuredCalls.length > 128 ||
+            rows.some((row) => row.evidence_json === null)
+          )
+            return undefined;
+          const calls: Array<{ at: number; call: GraderEvidence["toolCalls"][number] }> = [];
           for (const row of rows) {
             if (row.evidence_json === null || row.evidence_json === "null") continue;
-            toolCalls.push(JSON.parse(row.evidence_json) as GraderEvidence["toolCalls"][number]);
+            calls.push({
+              at: row.consumed_at.getTime(),
+              call: JSON.parse(row.evidence_json) as GraderEvidence["toolCalls"][number],
+            });
+          }
+          for (const row of configuredCalls) {
+            const tool = row.payload?.name;
+            const configured = snapshot.tool_responses?.find(
+              (response) => response.toolName === tool,
+            );
+            if (!configured || typeof tool !== "string" || !row.occurred_at) return undefined;
+            calls.push({
+              at: row.occurred_at.getTime(),
+              call: {
+                tool,
+                configured: true,
+                ...(row.arguments ? { request: { arguments: row.arguments } } : {}),
+                response: { status: configured.status, body: configured.body },
+              },
+            });
           }
           const material = {
             name: snapshot.case_name,
             input: snapshot.input_text,
             finalReply,
-            toolCalls,
+            toolCalls: calls.sort((left, right) => left.at - right.at).map(({ call }) => call),
           };
           return Buffer.byteLength(JSON.stringify(material)) <= 131072 ? material : undefined;
         },

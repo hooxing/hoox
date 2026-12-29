@@ -153,6 +153,7 @@ const verifyOnlyMigrations = new Map<number, string>([
   [122, "http_tool_no_auth"],
   [123, "evaluation_local_grader_evidence"],
   [124, "evaluation_script_verdicts"],
+  [125, "evaluation_tool_responses"],
 ]);
 
 export type RuntimeAccessPath = "verify" | "bootstrap";

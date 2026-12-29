@@ -595,6 +595,11 @@ thead .eval-matrix-sticky-col {
   overflow-x: auto;
 }
 
+.eval-tool-response-body {
+  max-height: 12rem;
+  overflow: auto;
+}
+
 .eval-traj-lanes {
   display: grid;
   gap: var(--space-2);

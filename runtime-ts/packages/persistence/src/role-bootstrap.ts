@@ -3714,6 +3714,8 @@ async function assertAdminControlBoundary(
     "admin_user_app_run_origins",
     "admin_evaluation_settlement_attempt",
     "admin_evaluation_local_grader_evidence",
+    "admin_evaluation_case_tool_responses",
+    "admin_evaluation_cell_tool_responses",
     "admin_run_artifacts",
     "admin_run_archived_threads",
     "admin_run_model_call_failures",
@@ -4256,6 +4258,10 @@ async function assertActiveRuntimeWhitelist(
   }
   if (tablePolicy.has("evaluation_local_grader_evidence"))
     await assertFeatureViewPrivileges(client, context, "runtime_evaluation_local_grader_runs", [
+      context.runtimeRole,
+    ]);
+  if (await tableExists(client, context.schema, "runtime_evaluation_tool_responses"))
+    await assertFeatureViewPrivileges(client, context, "runtime_evaluation_tool_responses", [
       context.runtimeRole,
     ]);
   if (await tableExists(client, context.schema, registrationDefaultView))
@@ -5158,6 +5164,8 @@ async function grantAdminControlAccess(
     "admin_run_model_call_failures",
     "admin_run_trajectory_content",
     "admin_evaluation_local_grader_evidence",
+    "admin_evaluation_case_tool_responses",
+    "admin_evaluation_cell_tool_responses",
     registrationDefaultView,
   ])
     if (await tableExists(client, context.schema, view))
@@ -6101,6 +6109,8 @@ export async function bootstrapRuntimeAccessOnClient(
       GRANT INSERT,SELECT(tenant_id,attempt_id,evidence_bytes) ON ${schema}.evaluation_local_grader_evidence TO ${role};
       ALTER POLICY local_grader_runtime_budget ON ${schema}.evaluation_local_grader_evidence TO ${role};
       ALTER POLICY local_grader_runtime_write ON ${schema}.evaluation_local_grader_evidence TO ${role}`);
+  if (await tableExists(client, context.schema, "runtime_evaluation_tool_responses"))
+    await client.query(`GRANT SELECT ON ${schema}.runtime_evaluation_tool_responses TO ${role}`);
   if (await tableExists(client, context.schema, "run_model_call_failures"))
     await client.query(`GRANT INSERT ON TABLE ${schema}.run_model_call_failures TO ${role}`);
   if (await tableExists(client, context.schema, "run_trajectory_inline_bodies"))

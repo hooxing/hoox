@@ -1871,7 +1871,7 @@ export const en = {
   partialCoverage: "Partial coverage {1}/{2}",
   noSamples: "No samples",
   partiallyMissing: "Partially missing",
-  cacheSuffix: " (cached {1})",
+  cacheSuffix: " (cached\u00a0{1})",
   partialOfTotal: "{1} (partial {2}/{3})",
   queued: "Queued",
   evaluationWaitingUserRunLimit: "Waiting for your other tasks to finish (up to {1} at a time)",

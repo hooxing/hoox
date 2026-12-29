@@ -1644,7 +1644,7 @@ export const zhCN = {
   partialCoverage: "部分覆盖 {1}/{2}",
   noSamples: "无样本",
   partiallyMissing: "部分缺失",
-  cacheSuffix: " (缓存 {1})",
+  cacheSuffix: " (缓存\u00a0{1})",
   partialOfTotal: "{1}（部分 {2}/{3}）",
   queued: "排队中",
   evaluationWaitingUserRunLimit: "正在等待你的其他任务完成（最多同时 {1} 个）",

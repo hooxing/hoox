@@ -482,6 +482,11 @@ thead .eval-matrix-sticky-col {
   gap: 2px;
 }
 
+/* 数字与「缓存 N」不从中间断开。 */
+.eval-kv-item strong {
+  word-break: keep-all;
+}
+
 .eval-kv-item small,
 .eval-kv-item span {
   color: var(--ink-subtle);
@@ -1168,6 +1173,11 @@ details.eval-launch-card > summary {
   overflow-wrap: anywhere;
 }
 
+.admin-table.eval-cases-table .ant-tag {
+  max-width: 100%;
+  white-space: normal;
+}
+
 .eval-cases-col-name {
   width: 17%;
 }
@@ -1316,10 +1326,30 @@ details.eval-launch-card > summary {
   color: var(--ink-subtle);
 }
 
+.eval-chat-bubble {
+  white-space: pre-wrap;
+}
+
+.eval-chat-reply .assistant-markdown > :first-child {
+  margin-top: 0;
+}
+
+.eval-chat-reply .assistant-markdown > :last-child {
+  margin-bottom: 0;
+}
+
+.eval-chat-reply .assistant-markdown pre {
+  white-space: pre-wrap;
+}
+
+.eval-chat-reply .assistant-markdown table {
+  display: block;
+  overflow-x: auto;
+}
+
 .eval-chat-bubble,
 .eval-chat-reply {
   margin: 0;
-  white-space: pre-wrap;
   overflow-wrap: anywhere;
   word-break: break-word;
   min-width: 0;

@@ -1,3 +1,4 @@
+import { AssistantMarkdown } from "@hoox/chat-ui/markdown";
 import type {
   EvaluationMatrix,
   EvaluationRedesignAssertion,
@@ -999,9 +1000,13 @@ export function EvaluationResultDrawer({
                             )}
                             <div className="eval-chat-msg">
                               <span className="eval-chat-role">Agent</span>
-                              <p className="eval-chat-reply">
-                                {turn.finalReply ?? t("evalMultiTurnNoReply")}
-                              </p>
+                              <div className="eval-chat-reply">
+                                {turn.finalReply === undefined ? (
+                                  t("evalMultiTurnNoReply")
+                                ) : (
+                                  <AssistantMarkdown locale={localeOf(t)} text={turn.finalReply} />
+                                )}
+                              </div>
                             </div>
                           </div>
                         );

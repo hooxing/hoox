@@ -272,7 +272,7 @@ function createApiFixture(
         {
           input: "这个可以，确认办理。",
           simulated: true,
-          finalReply: "已提交，申请编号 LN-20261229-017。",
+          finalReply: "已提交，申请编号 **LN-20261229-017**。",
           actualToolCalls: [
             {
               toolName: LONG_TOOL_NAME,
@@ -530,6 +530,13 @@ describe("多轮对话评测后台界面", () => {
       // 多轮对话且无轨迹事件时不展示空执行轨迹段。
       expect(document.body.textContent).not.toContain("当前执行记录无可展示的轨迹事件");
       expect(document.body.textContent).not.toContain("执行轨迹");
+    });
+
+    // Agent 回复按 Markdown 排版，不原样显示星号。
+    await waitForAssertion(() => {
+      expect(document.body.querySelector(".eval-chat-reply strong")?.textContent).toBe(
+        "LN-20261229-017",
+      );
     });
 
     const debugBtn = Array.from(document.body.querySelectorAll("button")).find((btn) =>

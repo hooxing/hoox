@@ -618,7 +618,10 @@ export function AgentRunList({
             {t("refresh")}
           </Button>
           {canScreenRuns && (
-            <Button icon={<SafetyCertificateOutlined />} onClick={() => setLaunchOpen(true)}>
+            <Button
+              icon={<SafetyCertificateOutlined aria-hidden="true" />}
+              onClick={() => setLaunchOpen(true)}
+            >
               {t("screeningScreenCurrentRuns")}
             </Button>
           )}

@@ -964,5 +964,5 @@
 }
 
 .screening-single .screening-single-toolbar {
-  padding: 0 18px;
+  padding: 0 18px var(--space-3);
 }

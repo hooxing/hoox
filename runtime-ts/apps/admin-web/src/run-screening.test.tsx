@@ -1302,7 +1302,7 @@ describe("运行筛查管理后台前端", () => {
     expect(panel?.textContent).not.toContain("run_xujiahui_peak");
     await act(async () => findButton(panel as Element, "加入评测集").click());
     await settle();
-    await chooseSuite("早晚高峰调度核心用例");
+    await chooseSuite("早晚高峰调度核心题目");
     await confirmAdd();
     expect(mocks.evaluationApi.importSourceCases).toHaveBeenCalledWith("suite_peak_dispatch", {
       items: [expect.objectContaining(runKey(runFlagged))],

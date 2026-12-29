@@ -35,7 +35,12 @@ import { BrandingProvider } from "@hoox/ui-theme/branding";
 import { type ReactNode, useEffect, useState } from "react";
 import { brandColor } from "@hoox/landing-demo/story";
 import logoDataUrl from "../../../web/src/landing/preview/bike-logo.png?inline";
-import { screenedRunApi, screeningApi, screeningBatchId } from "./screening-data.js";
+import {
+  previewTenantApi,
+  screenedRunApi,
+  screeningApi,
+  screeningBatchId,
+} from "./screening-data.js";
 
 const adminTheme = buildAntdThemeConfig("light");
 const queryClient = new QueryClient({
@@ -68,6 +73,7 @@ function AgentPane() {
           <AgentRunList
             api={screenedRunApi}
             screeningApi={screeningApi}
+            tenantApi={previewTenantApi}
             definitionId={agentId}
             revisions={agent.revisions}
             onlineRevisionId={agent.onlineRevisionId}
@@ -146,6 +152,7 @@ function ScreeningPane() {
       runApi={playgroundRunApi}
       agentApi={agentApi}
       evaluationApi={redesignApi}
+      tenantApi={previewTenantApi}
       onOpenRun={() => {}}
       onOpenAgent={() => {}}
       onOpenSuite={() => {}}

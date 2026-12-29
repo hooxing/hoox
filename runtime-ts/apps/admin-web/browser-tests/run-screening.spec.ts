@@ -469,6 +469,10 @@ test("运行记录与筛查全流程（Agent 页签过滤、证据抽屉、筛�
               },
             ],
             skillOptions: [],
+            canManage: true,
+            builtinToolLimit: [],
+            pinnedModelOptions: [],
+            externalToolOptions: [],
           }),
         ),
       });
@@ -1015,6 +1019,10 @@ test("发起筛查对话框：0 匹配说明（长空间名 1440/390 中英文�
             },
           ],
           skillOptions: [],
+          canManage: true,
+          builtinToolLimit: [],
+          pinnedModelOptions: [],
+          externalToolOptions: [],
         }),
       });
     }
@@ -1289,6 +1297,10 @@ test("跨空间筛查界面在 1440 与 390 宽度下用长名称可读", async 
           },
         ],
         skillOptions: [],
+        canManage: true,
+        builtinToolLimit: [],
+        pinnedModelOptions: [],
+        externalToolOptions: [],
       });
     if (path.endsWith("/run-screenings/settings"))
       return data({

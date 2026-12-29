@@ -1482,7 +1482,7 @@ function EvaluationSuiteDetailRoute({
       onOpenAgent={(id) => openAgent(id, { suiteId })}
       onCompare={(id, compare) => openAgent(id, { suiteId, compare })}
       onOpenRun={(tenantId, runId) =>
-        navigate(runPath(tenantId, runId), { state: { runBack: t("runsBackToCase") } })
+        navigate(runPath(tenantId, runId), { state: { runBack: t("evrBackToRun") } })
       }
       onTabChange={(next) =>
         navigate(suitePath(suiteId, next === "records" ? "/records" : ""), { replace: true })

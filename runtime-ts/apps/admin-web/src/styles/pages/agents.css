@@ -3253,6 +3253,12 @@ html[lang="en"] .agent-cap-label {
   margin-inline: auto;
 }
 
+/* 运行详情占满内容区，不受页签内容页的限宽和留白。 */
+.agent-tab-page:has(> .run-trace) {
+  max-width: none;
+  padding: 0;
+}
+
 .agent-tab-page .ant-card .ant-card-head {
   min-height: 0;
   padding: 14px 20px 8px;

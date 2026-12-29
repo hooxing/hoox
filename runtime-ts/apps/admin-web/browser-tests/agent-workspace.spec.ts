@@ -536,6 +536,7 @@ test("Agent 卡片列表、共用顶栏、左配置右试跑自动存草稿续�
   await expect(page.getByRole("tab")).toHaveText([
     "Configuration",
     "Evaluations",
+    "Runs",
     "Publish & deliver",
   ]);
 

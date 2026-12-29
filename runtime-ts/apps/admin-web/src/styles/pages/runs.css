@@ -315,6 +315,9 @@ button.screening-pill.is-action {
   text-align: left;
   white-space: normal;
   cursor: pointer;
+  /* 提问列占满余宽时，中文标签否则会被挤成一字一行。 */
+  width: max-content;
+  max-width: 200px;
 }
 
 .runs-table .runs-cell-time {

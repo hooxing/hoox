@@ -13,6 +13,11 @@ import { agentId } from "./admin-data.js";
 
 const tenantId = "team_ops";
 export const screeningBatchId = "screening_weekly";
+export const previewTenantApi = {
+  listTenants: async () => [
+    { tenantId, displayName: demoText("城市运营部"), kind: "team" as const, isDefault: true },
+  ],
+};
 
 const batch: RunScreeningBatch = {
   id: screeningBatchId,

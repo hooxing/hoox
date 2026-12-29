@@ -202,7 +202,8 @@ describe("返回原处与落点", () => {
     await click(button(document.body, "看执行过程"));
     expect(root.querySelector(".ev-summary")).toBeNull();
 
-    await click(button(document.body, "返回这道题"));
+    expect(backButton(root)?.getAttribute("aria-label")).toBe("返回这道题");
+    await click(backButton(root));
     await settle();
     expect(document.body.querySelector(".ant-drawer-open")).not.toBeNull();
   });

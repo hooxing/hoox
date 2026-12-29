@@ -626,7 +626,10 @@ export function AgentScreeningList({
       <div className="runs-subbar">
         {subtabs}
         <div className="runs-subbar-actions">
-          <Button icon={<SafetyCertificateOutlined />} onClick={() => setLaunchOpen(true)}>
+          <Button
+            icon={<SafetyCertificateOutlined aria-hidden="true" />}
+            onClick={() => setLaunchOpen(true)}
+          >
             {t("screeningLaunchBtn")}
           </Button>
         </div>

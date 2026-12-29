@@ -38,6 +38,25 @@ export function adminInputExamples(): Partial<Record<Operation, object>> {
     sideEffect: "read_only",
     idempotent: true,
   };
+  const httpSettings = {
+    displayName: examples.toolName,
+    serverName: "tickets",
+    endpoint: "https://tools.example.invalid",
+    timeoutMs: 10000,
+    maxResponseBytes: 65536,
+    sideEffect: "read_only",
+    httpSpec: {
+      format: 1,
+      method: "GET",
+      description: examples.httpToolDescription,
+      pathTemplate: "/tickets/{id}",
+      parameters: [
+        { name: "id", location: "path", source: "model", type: "string", required: true },
+      ],
+      auth: { kind: "none" },
+      resultPaths: [],
+    },
+  };
   const reviewer = {
     model: {
       mode: "pinned",
@@ -52,6 +71,13 @@ export function adminInputExamples(): Partial<Record<Operation, object>> {
     updateMcpToolDraft: { expectedGeneration: 0, settings: mcpSettings },
     probeMcpToolDraft: { expectedGeneration: 0 },
     publishMcpToolDraft: { expectedGeneration: 0 },
+    createHttpToolDraft: {
+      draftId: "draft_example",
+      expectedGeneration: 0,
+      settings: httpSettings,
+    },
+    updateHttpToolDraft: { expectedGeneration: 1, settings: httpSettings },
+    publishHttpToolDraft: { expectedGeneration: 1 },
     createCliModelDraft: {
       providerKey: "provider_example",
       displayName: examples.providerName,

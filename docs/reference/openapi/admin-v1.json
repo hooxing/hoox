@@ -8431,6 +8431,463 @@
           }
         }
       }
+    },
+    "/v1/admin/control/external-tools/http-drafts": {
+      "post": {
+        "operationId": "createHttpToolDraft",
+        "x-hoox-permission": "external-tools:write",
+        "x-hoox-route-owner": "admin",
+        "parameters": [
+          {
+            "name": "idempotency-key",
+            "in": "header",
+            "description": "幂等请求键。",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{7,127}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Schema_10aa8e249a45094a"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "操作成功。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "type": "object",
+                  "required": ["version", "requestId", "data"],
+                  "properties": {
+                    "version": {
+                      "const": "v1",
+                      "type": "string"
+                    },
+                    "requestId": {
+                      "minLength": 3,
+                      "maxLength": 128,
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{2,127}$",
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/Schema_3533fe15a9d43419"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/control/external-tools/http-drafts/{draftId}": {
+      "put": {
+        "operationId": "updateHttpToolDraft",
+        "x-hoox-permission": "external-tools:write",
+        "x-hoox-route-owner": "admin",
+        "parameters": [
+          {
+            "name": "draftId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "minLength": 3,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{2,127}$",
+              "type": "string"
+            }
+          },
+          {
+            "name": "idempotency-key",
+            "in": "header",
+            "description": "幂等请求键。",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{7,127}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "type": "object",
+                "required": ["expectedGeneration", "settings"],
+                "properties": {
+                  "expectedGeneration": {
+                    "minimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  },
+                  "settings": {
+                    "$ref": "#/components/schemas/Schema_c12a36791e9e6575"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "操作成功。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "type": "object",
+                  "required": ["version", "requestId", "data"],
+                  "properties": {
+                    "version": {
+                      "const": "v1",
+                      "type": "string"
+                    },
+                    "requestId": {
+                      "minLength": 3,
+                      "maxLength": 128,
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{2,127}$",
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/Schema_3533fe15a9d43419"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/control/external-tools/http-drafts/{draftId}/publish": {
+      "post": {
+        "operationId": "publishHttpToolDraft",
+        "x-hoox-permission": "external-tools:write",
+        "x-hoox-route-owner": "admin",
+        "parameters": [
+          {
+            "name": "draftId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "minLength": 3,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{2,127}$",
+              "type": "string"
+            }
+          },
+          {
+            "name": "idempotency-key",
+            "in": "header",
+            "description": "幂等请求键。",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{7,127}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "type": "object",
+                "required": ["expectedGeneration"],
+                "properties": {
+                  "expectedGeneration": {
+                    "minimum": 0,
+                    "maximum": 9007199254740991,
+                    "type": "integer"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "操作成功。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "type": "object",
+                  "required": ["version", "requestId", "data"],
+                  "properties": {
+                    "version": {
+                      "const": "v1",
+                      "type": "string"
+                    },
+                    "requestId": {
+                      "minLength": 3,
+                      "maxLength": 128,
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{2,127}$",
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/Schema_3482173e2a5b6f7b"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "请求失败。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/v1.ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -20439,6 +20896,674 @@
             "items": {
               "$ref": "#/components/schemas/Schema_a29cc16d1e3206ed"
             }
+          }
+        }
+      },
+      "Schema_adacc25e341d5263": {
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["name", "location", "source", "required", "type"],
+        "properties": {
+          "name": {
+            "minLength": 1,
+            "maxLength": 64,
+            "type": "string"
+          },
+          "location": {
+            "anyOf": [
+              {
+                "const": "path",
+                "type": "string"
+              },
+              {
+                "const": "query",
+                "type": "string"
+              },
+              {
+                "const": "body",
+                "type": "string"
+              }
+            ]
+          },
+          "source": {
+            "const": "model",
+            "type": "string"
+          },
+          "required": {
+            "type": "boolean"
+          },
+          "description": {
+            "maxLength": 2048,
+            "type": "string"
+          },
+          "type": {
+            "anyOf": [
+              {
+                "const": "string",
+                "type": "string"
+              },
+              {
+                "const": "number",
+                "type": "string"
+              },
+              {
+                "const": "integer",
+                "type": "string"
+              },
+              {
+                "const": "boolean",
+                "type": "string"
+              }
+            ]
+          }
+        }
+      },
+      "Schema_db182481251adf1f": {
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["name", "location", "type", "source", "value"],
+        "properties": {
+          "name": {
+            "minLength": 1,
+            "maxLength": 64,
+            "type": "string"
+          },
+          "location": {
+            "anyOf": [
+              {
+                "const": "path",
+                "type": "string"
+              },
+              {
+                "const": "query",
+                "type": "string"
+              },
+              {
+                "const": "body",
+                "type": "string"
+              }
+            ]
+          },
+          "type": {
+            "anyOf": [
+              {
+                "const": "string",
+                "type": "string"
+              },
+              {
+                "const": "number",
+                "type": "string"
+              },
+              {
+                "const": "integer",
+                "type": "string"
+              },
+              {
+                "const": "boolean",
+                "type": "string"
+              }
+            ]
+          },
+          "source": {
+            "const": "fixed",
+            "type": "string"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              }
+            ]
+          }
+        }
+      },
+      "Schema_15a2a6112d34a31c": {
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["type", "fields"],
+        "properties": {
+          "type": {
+            "const": "object",
+            "type": "string"
+          },
+          "description": {
+            "maxLength": 2048,
+            "type": "string"
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "additionalProperties": false,
+              "type": "object",
+              "required": ["name", "required", "shape"],
+              "properties": {
+                "name": {
+                  "minLength": 1,
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                "required": {
+                  "type": "boolean"
+                },
+                "shape": {
+                  "$ref": "#/components/schemas/HttpBodyField"
+                }
+              }
+            }
+          }
+        }
+      },
+      "HttpBodyField": {
+        "anyOf": [
+          {
+            "additionalProperties": false,
+            "type": "object",
+            "required": ["type"],
+            "properties": {
+              "type": {
+                "anyOf": [
+                  {
+                    "const": "string",
+                    "type": "string"
+                  },
+                  {
+                    "const": "number",
+                    "type": "string"
+                  },
+                  {
+                    "const": "integer",
+                    "type": "string"
+                  },
+                  {
+                    "const": "boolean",
+                    "type": "string"
+                  }
+                ]
+              },
+              "description": {
+                "maxLength": 2048,
+                "type": "string"
+              }
+            }
+          },
+          {
+            "$ref": "#/components/schemas/Schema_15a2a6112d34a31c"
+          },
+          {
+            "additionalProperties": false,
+            "type": "object",
+            "required": ["type", "items"],
+            "properties": {
+              "type": {
+                "const": "array",
+                "type": "string"
+              },
+              "description": {
+                "maxLength": 2048,
+                "type": "string"
+              },
+              "items": {
+                "$ref": "#/components/schemas/HttpBodyField"
+              }
+            }
+          }
+        ]
+      },
+      "Schema_06c14bab94f985e5": {
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["source", "required", "name", "location", "type", "fields"],
+        "properties": {
+          "source": {
+            "const": "model",
+            "type": "string"
+          },
+          "required": {
+            "type": "boolean"
+          },
+          "description": {
+            "maxLength": 2048,
+            "type": "string"
+          },
+          "name": {
+            "minLength": 1,
+            "maxLength": 64,
+            "type": "string"
+          },
+          "location": {
+            "const": "body",
+            "type": "string"
+          },
+          "type": {
+            "const": "object",
+            "type": "string"
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "additionalProperties": false,
+              "type": "object",
+              "required": ["name", "required", "shape"],
+              "properties": {
+                "name": {
+                  "minLength": 1,
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                "required": {
+                  "type": "boolean"
+                },
+                "shape": {
+                  "$ref": "#/components/schemas/HttpBodyField"
+                }
+              }
+            }
+          }
+        }
+      },
+      "Schema_2859828396d07a73": {
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["type", "fields"],
+        "properties": {
+          "type": {
+            "const": "object",
+            "type": "string"
+          },
+          "description": {
+            "maxLength": 2048,
+            "type": "string"
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "additionalProperties": false,
+              "type": "object",
+              "required": ["name", "required", "shape"],
+              "properties": {
+                "name": {
+                  "minLength": 1,
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                "required": {
+                  "type": "boolean"
+                },
+                "shape": {
+                  "$ref": "#/components/schemas/HttpBodyItem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "HttpBodyItem": {
+        "anyOf": [
+          {
+            "additionalProperties": false,
+            "type": "object",
+            "required": ["type"],
+            "properties": {
+              "type": {
+                "anyOf": [
+                  {
+                    "const": "string",
+                    "type": "string"
+                  },
+                  {
+                    "const": "number",
+                    "type": "string"
+                  },
+                  {
+                    "const": "integer",
+                    "type": "string"
+                  },
+                  {
+                    "const": "boolean",
+                    "type": "string"
+                  }
+                ]
+              },
+              "description": {
+                "maxLength": 2048,
+                "type": "string"
+              }
+            }
+          },
+          {
+            "$ref": "#/components/schemas/Schema_2859828396d07a73"
+          },
+          {
+            "additionalProperties": false,
+            "type": "object",
+            "required": ["type", "items"],
+            "properties": {
+              "type": {
+                "const": "array",
+                "type": "string"
+              },
+              "description": {
+                "maxLength": 2048,
+                "type": "string"
+              },
+              "items": {
+                "$ref": "#/components/schemas/HttpBodyItem"
+              }
+            }
+          }
+        ]
+      },
+      "Schema_2f03668ed86b27bf": {
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["source", "required", "name", "location", "type", "items"],
+        "properties": {
+          "source": {
+            "const": "model",
+            "type": "string"
+          },
+          "required": {
+            "type": "boolean"
+          },
+          "description": {
+            "maxLength": 2048,
+            "type": "string"
+          },
+          "name": {
+            "minLength": 1,
+            "maxLength": 64,
+            "type": "string"
+          },
+          "location": {
+            "const": "body",
+            "type": "string"
+          },
+          "type": {
+            "const": "array",
+            "type": "string"
+          },
+          "items": {
+            "$ref": "#/components/schemas/HttpBodyItem"
+          }
+        }
+      },
+      "Schema_d4298a2e2d4b9db1": {
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "format",
+          "method",
+          "description",
+          "pathTemplate",
+          "parameters",
+          "auth",
+          "resultPaths"
+        ],
+        "properties": {
+          "format": {
+            "const": 1,
+            "type": "number"
+          },
+          "method": {
+            "anyOf": [
+              {
+                "const": "GET",
+                "type": "string"
+              },
+              {
+                "const": "POST",
+                "type": "string"
+              },
+              {
+                "const": "PUT",
+                "type": "string"
+              },
+              {
+                "const": "PATCH",
+                "type": "string"
+              }
+            ]
+          },
+          "description": {
+            "minLength": 1,
+            "maxLength": 2048,
+            "type": "string"
+          },
+          "pathTemplate": {
+            "maxLength": 2048,
+            "type": "string"
+          },
+          "parameters": {
+            "maxItems": 128,
+            "type": "array",
+            "items": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/Schema_adacc25e341d5263"
+                },
+                {
+                  "$ref": "#/components/schemas/Schema_db182481251adf1f"
+                },
+                {
+                  "$ref": "#/components/schemas/Schema_06c14bab94f985e5"
+                },
+                {
+                  "$ref": "#/components/schemas/Schema_2f03668ed86b27bf"
+                }
+              ]
+            }
+          },
+          "auth": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "type": "object",
+                "required": ["kind"],
+                "properties": {
+                  "kind": {
+                    "anyOf": [
+                      {
+                        "const": "none",
+                        "type": "string"
+                      },
+                      {
+                        "const": "bearer",
+                        "type": "string"
+                      },
+                      {
+                        "const": "hmac_v1",
+                        "type": "string"
+                      }
+                    ]
+                  }
+                }
+              },
+              {
+                "additionalProperties": false,
+                "type": "object",
+                "required": ["kind", "name"],
+                "properties": {
+                  "kind": {
+                    "const": "header",
+                    "type": "string"
+                  },
+                  "name": {
+                    "minLength": 1,
+                    "maxLength": 128,
+                    "type": "string"
+                  }
+                }
+              }
+            ]
+          },
+          "resultPaths": {
+            "maxItems": 64,
+            "type": "array",
+            "items": {
+              "maxLength": 512,
+              "type": "string"
+            }
+          }
+        }
+      },
+      "Schema_3533fe15a9d43419": {
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "displayName",
+          "serverName",
+          "endpoint",
+          "timeoutMs",
+          "maxResponseBytes",
+          "sideEffect",
+          "httpSpec",
+          "draftId",
+          "generation",
+          "credentialConfigured",
+          "candidateVersionId"
+        ],
+        "properties": {
+          "displayName": {
+            "minLength": 1,
+            "maxLength": 200,
+            "type": "string"
+          },
+          "serverName": {
+            "pattern": "^[A-Za-z][A-Za-z0-9_]{0,57}$",
+            "type": "string"
+          },
+          "endpoint": {
+            "minLength": 9,
+            "maxLength": 2048,
+            "pattern": "^https://[^/?#@]+(?:/[^?#]*)?$",
+            "type": "string"
+          },
+          "timeoutMs": {
+            "minimum": 100,
+            "maximum": 120000,
+            "type": "integer"
+          },
+          "maxResponseBytes": {
+            "minimum": 1,
+            "maximum": 1048576,
+            "type": "integer"
+          },
+          "sideEffect": {
+            "anyOf": [
+              {
+                "const": "read_only",
+                "type": "string"
+              },
+              {
+                "const": "write",
+                "type": "string"
+              }
+            ]
+          },
+          "httpSpec": {
+            "$ref": "#/components/schemas/Schema_d4298a2e2d4b9db1"
+          },
+          "draftId": {
+            "minLength": 3,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{2,127}$",
+            "type": "string"
+          },
+          "generation": {
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "credentialConfigured": {
+            "type": "boolean"
+          },
+          "candidateVersionId": {
+            "minLength": 3,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{2,127}$",
+            "type": "string"
+          }
+        }
+      },
+      "Schema_c12a36791e9e6575": {
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "displayName",
+          "serverName",
+          "endpoint",
+          "timeoutMs",
+          "maxResponseBytes",
+          "sideEffect",
+          "httpSpec"
+        ],
+        "properties": {
+          "displayName": {
+            "minLength": 1,
+            "maxLength": 200,
+            "type": "string"
+          },
+          "serverName": {
+            "pattern": "^[A-Za-z][A-Za-z0-9_]{0,57}$",
+            "type": "string"
+          },
+          "endpoint": {
+            "minLength": 9,
+            "maxLength": 2048,
+            "pattern": "^https://[^/?#@]+(?:/[^?#]*)?$",
+            "type": "string"
+          },
+          "timeoutMs": {
+            "minimum": 100,
+            "maximum": 120000,
+            "type": "integer"
+          },
+          "maxResponseBytes": {
+            "minimum": 1,
+            "maximum": 1048576,
+            "type": "integer"
+          },
+          "sideEffect": {
+            "anyOf": [
+              {
+                "const": "read_only",
+                "type": "string"
+              },
+              {
+                "const": "write",
+                "type": "string"
+              }
+            ]
+          },
+          "httpSpec": {
+            "$ref": "#/components/schemas/Schema_d4298a2e2d4b9db1"
+          }
+        }
+      },
+      "Schema_10aa8e249a45094a": {
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["draftId", "expectedGeneration", "settings"],
+        "properties": {
+          "draftId": {
+            "minLength": 3,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{2,127}$",
+            "type": "string"
+          },
+          "expectedGeneration": {
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "settings": {
+            "$ref": "#/components/schemas/Schema_c12a36791e9e6575"
           }
         }
       }

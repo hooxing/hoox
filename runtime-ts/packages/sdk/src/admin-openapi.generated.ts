@@ -616,6 +616,33 @@ type Schema_23da94e2e78c0d9f = {
   questionSetVersion: "full-context-v1" | "full-context-v2" | "full-context-v3";
   versions: Array<Schema_a29cc16d1e3206ed>;
 };
+type Schema_3533fe15a9d43419 = {
+  displayName: string;
+  serverName: string;
+  endpoint: string;
+  timeoutMs: number;
+  maxResponseBytes: number;
+  sideEffect: "read_only" | "write";
+  httpSpec: Schema_d4298a2e2d4b9db1;
+  draftId: string;
+  generation: number;
+  credentialConfigured: boolean;
+  candidateVersionId: string;
+};
+type Schema_10aa8e249a45094a = {
+  draftId: string;
+  expectedGeneration: number;
+  settings: Schema_c12a36791e9e6575;
+};
+type Schema_c12a36791e9e6575 = {
+  displayName: string;
+  serverName: string;
+  endpoint: string;
+  timeoutMs: number;
+  maxResponseBytes: number;
+  sideEffect: "read_only" | "write";
+  httpSpec: Schema_d4298a2e2d4b9db1;
+};
 type Schema_be60e0687602fe86 = {
   status: "ready" | "unverified" | "missing_template" | "unmanaged";
   configuredProviders: Array<"cube" | "e2b" | "tencent-ags" | "aliyun">;
@@ -1253,6 +1280,20 @@ type Schema_a29cc16d1e3206ed = {
   categories: Schema_e3d479ab34706f61;
   days: Array<Schema_a86e2aa32db5a9e8>;
 };
+type Schema_d4298a2e2d4b9db1 = {
+  format: 1;
+  method: "GET" | "POST" | "PUT" | "PATCH";
+  description: string;
+  pathTemplate: string;
+  parameters: Array<
+    | Schema_adacc25e341d5263
+    | Schema_db182481251adf1f
+    | Schema_06c14bab94f985e5
+    | Schema_2f03668ed86b27bf
+  >;
+  auth: { kind: "none" | "bearer" | "hmac_v1" } | { kind: "header"; name: string };
+  resultPaths: Array<string>;
+};
 type Schema_0da0578cf2295375 = {
   id: string;
   definitionId: string;
@@ -1563,6 +1604,39 @@ type Schema_a86e2aa32db5a9e8 = {
   factsJudged: number;
   conflicts: number;
 };
+type Schema_adacc25e341d5263 = {
+  name: string;
+  location: "path" | "query" | "body";
+  source: "model";
+  required: boolean;
+  description?: string;
+  type: "string" | "number" | "integer" | "boolean";
+};
+type Schema_db182481251adf1f = {
+  name: string;
+  location: "path" | "query" | "body";
+  type: "string" | "number" | "integer" | "boolean";
+  source: "fixed";
+  value: string | number | boolean;
+};
+type Schema_06c14bab94f985e5 = {
+  source: "model";
+  required: boolean;
+  description?: string;
+  name: string;
+  location: "body";
+  type: "object";
+  fields: Array<{ name: string; required: boolean; shape: HttpBodyField }>;
+};
+type Schema_2f03668ed86b27bf = {
+  source: "model";
+  required: boolean;
+  description?: string;
+  name: string;
+  location: "body";
+  type: "array";
+  items: HttpBodyItem;
+};
 type Schema_1fbe28b8e03d7ed8 = {
   name: string;
   description: string;
@@ -1698,6 +1772,14 @@ type Schema_9490745ca4e17e3d = {
   status?: Schema_bf54b5a35481cc18;
   type?: Schema_bf54b5a35481cc18;
 };
+type HttpBodyField =
+  | { type: "string" | "number" | "integer" | "boolean"; description?: string }
+  | Schema_15a2a6112d34a31c
+  | { type: "array"; description?: string; items: HttpBodyField };
+type HttpBodyItem =
+  | { type: "string" | "number" | "integer" | "boolean"; description?: string }
+  | Schema_2859828396d07a73
+  | { type: "array"; description?: string; items: HttpBodyItem };
 type Schema_967635edc2e242ae = {
   kind: "replace_tool" | "fewer_steps" | "skill" | "instructions";
   evidence: { attemptId: string; sequence: number };
@@ -1766,6 +1848,16 @@ type Schema_bf54b5a35481cc18 =
   | "blocklist"
   | "image_safety"
   | "content_blocked";
+type Schema_15a2a6112d34a31c = {
+  type: "object";
+  description?: string;
+  fields: Array<{ name: string; required: boolean; shape: HttpBodyField }>;
+};
+type Schema_2859828396d07a73 = {
+  type: "object";
+  description?: string;
+  fields: Array<{ name: string; required: boolean; shape: HttpBodyItem }>;
+};
 type Schema_f91657a46a648e9d =
   | "verifiable"
   | "expected"
@@ -2377,6 +2469,27 @@ export interface Operations {
     };
     response: { version: "v1"; requestId: string; data: Schema_23da94e2e78c0d9f };
   };
+  createHttpToolDraft: {
+    path: Record<string, never>;
+    headers: { "idempotency-key": string };
+    body: Schema_10aa8e249a45094a;
+    query: Record<string, never>;
+    response: { version: "v1"; requestId: string; data: Schema_3533fe15a9d43419 };
+  };
+  updateHttpToolDraft: {
+    path: { draftId: string };
+    headers: { "idempotency-key": string };
+    body: { expectedGeneration: number; settings: Schema_c12a36791e9e6575 };
+    query: Record<string, never>;
+    response: { version: "v1"; requestId: string; data: Schema_3533fe15a9d43419 };
+  };
+  publishHttpToolDraft: {
+    path: { draftId: string };
+    headers: { "idempotency-key": string };
+    body: { expectedGeneration: number };
+    query: Record<string, never>;
+    response: { version: "v1"; requestId: string; data: Schema_3482173e2a5b6f7b };
+  };
 }
 export const routes = {
   startCliLogin: {
@@ -2926,5 +3039,26 @@ export const routes = {
     accept: "application/json",
     owner: "admin",
     queryFields: ["days", "agentDefinitionId", "origin", "questionSetVersion"],
+  },
+  createHttpToolDraft: {
+    method: "POST",
+    path: "/v1/admin/control/external-tools/http-drafts",
+    accept: "application/json",
+    owner: "admin",
+    queryFields: [],
+  },
+  updateHttpToolDraft: {
+    method: "PUT",
+    path: "/v1/admin/control/external-tools/http-drafts/{draftId}",
+    accept: "application/json",
+    owner: "admin",
+    queryFields: [],
+  },
+  publishHttpToolDraft: {
+    method: "POST",
+    path: "/v1/admin/control/external-tools/http-drafts/{draftId}/publish",
+    accept: "application/json",
+    owner: "admin",
+    queryFields: [],
   },
 } as const;

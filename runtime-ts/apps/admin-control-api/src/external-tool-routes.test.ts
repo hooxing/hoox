@@ -14,6 +14,8 @@ import { type AdminControlApiDependencies, createAdminControlApiApp } from "./ap
 const base = "/v1/admin/control/external-tools";
 const headers = { authorization: "Bearer test-token", "idempotency-key": "command-1" };
 const cliAuthorization = `Bearer hoox_at_${"a".repeat(43)}`;
+const grantedAuthorization = `Bearer hoox_at_${"b".repeat(43)}`;
+const ungrantedAuthorization = `Bearer hoox_at_${"c".repeat(43)}`;
 const browserHeaders = { ...headers, authorization: "Bearer hoox_session_placeholder" };
 const actorUserId = "user_admin";
 const settings = {
@@ -68,6 +70,10 @@ function fixture() {
       candidateVersionId: "version_one",
       generation: 1,
       credentialConfigured: false,
+    })),
+    prepareHttpPublish: vi.fn<HttpToolAdminRepository["prepareHttpPublish"]>(async () => ({
+      ...batch,
+      source: "http",
     })),
     prepareHttpTrial: vi.fn<HttpToolAdminRepository["prepareHttpTrial"]>(async () => ({
       replay: { status: "success" as const, durationMs: 1, replayed: true },
@@ -140,13 +146,32 @@ function fixture() {
         check: vi.fn(),
       }),
       auth: {
-        resolve: async ({ authorization }) =>
-          authorization === browserHeaders.authorization
-            ? { userId: userId(actorUserId), adminSession: true }
-            : authorization === headers.authorization || authorization === cliAuthorization
-              ? { userId: userId(actorUserId) }
-              : undefined,
+        resolve: async ({ authorization, route }) => {
+          const id = userId(actorUserId);
+          if (authorization === browserHeaders.authorization)
+            return { userId: id, adminSession: true };
+          if (authorization === grantedAuthorization || authorization === ungrantedAuthorization)
+            return {
+              userId: id,
+              adminAccessToken: {
+                id: "token_fixture",
+                workspaceId: "tenant_fixture",
+                scopes: ["agent-config:write"],
+                delegatedScopes:
+                  authorization === grantedAuthorization ? ["external-tools:write"] : [],
+                auditId: "audit_fixture",
+                route: `${route?.method} ${route?.path}`,
+              },
+            };
+          if (authorization === headers.authorization || authorization === cliAuthorization)
+            return { userId: id };
+          return undefined;
+        },
       },
+      accessTokens: {
+        allowsWorkflowObjects: async () => true,
+        finishUse: async () => true,
+      } as never,
       controlAccess: { resolveRole: async () => "admin" },
       adminWebUrl: "https://web.example.invalid/",
       control: {} as AdminControlApiDependencies["control"],
@@ -178,7 +203,7 @@ function fixture() {
 }
 
 describe("统一后台外部工具 API", () => {
-  it("同一管理员只有网页会话可管理 HTTP 工具，其他令牌仍可按既有权限读取目录", async () => {
+  it("已有发布授权只委托 HTTP 草稿的创建、更新和发布", async () => {
     const { app, repository } = fixture();
     const path = `${base}/http-drafts/draft_one`;
     const httpSettings = {
@@ -206,8 +231,7 @@ describe("统一后台外部工具 API", () => {
         resultPaths: [],
       },
     };
-    for (const input of [
-      { method: "GET" as const, url: `${base}/http` },
+    const draftOperations = [
       {
         method: "POST" as const,
         url: `${base}/http-drafts`,
@@ -218,6 +242,49 @@ describe("统一后台外部工具 API", () => {
         url: path,
         payload: { expectedGeneration: 0, settings: httpSettings },
       },
+      { method: "POST" as const, url: `${path}/publish`, payload: { expectedGeneration: 0 } },
+    ];
+    for (const input of draftOperations) {
+      for (const authorization of [
+        cliAuthorization,
+        ungrantedAuthorization,
+        headers.authorization,
+      ]) {
+        const response = await app.inject({ ...input, headers: { ...headers, authorization } });
+        expect([401, 403], `${input.method} ${input.url}`).toContain(response.statusCode);
+      }
+    }
+    expect(repository.saveHttpDraft).not.toHaveBeenCalled();
+    expect(repository.prepareHttpPublish).not.toHaveBeenCalled();
+    const grantedHeaders = { ...headers, authorization: grantedAuthorization };
+    for (const authHeaders of [grantedHeaders, browserHeaders]) {
+      const [created, updated, published] = draftOperations;
+      if (!created || !updated || !published) throw new Error("缺少 HTTP 草稿操作");
+      expect((await app.inject({ ...created, headers: authHeaders })).statusCode).toBe(201);
+      expect((await app.inject({ ...updated, headers: authHeaders })).statusCode).toBe(200);
+      const publishedResult = await app.inject({ ...published, headers: authHeaders });
+      expect(publishedResult.statusCode).toBe(201);
+      expect(publishedResult.json().data.source).toBe("http");
+    }
+    expect(repository.saveHttpDraft).toHaveBeenCalledTimes(4);
+    expect(repository.prepareHttpPublish).toHaveBeenCalledTimes(2);
+    const poisoned = await app.inject({
+      method: "POST",
+      url: `${base}/http-drafts`,
+      payload: {
+        draftId: "draft_one",
+        expectedGeneration: 0,
+        settings: httpSettings,
+        credential: "secret-test-placeholder",
+      },
+      headers: grantedHeaders,
+    });
+    expect(poisoned.statusCode).toBe(400);
+    expect(poisoned.body).not.toContain("secret-test-placeholder");
+    expect(repository.saveHttpDraft).toHaveBeenCalledTimes(4);
+
+    for (const input of [
+      { method: "GET" as const, url: `${base}/http` },
       {
         method: "PUT" as const,
         url: `${path}/credential`,
@@ -228,16 +295,19 @@ describe("统一后台外部工具 API", () => {
         url: `${path}/test`,
         payload: { expectedGeneration: 0, arguments: {}, confirmWrite: true },
       },
-      { method: "POST" as const, url: `${path}/publish`, payload: { expectedGeneration: 0 } },
     ]) {
-      for (const authorization of [cliAuthorization, headers.authorization]) {
+      for (const authorization of [
+        grantedAuthorization,
+        cliAuthorization,
+        ungrantedAuthorization,
+        headers.authorization,
+      ]) {
         const result = await app.inject({ ...input, headers: { ...headers, authorization } });
         expect([401, 403], `${input.method} ${input.url}`).toContain(result.statusCode);
         expect(result.body).not.toContain("placeholder");
       }
     }
     expect(repository.httpOverview).not.toHaveBeenCalled();
-    expect(repository.saveHttpDraft).not.toHaveBeenCalled();
     expect(repository.prepareHttpTrial).not.toHaveBeenCalled();
     expect((await app.inject({ url: `${base}/http`, headers: browserHeaders })).statusCode).toBe(
       200,

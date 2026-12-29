@@ -87,7 +87,9 @@ hoox skill create --input skill-submission.json --json
 hoox skill publish submission_example --input publish-skill.json --json
 ```
 
-MCP 草稿只接收 `draftId`、`settings` 和 `expectedGeneration: 0`。未配置凭据的草稿返回 `credentialSetupUrl`。服务需要认证时，把链接交给开发者在后台填写凭据。公开 Server 可直接探测。读取目录取得当前 `generation`，以 `expectedGeneration` 传给探测、更新和发布。已有凭据的草稿须在后台清除旧凭据、更新地址并重新填写。新发布的 MCP 版本会把接口返回的内容交给 Agent，请不要让接口返回密钥。`hoox catalog tools --json` 的 `batches` 同时包含已发布的 MCP 和 HTTP 工具版本，供 Agent YAML 引用；`drafts` 仅含 MCP 草稿。HTTP 工具的创建、密钥写入、试用和发布只能在后台网页完成，命令行令牌会被拒绝。
+MCP 草稿只接收 `draftId`、`settings` 和 `expectedGeneration: 0`。未配置凭据的草稿返回 `credentialSetupUrl`。服务需要认证时，把链接交给开发者在后台填写凭据。公开 Server 可直接探测。读取目录取得当前 `generation`，以 `expectedGeneration` 传给探测、更新和发布。已有凭据的草稿须在后台清除旧凭据、更新地址并重新填写。新发布的 MCP 版本会把接口返回的内容交给 Agent，请不要让接口返回密钥。`hoox catalog tools --json` 的 `batches` 同时包含已发布的 MCP 和 HTTP 工具版本，供 Agent YAML 引用；`drafts` 仅含 MCP 草稿。
+
+HTTP 草稿复用登录页上的平台 MCP 工具授权 `external-tools:write`。用 `hoox tool create --http --input http-draft.json` 新建，`hoox tool update <draftId> --http --input http-settings.json` 更新，`hoox tool publish <draftId> --http --input generation.json` 发布。用 `hoox tool create --http --help` 查看 `settings.httpSpec` 示例。更新和发布的 `expectedGeneration` 取上次回执或后台草稿的当前 `generation`。配置凭据和试用须从后台「工具与 Skill → HTTP」执行；写入凭据后使用后台显示的新 `generation`。
 
 Skill 提交请求包括 `canonicalKey`、`displayName`、`publisher`、`description` 和 `files`。文件按管理 API 契约提供相对路径、媒体类型和 Base64 字节。发布时传入创建回执中的 `submissionId` 与当前 `expectedVersionToken`。新提交的 `versionToken` 为 `0`。首次发布新 Skill 需要设置 `recommended: true`。`hoox skill list --json` 可查询发布状态。
 

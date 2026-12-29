@@ -209,6 +209,61 @@ describe("hoox 管理工作流", () => {
     expect(stderr).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["create", [], "POST", ""],
+    ["update", ["draft_example"], "PUT", "/draft_example"],
+    ["publish", ["draft_example"], "POST", "/draft_example/publish"],
+  ] as const)(
+    "tool %s --http 按帮助示例调用 HTTP 草稿路由并拒绝凭据字段",
+    async (action, path, method, suffix) => {
+      const args = ["tool", action, ...path, "--http"];
+      const help = vi.fn();
+      expect(await runCli([...args, "--help"], { env, stdout: help })).toBe(0);
+      const usage = String(help.mock.calls[0]?.[0]);
+      expect(usage).toContain("external-tools:write");
+      const input = JSON.parse(usage.slice(usage.indexOf("{\n")));
+      if (action !== "publish") expect(input.settings.httpSpec.auth.kind).toBe("none");
+
+      const fetcher = vi.fn<typeof fetch>(async () => envelope({ credentialConfigured: false }));
+      const stdout = vi.fn();
+      const dependencies = { env, fetcher, stdout };
+      const command = [
+        ...args,
+        "--input",
+        "http.json",
+        "--idempotency-key",
+        "http-test-key",
+        "--json",
+      ];
+      expect(
+        await runCli(command, {
+          ...dependencies,
+          readFile: async () => JSON.stringify(input),
+        }),
+      ).toBe(0);
+      const [url, request] = fetcher.mock.calls[0] ?? [];
+      expect(String(url)).toBe(
+        `${env.HOOX_URL}/v1/admin/control/external-tools/http-drafts${suffix}`,
+      );
+      expect(request?.method).toBe(method);
+      expect(new Headers(request?.headers).get("idempotency-key")).toBe("http-test-key");
+      expect(JSON.parse(String(request?.body))).toEqual(input);
+      expect(JSON.parse(stdout.mock.calls[0]?.[0]).data).toEqual({ credentialConfigured: false });
+
+      fetcher.mockClear();
+      stdout.mockClear();
+      const placeholder = "secret-test-placeholder";
+      expect(
+        await runCli(command, {
+          ...dependencies,
+          readFile: async () => JSON.stringify({ ...input, credential: placeholder }),
+        }),
+      ).toBe(2);
+      expect(fetcher).not.toHaveBeenCalled();
+      expect(stdout.mock.calls.flat().join()).not.toContain(placeholder);
+    },
+  );
+
   it("模型草稿使用独立无密钥路由，并解析同源后台链接", async () => {
     const model = {
       providerKey: "civic_model",

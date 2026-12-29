@@ -33,6 +33,7 @@ const examples = {
     rubric: "只统计运营中的门店得 1 分，把停业门店算进去最高 0.3 分。",
   },
   toolName: "工单目录",
+  httpToolDescription: "按编号查询工单。",
   providerName: "评审服务",
   modelName: "示例评审",
   skill: {
@@ -529,6 +530,29 @@ ${links}
 `;
 }
 
+const httpToolDocs: Record<
+  "createHttpToolDraft" | "updateHttpToolDraft" | "publishHttpToolDraft",
+  CommandDoc
+> = {
+  createHttpToolDraft: {
+    summary: "新建 HTTP 工具草稿",
+    fields:
+      "设置 expectedGeneration 为 0，HTTP 请求定义放在 settings.httpSpec。需要认证时，由开发者在后台「工具与 Skill → HTTP」填写密钥。",
+    next: "hoox tool publish <draftId> --http",
+  },
+  updateHttpToolDraft: {
+    summary: "修改 HTTP 工具草稿",
+    fields: "expectedGeneration 取上次回执或后台 HTTP 草稿的当前 generation。提交完整 settings。",
+    next: "hoox tool publish <draftId> --http",
+  },
+  publishHttpToolDraft: {
+    summary: "发布 HTTP 工具",
+    fields:
+      "expectedGeneration 取上次回执或后台 HTTP 草稿的当前 generation。需要认证时，请先在后台填写密钥。",
+    next: "hoox catalog tools 取版本 ID。",
+  },
+};
+
 export const zhDocs = {
   help,
   introduction,
@@ -537,6 +561,8 @@ export const zhDocs = {
   guideIndex,
   links,
   commandDocs,
+  httpToolDocs,
+  httpToolHelp: "HTTP 工具加 --http；用 --http --help 查看 HTTP 入参示例。",
   builtinDocs,
   userAppStatusGrant,
   examples,

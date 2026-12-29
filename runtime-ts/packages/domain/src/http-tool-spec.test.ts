@@ -4,6 +4,7 @@ import {
   type HttpToolSpec,
   bindHttpToolRequest,
   httpToolModelSchema,
+  MAX_EXTERNAL_TOOL_SCHEMA_DEPTH,
   parseHttpToolAddress,
 } from "./http-tool-spec.js";
 
@@ -120,6 +121,30 @@ describe("HTTP 工具版本绑定", () => {
     {},
   ])("拒绝模型覆盖固定值、类型不符或漏填路径参数 %j", (args) => {
     expect(() => bindHttpToolRequest(endpoint, spec, args)).toThrow();
+  });
+  it("正文嵌套沿用模型 Schema 的深度限制，路径和查询只接收标量", () => {
+    type BodyArray = Extract<HttpToolSpec["parameters"][number], { type: "array" }>;
+    let items: BodyArray["items"] = { type: "integer" };
+    for (let depth = 2; depth < MAX_EXTERNAL_TOOL_SCHEMA_DEPTH; depth++)
+      items = { type: "array", items };
+    const body: BodyArray = {
+      name: "records",
+      location: "body",
+      source: "model",
+      type: "array",
+      required: true,
+      items,
+    };
+    const nested = { ...spec, parameters: [...spec.parameters, body] };
+    expect(() => normalizeExternalToolSchema(httpToolModelSchema(endpoint, nested))).not.toThrow();
+    for (const changes of [
+      { parameters: [...spec.parameters, { ...body, items: { type: "array", items } }] },
+      { parameters: [...spec.parameters, { ...body, location: "query" }] },
+      { parameters: [{ ...body, name: "id", location: "path" }] },
+    ])
+      expect(() =>
+        httpToolModelSchema(endpoint, { ...spec, ...changes } as HttpToolSpec),
+      ).toThrow();
   });
   it.each([
     "Host",

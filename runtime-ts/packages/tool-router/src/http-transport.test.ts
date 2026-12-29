@@ -11,6 +11,7 @@ import { type HttpToolSpec, httpToolModelSchema, normalizeExternalToolSchema } f
 import { type ExternalToolTransport, ExternalToolTransportError } from "@hoox/run-contracts";
 import { verifyHttpToolSignature } from "@hoox/sdk/verify";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { validateExternalToolArguments } from "./external-tools.js";
 import {
   createHttpExternalToolTransport,
   deriveHttpToolSigningKey,
@@ -306,6 +307,71 @@ describe("HTTP Transport（真实 HTTPS）", () => {
       ).toBe(true);
     },
   );
+
+  it("嵌套正文与对象数组通过运行时校验后按原结构发送，缺必填字段不发请求", async () => {
+    const fixture = await startServer(json(200, { ok: true }));
+    const endpoint = `https://localhost:${fixture.port}`;
+    const spec: HttpToolSpec = {
+      format: 1,
+      method: "POST",
+      description: tool.description,
+      pathTemplate: "/estimate",
+      parameters: [
+        {
+          name: "data",
+          type: "object",
+          source: "model",
+          location: "body",
+          required: true,
+          fields: [
+            { name: "amount", required: true, shape: { type: "integer" } },
+            { name: "term", required: true, shape: { type: "integer" } },
+            {
+              name: "applicants",
+              required: true,
+              shape: {
+                type: "array",
+                items: {
+                  type: "object",
+                  fields: [{ name: "country", required: true, shape: { type: "string" } }],
+                },
+              },
+            },
+          ],
+        },
+      ],
+      auth: { kind: "hmac_v1" },
+      resultPaths: [],
+    };
+    const normalized = normalizeExternalToolSchema(httpToolModelSchema(endpoint, spec));
+    const input = invocation(fixture.port, {
+      method: spec.method,
+      arguments: {
+        data: { amount: 100000, term: 12, applicants: [{ country: "CN" }, { country: "CA" }] },
+      },
+      tool: {
+        ...tool,
+        endpoint,
+        httpSpec: spec,
+        httpMethod: spec.method,
+        resultPolicy: "content",
+        inputSchema: normalized.schema,
+        inputSchemaDigest: normalized.digest,
+      },
+    });
+    const invalid = { data: { amount: 100000, term: 12, applicants: [{ country: "CN" }, {}] } };
+    expect(validateExternalToolArguments(input.tool, invalid)).toBe(false);
+    await expect(transport().invoke({ ...input, arguments: invalid })).rejects.toMatchObject({
+      disposition: "not_sent",
+    });
+    expect(fixture.requests).toHaveLength(0);
+    expect(validateExternalToolArguments(input.tool, input.arguments)).toBe(true);
+    await transport().invoke(input);
+    expect(fixture.requests).toHaveLength(1);
+    expect(fixture.requests[0]?.body.toString()).toBe(
+      '{"data":{"amount":100000,"term":12,"applicants":[{"country":"CN"},{"country":"CA"}]}}',
+    );
+  });
 
   it.each([{ kind: "bearer" }, { kind: "header", name: "X-API-Key" }] as const)(
     "鉴权 $kind 不要求身份根，也不携带身份头",

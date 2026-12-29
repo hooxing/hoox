@@ -290,7 +290,7 @@ describe("统一后台外部工具 API", () => {
       { path: "arguments", code: "EXTERNAL_TOOL_INVALID_ARGUMENTS" },
     ]);
   });
-  it("HTTP 新建、编辑和试用保留标量类型，修订号禁止隐式转换", async () => {
+  it("HTTP 新建、编辑和试用保留标量类型与嵌套结构，修订号禁止隐式转换", async () => {
     const { app, repository } = fixture();
     const values = { code: "003", count: 3, ratio: 0.5, enabled: false };
     const parameters = Object.entries(values).map(([name, value]) => ({
@@ -312,7 +312,44 @@ describe("统一后台外部工具 API", () => {
         method: "POST",
         description: "更新记录",
         pathTemplate: "/records",
-        parameters,
+        parameters: [
+          ...parameters,
+          {
+            name: "data",
+            type: "object",
+            location: "body",
+            source: "model",
+            required: true,
+            fields: [
+              { name: "amount", required: true, shape: { type: "integer" } },
+              {
+                name: "applicants",
+                required: true,
+                shape: {
+                  type: "array",
+                  items: {
+                    type: "object",
+                    fields: [
+                      {
+                        name: "country",
+                        required: true,
+                        shape: { type: "string", description: "居住国家" },
+                      },
+                    ],
+                  },
+                },
+              },
+            ],
+          },
+          {
+            name: "flags",
+            type: "array",
+            location: "body",
+            source: "model",
+            required: false,
+            items: { type: "boolean" },
+          },
+        ],
         auth: { kind: "bearer" },
         resultPaths: [],
       },
@@ -327,23 +364,28 @@ describe("统一后台外部工具 API", () => {
         payload: { ...(create ? { draftId: "draft_one" } : {}), settings, expectedGeneration: 0 },
       });
       expect(saved.statusCode).toBe(create ? 201 : 200);
-      expect(saved.json().data.httpSpec.parameters).toEqual(parameters);
+      expect(saved.json().data.httpSpec.parameters).toEqual(settings.httpSpec.parameters);
       expect(repository.saveHttpDraft).toHaveBeenLastCalledWith(
         expect.objectContaining({ settings }),
         create,
       );
     }
+    const args = {
+      ...values,
+      data: { amount: 100000, applicants: [{ country: "CN" }] },
+      flags: [true, false],
+    };
     for (const expectedGeneration of [1, "1"]) {
       const result = await app.inject({
         method: "POST",
         url: `${url}/draft_one/test`,
         headers: browserHeaders,
-        payload: { expectedGeneration, arguments: values, confirmWrite: true },
+        payload: { expectedGeneration, arguments: args, confirmWrite: true },
       });
       expect(result.statusCode).toBe(expectedGeneration === 1 ? 200 : 400);
     }
     expect(repository.prepareHttpTrial).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ arguments: values }),
+      expect.objectContaining({ arguments: args }),
     );
   });
   it("命令行只创建无凭据草稿并返回后台填写地址", async () => {

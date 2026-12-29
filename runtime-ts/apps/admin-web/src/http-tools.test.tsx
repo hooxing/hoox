@@ -72,12 +72,13 @@ const writeDraft: AdminHttpDraftDto = {
         description: "跨仓调拨单编号",
       },
       {
-        name: "dock_code",
+        name: "data",
         location: "body",
         source: "model",
-        type: "string",
+        type: "object",
         required: true,
-        description: "发运月台编号",
+        description: "发运资料",
+        fields: [{ name: "dock_code", required: true, shape: { type: "string" } }],
       },
     ],
     auth: { kind: "hmac_v1" },
@@ -248,12 +249,16 @@ describe("HTTP 工具管理页面", () => {
     });
     expect(root.textContent).toContain(writeDraft.candidateVersionId);
     fill("transfer_id", "TR-2026-1226-1835");
-    fill("dock_code", "DOCK-B12");
+    fill("data", "{}");
+    await click("试一次");
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(root.textContent).not.toContain("这会真实写入数据");
+    fill("data", '{"dock_code":"DOCK-B12"}');
     await click("试一次");
     expect(fetcher).toHaveBeenCalledTimes(1);
     expect(root.textContent).toContain("这会真实写入数据");
     expect(root.textContent).toContain("/v2/transfers/TR-2026-1226-1835/dispatch");
-    expect(root.textContent).toContain('"dock_code":"DOCK-B12"');
+    expect(root.textContent).toContain('"data":{"dock_code":"DOCK-B12"}');
     expect(button(root, "发布版本").disabled).toBe(true);
 
     // 取消后清空确认，不发请求
@@ -296,7 +301,7 @@ describe("HTTP 工具管理页面", () => {
     expect(JSON.parse(String(trialCalls[1]?.[1]?.body))).toEqual({
       expectedGeneration: 1,
       confirmWrite: true,
-      arguments: { transfer_id: "TR-2026-1226-1835", dock_code: "DOCK-B12" },
+      arguments: { transfer_id: "TR-2026-1226-1835", data: { dock_code: "DOCK-B12" } },
     });
     expect(root.textContent).toContain("已处理过这次请求，未重复发送。");
   });

@@ -1,8 +1,14 @@
+import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import { once } from "node:events";
+import { createServer } from "node:https";
 import { isDeepStrictEqual } from "node:util";
 import type { AdminHttpDraftSettings } from "../../runtime-ts/packages/protocol/src/admin-external-tool.js";
-import { HttpToolAdminService } from "../../runtime-ts/packages/admin-control/src/http-tools.js";
-import { normalizeExternalToolSchema } from "@hoox/domain";
+import {
+  HttpToolAdminService,
+  httpDraftVersion,
+} from "../../runtime-ts/packages/admin-control/src/http-tools.js";
+import { type ExternalToolJsonSchema, normalizeExternalToolSchema } from "@hoox/domain";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import {
   ExternalToolAdminService,
@@ -23,6 +29,8 @@ import {
   type Pool,
   withTenantTransaction,
 } from "../../runtime-ts/packages/persistence/src/postgres.js";
+import { runHttpToolTrial } from "../../runtime-ts/packages/tool-router/src/external-tools.js";
+import { createHttpExternalToolTransport } from "../../runtime-ts/packages/tool-router/src/http-external-tool.js";
 
 const settings = {
   displayName: "测试目录",
@@ -220,6 +228,53 @@ export function externalToolRegistryTests(
     });
     it("HTTP 草稿按修订试用、发布、选择和撤销，重放不重复发送", async () => {
       const { repository, db, control, draft, service } = await fixture("http_flow");
+      const pem = execFileSync(
+        "bash",
+        [
+          "-o",
+          "pipefail",
+          "-c",
+          'openssl "$@" | cat',
+          "openssl",
+          "req",
+          "-x509",
+          "-newkey",
+          "ec",
+          "-pkeyopt",
+          "ec_paramgen_curve:prime256v1",
+          "-nodes",
+          "-keyout",
+          "/dev/stdout",
+          "-out",
+          "/dev/stdout",
+          "-days",
+          "1",
+          "-subj",
+          "/CN=localhost",
+          "-addext",
+          "subjectAltName=DNS:localhost",
+        ],
+        { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] },
+      );
+      const cert = /-----BEGIN CERTIFICATE-----[\s\S]+?-----END CERTIFICATE-----/u.exec(pem)?.[0];
+      const key = /-----BEGIN PRIVATE KEY-----[\s\S]+?-----END PRIVATE KEY-----/u.exec(pem)?.[0];
+      if (!cert || !key) throw new Error("无法生成测试 HTTPS 证书");
+      const received: string[] = [];
+      const server = createServer({ cert, key }, async (request, response) => {
+        const chunks: Buffer[] = [];
+        for await (const chunk of request) chunks.push(chunk);
+        received.push(Buffer.concat(chunks).toString());
+        response.writeHead(200, { "content-type": "application/json" });
+        response.end('{"data":{"status":"updated"}}');
+      });
+      onTestFinished(async () => {
+        server.closeAllConnections();
+        await new Promise((resolve) => server.close(resolve));
+      });
+      server.listen(0, "127.0.0.1");
+      await once(server, "listening");
+      const address = server.address();
+      if (!address || typeof address === "string") throw new Error("缺少测试 HTTPS 端口");
       const checkedTarget = async (endpoint: string) => {
         const url = new URL(endpoint);
         return {
@@ -227,8 +282,8 @@ export function externalToolRegistryTests(
           hostname: url.hostname,
           hostHeader: url.host,
           servername: url.hostname,
-          address: "8.8.8.8",
-          addresses: ["8.8.8.8"],
+          address: "127.0.0.1",
+          addresses: ["127.0.0.1"],
         };
       };
       const check = vi.fn(checkedTarget);
@@ -241,7 +296,7 @@ export function externalToolRegistryTests(
       const settings: AdminHttpDraftSettings = {
         displayName: "更新目录中的条目",
         serverName: "items",
-        endpoint: "https://catalog.example.invalid",
+        endpoint: `https://localhost:${address.port}`,
         sideEffect: "write",
         timeoutMs: 10000,
         maxResponseBytes: 65536,
@@ -252,6 +307,21 @@ export function externalToolRegistryTests(
           description: "更新指定条目",
           parameters: [
             { name: "id", type: "string", source: "model", location: "path", required: true },
+            {
+              name: "data",
+              type: "object",
+              source: "model",
+              location: "body",
+              required: true,
+              fields: [
+                {
+                  name: "amount",
+                  required: true,
+                  shape: { type: "integer", description: "核准金额" },
+                },
+                { name: "term", required: true, shape: { type: "integer" } },
+              ],
+            },
           ],
           auth: { kind: "hmac_v1" },
           resultPaths: ["data.status"],
@@ -259,6 +329,7 @@ export function externalToolRegistryTests(
       };
       const create = { ...draft, idempotencyKey: "http-create", settings };
       const saved = await http.save(create, true);
+      expect(saved.httpSpec).toEqual(settings.httpSpec);
       expect(saved.credentialConfigured).toBe(false);
       expect(await http.save(create, true)).toEqual(saved);
       await expect(http.publish({ ...draft, idempotencyKey: "no-secret" })).rejects.toMatchObject({
@@ -275,13 +346,20 @@ export function externalToolRegistryTests(
       const command = { ...draft, expectedGeneration: 1, idempotencyKey: "http-trial" };
       const input = {
         ...command,
-        arguments: { id: "private-argument" },
+        arguments: { id: "private-argument", data: { amount: 100000, term: 12 } },
         confirmWrite: true as const,
       };
       await expect(http.trial({ ...command, arguments: input.arguments })).rejects.toMatchObject({
         code: "INVALID",
       });
-      await expect(http.trial({ ...input, arguments: { id: "../" } })).rejects.toMatchObject({
+      await expect(
+        http.trial({ ...input, arguments: { ...input.arguments, id: "../" } }),
+      ).rejects.toMatchObject({
+        code: "INVALID",
+      });
+      await expect(
+        http.trial({ ...input, arguments: { ...input.arguments, data: { term: 12 } } }),
+      ).rejects.toMatchObject({
         code: "INVALID",
       });
       for (const patch of [
@@ -311,7 +389,9 @@ export function externalToolRegistryTests(
         replayed: true,
         durationMs: expect.any(Number),
       });
-      await expect(http.trial({ ...input, arguments: { id: "changed" } })).rejects.toMatchObject({
+      await expect(
+        http.trial({ ...input, arguments: { ...input.arguments, id: "changed" } }),
+      ).rejects.toMatchObject({
         code: "CONFLICT",
       });
       const blocked = { ...input, idempotencyKey: "http-blocked" };
@@ -354,6 +434,46 @@ export function externalToolRegistryTests(
           (t) => t.toolVersionId === configured.candidateVersionId,
         );
       expect(await selectable()).toBe(true);
+      const persisted = await db.query<{
+        http_spec: AdminHttpDraftSettings["httpSpec"];
+        input_schema: ExternalToolJsonSchema;
+        input_schema_digest: string;
+      }>(
+        "SELECT http_spec, input_schema, input_schema_digest FROM external_tool_versions WHERE tool_version_id=$1",
+        [configured.candidateVersionId],
+      );
+      const version = persisted.rows[0];
+      expect(version?.input_schema).toMatchObject({
+        properties: {
+          data: {
+            type: "object",
+            required: ["amount", "term"],
+            properties: { amount: { type: "integer", description: "核准金额" } },
+          },
+        },
+      });
+      if (!version) throw new Error("缺少已发布的 HTTP 版本");
+      const published = {
+        ...httpDraftVersion(draft.draftId, configured.generation, {
+          ...settings,
+          httpSpec: version.http_spec,
+        }),
+        inputSchema: version.input_schema,
+        inputSchemaDigest: version.input_schema_digest,
+      };
+      const result = await runHttpToolTrial(
+        {
+          target: await checkedTarget(published.endpoint),
+          tool: published,
+          credential,
+          arguments: input.arguments,
+          trialId: "trial_published",
+          deadlineAt: Date.now() + settings.timeoutMs,
+        },
+        createHttpExternalToolTransport({ ca: cert, identityRootKey: randomBytes(32) }),
+      );
+      expect(result.status).toBe("success");
+      expect(received).toEqual(['{"data":{"amount":100000,"term":12}}']);
       const storage = JSON.stringify([
         overview,
         (

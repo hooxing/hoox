@@ -283,7 +283,15 @@ function DraftPanel({
       if (p.source !== "model") continue;
       const text = String(data.get(p.name) ?? "");
       if (!p.required && !text) continue;
-      const value = scalarInput(p.type, text);
+      let value: unknown;
+      if (p.type === "object" || p.type === "array") {
+        try {
+          value = JSON.parse(text);
+        } catch {
+          action.setError(t("httpBadValue", p.name));
+          return;
+        }
+      } else value = scalarInput(p.type, text);
       if (value === undefined || text === "") {
         action.setError(t("httpBadValue", p.name));
         return;
@@ -534,6 +542,17 @@ function DraftPanel({
                         <option value="true">{t("httpTrue")}</option>
                         <option value="false">{t("httpFalse")}</option>
                       </select>
+                    ) : p.type === "object" || p.type === "array" ? (
+                      <>
+                        <Input.TextArea
+                          id={`${fieldId}-${p.name}`}
+                          name={p.name}
+                          required={p.required}
+                          rows={3}
+                          placeholder={p.type === "object" ? "{}" : "[]"}
+                        />
+                        <small>{t("httpTrialJson")}</small>
+                      </>
                     ) : (
                       <Input
                         id={`${fieldId}-${p.name}`}

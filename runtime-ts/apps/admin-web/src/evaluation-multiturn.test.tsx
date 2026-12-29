@@ -8,9 +8,10 @@ import { act } from "react";
 import { describe, expect, it, vi } from "vitest";
 import type { AgentDefinitionApiContract } from "./control-api.js";
 import { EvaluationLaunchPage } from "./evaluation-launch-page.js";
-import { computeSampleGroupOrder, type EvaluationStopReason } from "./evaluation-multiturn.js";
+import { type EvaluationStopReason } from "./evaluation-multiturn.js";
 import type { EvaluationRedesignApiContract } from "./evaluation-redesign-api.js";
 import { EvaluationResultDrawer } from "./evaluation-result-drawer.js";
+import { EvaluationRunHarness } from "./testing/evaluation-run.js";
 import { EvaluationSuiteDetailPage } from "./evaluation-suite-detail-page.js";
 import { button, enter, field, render, trackQueryClient } from "./testing/admin-component.js";
 import { waitForAssertion } from "./testing/wait-for-assertion.js";
@@ -353,6 +354,8 @@ function createApiFixture(
       missingTools: [],
     })),
     listBatches: vi.fn(async () => ({ items: [batch3, batch2, batch1] })),
+    listAgentBatches: vi.fn(async () => ({ items: [] })),
+    listSuiteAgents: vi.fn(async () => ({ items: [] })),
     getBatch: vi.fn(async () => batch1),
     cancelBatch: vi.fn(),
     getMatrix: vi.fn(async () => matrixData),
@@ -382,21 +385,6 @@ function renderWithQuery(node: React.ReactNode, locale: "zh-CN" | "en" = "zh-CN"
 }
 
 describe("多轮对话评测后台界面", () => {
-  it("computeSampleGroupOrder 按同组先后顺序编号，单次批次不标号", () => {
-    const order = computeSampleGroupOrder([
-      { batchId: "b_3", sampleGroupId: "grp_1", createdAt: "2026-12-29T01:03:00.000Z" },
-      { batchId: "b_1", sampleGroupId: "grp_1", createdAt: "2026-12-29T01:01:00.000Z" },
-      { batchId: "b_2", sampleGroupId: "grp_1", createdAt: "2026-12-29T01:02:00.000Z" },
-      { batchId: "b_solo", sampleGroupId: "grp_solo", createdAt: "2026-12-29T01:04:00.000Z" },
-      { batchId: "b_none", createdAt: "2026-12-29T01:05:00.000Z" },
-    ]);
-    expect(order.get("b_1")).toEqual({ index: 1, total: 3 });
-    expect(order.get("b_2")).toEqual({ index: 2, total: 3 });
-    expect(order.get("b_3")).toEqual({ index: 3, total: 3 });
-    expect(order.get("b_solo")).toBeUndefined();
-    expect(order.get("b_none")).toBeUndefined();
-  });
-
   it("① 用例编辑：单轮题不显示多轮字段；勾选后出现目标与最多几轮，取消勾选保存时传 goal: null", async () => {
     const updateCases = vi.fn<EvaluationRedesignApiContract["updateCases"]>(async () => ({
       suiteId: "suite_loan",
@@ -409,9 +397,11 @@ describe("多轮对话评测后台界面", () => {
         api={api}
         agents={createAgentFixture()}
         suiteId="suite_loan"
-        defaultTab="cases"
+        tab="cases"
         onBack={() => {}}
         onOpenLaunch={() => {}}
+        onOpenAgent={() => {}}
+        onCompare={() => {}}
       />,
     );
 
@@ -450,7 +440,7 @@ describe("多轮对话评测后台界面", () => {
     });
     act(() => button(root, "保存变更").click());
     await waitForAssertion(() => {
-      expect(root.textContent).toContain("多轮对话用例必须填写「用户想办成什么」");
+      expect(root.textContent).toContain("多轮对话题目必须填写「用户想办成什么」");
     });
     expect(updateCases).not.toHaveBeenCalled();
 
@@ -543,7 +533,7 @@ describe("多轮对话评测后台界面", () => {
     });
 
     const debugBtn = Array.from(document.body.querySelectorAll("button")).find((btn) =>
-      btn.textContent?.includes("在运行记录中调试"),
+      btn.textContent?.includes("看执行过程"),
     );
     expect(debugBtn).toBeDefined();
     act(() => debugBtn?.click());
@@ -588,31 +578,42 @@ describe("多轮对话评测后台界面", () => {
     });
   });
 
-  it("③ 结果矩阵：同组重复批次显示第几次，单元格显示轮数、停止原因与采样统计", async () => {
-    const api = createApiFixture();
+  it("③ 一次评测：连跑几次可切换，逐题显示轮数、停止原因与各次结果", async () => {
+    const base = createApiFixture();
+    const { items } = await base.listBatches("suite_loan", {});
+    const ordered = [...items].reverse();
+    const samples = ordered.map(({ batchId, passedCases, totalCases, status }) => ({
+      batchId,
+      passedCases,
+      totalCases,
+      status,
+    }));
+    const api = createApiFixture({
+      listAgentBatches: vi.fn(async () => ({
+        items: ordered.map((batch) => ({
+          ...batch,
+          suiteName: "贷款办理",
+          revision: 3,
+          samples,
+        })),
+      })),
+    });
     const root = renderWithQuery(
-      <EvaluationSuiteDetailPage
+      <EvaluationRunHarness
         api={api}
-        agents={createAgentFixture()}
         suiteId="suite_loan"
-        defaultTab="runs"
-        onBack={() => {}}
-        onOpenLaunch={() => {}}
+        definitionId="agent_loan"
+        batchId="batch_run_1"
       />,
     );
 
     await waitForAssertion(() => {
       expect(root.textContent).toContain("第 1 次");
-      expect(root.textContent).toContain("第 2 次");
       expect(root.textContent).toContain("第 3 次");
       expect(root.textContent).toContain("5 轮 · 办完了");
-      expect(root.textContent).toContain("4 轮 · 办不下去");
-      expect(root.textContent).toContain("采样 · 通过 2 · 失败 1");
+      // 三次里有一次未通过。
+      expect(root.textContent).toContain("2/3");
     });
-    const singleRow = Array.from(root.querySelectorAll("tbody tr")).find((row) =>
-      row.textContent?.includes("直接办理 · 24 期"),
-    );
-    expect(singleRow?.textContent).not.toContain("—");
   });
 
   it("发起预检：含多轮题时显示 Agent 回复上限和扮演用户次数上限，单轮题保持原样", async () => {
@@ -669,9 +670,11 @@ describe("多轮对话评测后台界面", () => {
         api={api}
         agents={createAgentFixture()}
         suiteId="suite_loan"
-        defaultTab="cases"
+        tab="cases"
         onBack={() => {}}
         onOpenLaunch={() => {}}
+        onOpenAgent={() => {}}
+        onCompare={() => {}}
       />,
       "en",
     );

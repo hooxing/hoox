@@ -116,16 +116,7 @@ body {
 }
 [data-preview-surface="evaluate"]
   .preview-admin
-  :is(
-    .eval-redesign-muted-line.eval-mono,
-    .eval-redesign-matrix-hint,
-    .eval-col-badges,
-    .eval-col-metrics,
-    .eval-col-phase2-slot,
-    .eval-column-details summary,
-    .eval-col-top .ant-space,
-    .eval-cell-bottom
-  ),
+  :is(.eval-redesign-muted-line.eval-mono, .ev-compare .ev-crumbs),
 [data-preview-surface="screening"]
   .preview-admin
   :is(
@@ -195,19 +186,6 @@ body {
 [data-preview-surface="evaluate"] .preview-admin .eval-redesign-table .ant-tag {
   white-space: normal;
 }
-[data-preview-surface="evaluate"] .preview-admin .eval-matrix-table {
-  width: 100%;
-  min-width: 0;
-  table-layout: fixed;
-}
-[data-preview-surface="evaluate"] .preview-admin .eval-matrix-table :is(th, td) {
-  min-width: 0;
-  white-space: normal;
-}
-[data-preview-surface="evaluate"] .preview-admin .eval-matrix-sticky-col {
-  position: static;
-  width: 40%;
-}
 @media (max-width: 600px) {
   /* 手机上只留指令、模型和工具，版本历史与生效情况收起。 */
   [data-preview-surface="agent"]
@@ -223,17 +201,11 @@ body {
   [data-preview-surface="evaluate"] .preview-admin :is(.eval-redesign-toolbar, thead) {
     display: none;
   }
-  [data-preview-surface="evaluate"] .preview-admin .eval-matrix-table thead {
-    display: table-header-group;
-  }
   [data-preview-surface="evaluate"] .preview-admin .eval-redesign-table :is(tbody, tr, td) {
     display: block;
     width: 100%;
   }
   [data-preview-surface="evaluate"] .preview-admin .eval-redesign-table td:nth-child(2) {
-    display: none;
-  }
-  [data-preview-surface="evaluate"] .preview-admin .eval-col-identity > :first-child {
     display: none;
   }
   [data-preview-surface="screening"] .preview-admin :is(table, tbody, tr, td) {
@@ -248,21 +220,6 @@ body {
   }
 }
 @media (max-width: 600px) {
-  /* 版本全名在两个窄列里逐词换行，换成短版本号。 */
-  [data-preview-surface="evaluate"]
-    .preview-admin
-    :is(.eval-column-details, .eval-cell-top > :not(:first-child)) {
-    display: none;
-  }
-  [data-preview-surface="evaluate"] .preview-admin th.eval-matrix-col-head:nth-child(2)::after {
-    content: "v4";
-  }
-  [data-preview-surface="evaluate"] .preview-admin th.eval-matrix-col-head:nth-child(3)::after {
-    content: "v3";
-  }
-  [data-preview-surface="evaluate"] .preview-admin .eval-matrix-table :is(th, td) {
-    padding: 8px 6px;
-  }
   [data-preview-surface="screening"] .preview-admin .screening-cat-grid {
     grid-template-columns: minmax(0, 1fr);
     gap: 6px;

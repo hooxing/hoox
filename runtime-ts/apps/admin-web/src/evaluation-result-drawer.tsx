@@ -550,6 +550,18 @@ export function EvaluationResultDrawer({
           t("evaluationResultDetails")
         )
       }
+      extra={
+        detail?.run && runTenantId && onOpenRun ? (
+          <Button
+            size="small"
+            onClick={() => {
+              onOpenRun(runTenantId, detail.run?.runId ?? "");
+            }}
+          >
+            {t("debugInRuns")}
+          </Button>
+        ) : null
+      }
       footer={
         <div className="eval-drawer-footer">
           <Space>
@@ -561,17 +573,6 @@ export function EvaluationResultDrawer({
             </Button>
           </Space>
           <Space>
-            {detail?.run && runTenantId && onOpenRun && (
-              <Button
-                size="small"
-                onClick={() => {
-                  onClose();
-                  onOpenRun(runTenantId, detail.run?.runId ?? "");
-                }}
-              >
-                {t("debugInRuns")}
-              </Button>
-            )}
             <Button onClick={onClose}>{t("close")}</Button>
           </Space>
         </div>
@@ -1055,236 +1056,243 @@ export function EvaluationResultDrawer({
 
           {!hideEmptyMultiTurnTrace && (
             <section aria-label={t("executionTrace")}>
-              <div className="eval-drawer-section-head">
-                <div>
-                  <Typography.Title level={5} style={{ margin: 0 }}>
-                    {t("executionTrace")}
-                  </Typography.Title>
+              {/* 证据不全或读取失败时直接展开，避免提示被折叠藏住。 */}
+              <details
+                className="ev-trace"
+                open={
+                  trajectoryQuery.isError ||
+                  (trajectory !== undefined && trajectory.evidenceStatus !== "available")
+                    ? true
+                    : undefined
+                }
+              >
+                <summary>{t("executionTrace")}</summary>
+                <div className="eval-drawer-section-head">
+                  <Space wrap size={8}>
+                    {trajectory && totalDeltaCount > 0 && (
+                      <Segmented
+                        aria-label={t("traceGranularity")}
+                        size="small"
+                        value={trajMode}
+                        onChange={(value) => setTrajMode(value as "key" | "all")}
+                        options={[
+                          { label: t("keySteps", visibleEvents.length), value: "key" },
+                          {
+                            label: t("withStreamingDeltas", visibleEvents.length + totalDeltaCount),
+                            value: "all",
+                          },
+                        ]}
+                      />
+                    )}
+                    {detail.run && detail.run.attempts.length > 1 && (
+                      <Select
+                        aria-label={t("selectRunRecord")}
+                        size="small"
+                        style={{ minWidth: 220 }}
+                        value={
+                          selectedAttemptId ??
+                          trajectory?.attemptId ??
+                          detail.run.attempts[0]?.attemptId
+                        }
+                        options={detail.run.attempts.map((attempt, index) => ({
+                          value: attempt.attemptId,
+                          label: t(
+                            "runRecordN",
+                            index + 1,
+                            evidenceStatusInfo(t)[attempt.evidenceStatus].label,
+                          ),
+                        }))}
+                        onChange={(value) => {
+                          setSelectedAttemptId(value);
+                          setExtraEvents([]);
+                          setExtraNextCursor(undefined);
+                        }}
+                      />
+                    )}
+                  </Space>
                 </div>
-                <Space wrap size={8}>
-                  {trajectory && totalDeltaCount > 0 && (
-                    <Segmented
-                      aria-label={t("traceGranularity")}
-                      size="small"
-                      value={trajMode}
-                      onChange={(value) => setTrajMode(value as "key" | "all")}
-                      options={[
-                        { label: t("keySteps", visibleEvents.length), value: "key" },
-                        {
-                          label: t("withStreamingDeltas", visibleEvents.length + totalDeltaCount),
-                          value: "all",
-                        },
-                      ]}
-                    />
-                  )}
-                  {detail.run && detail.run.attempts.length > 1 && (
-                    <Select
-                      aria-label={t("selectRunRecord")}
-                      size="small"
-                      style={{ minWidth: 220 }}
-                      value={
-                        selectedAttemptId ??
-                        trajectory?.attemptId ??
-                        detail.run.attempts[0]?.attemptId
-                      }
-                      options={detail.run.attempts.map((attempt, index) => ({
-                        value: attempt.attemptId,
-                        label: t(
-                          "runRecordN",
-                          index + 1,
-                          evidenceStatusInfo(t)[attempt.evidenceStatus].label,
-                        ),
-                      }))}
-                      onChange={(value) => {
-                        setSelectedAttemptId(value);
-                        setExtraEvents([]);
-                        setExtraNextCursor(undefined);
-                      }}
-                    />
-                  )}
-                </Space>
-              </div>
 
-              {trajectoryQuery.isLoading ? (
-                <div className="eval-redesign-state">
-                  <Spin aria-label={t("loadingTrace")} />
-                </div>
-              ) : trajectoryQuery.isError && !authRejected ? (
-                <Alert
-                  type="error"
-                  showIcon
-                  title={displayError(trajectoryQuery.error, t)}
-                  action={
-                    <Button onClick={() => void trajectoryQuery.refetch()}>{t("retry")}</Button>
-                  }
-                />
-              ) : trajectory ? (
-                <Space orientation="vertical" style={{ width: "100%", marginTop: 10 }} size={10}>
-                  {trajectoryEvidence && trajectory.evidenceStatus !== "available" && (
-                    <Alert
-                      type={trajectoryEvidence.tone === "warning" ? "warning" : "info"}
-                      showIcon
-                      title={trajectoryEvidence.label}
-                      description={
-                        describeEvidenceGaps(trajectoryGaps, requiresToolArguments, t) ??
-                        trajectoryEvidence.detail
-                      }
-                    />
-                  )}
+                {trajectoryQuery.isLoading ? (
+                  <div className="eval-redesign-state">
+                    <Spin aria-label={t("loadingTrace")} />
+                  </div>
+                ) : trajectoryQuery.isError && !authRejected ? (
+                  <Alert
+                    type="error"
+                    showIcon
+                    title={displayError(trajectoryQuery.error, t)}
+                    action={
+                      <Button onClick={() => void trajectoryQuery.refetch()}>{t("retry")}</Button>
+                    }
+                  />
+                ) : trajectory ? (
+                  <Space orientation="vertical" style={{ width: "100%", marginTop: 10 }} size={10}>
+                    {trajectoryEvidence && trajectory.evidenceStatus !== "available" && (
+                      <Alert
+                        type={trajectoryEvidence.tone === "warning" ? "warning" : "info"}
+                        showIcon
+                        title={trajectoryEvidence.label}
+                        description={
+                          describeEvidenceGaps(trajectoryGaps, requiresToolArguments, t) ??
+                          trajectoryEvidence.detail
+                        }
+                      />
+                    )}
 
-                  {allEvents.length === 0 ? (
-                    <Typography.Text type="secondary">{t("noTraceEvents")}</Typography.Text>
-                  ) : (
-                    <>
-                      <section className="eval-traj-lanes" aria-label={t("threeLaneOverview")}>
-                        {(["run", "model", "tool"] as const).map((lane) => {
-                          const laneEvents = visibleEvents.filter((ev) => ev.lane === lane);
-                          const total = Math.max(visibleEvents.length, 1);
-                          return (
-                            <div key={lane} className="eval-traj-lane">
-                              <span>{laneLabels(t)[lane]}</span>
-                              <div className="eval-traj-track">
-                                {laneEvents.map((ev) => {
-                                  const idx = visibleEvents.indexOf(ev);
-                                  const leftPct = (idx / total) * 100;
-                                  const widthPct = Math.max(100 / total, 4);
+                    {allEvents.length === 0 ? (
+                      <Typography.Text type="secondary">{t("noTraceEvents")}</Typography.Text>
+                    ) : (
+                      <>
+                        <section className="eval-traj-lanes" aria-label={t("threeLaneOverview")}>
+                          {(["run", "model", "tool"] as const).map((lane) => {
+                            const laneEvents = visibleEvents.filter((ev) => ev.lane === lane);
+                            const total = Math.max(visibleEvents.length, 1);
+                            return (
+                              <div key={lane} className="eval-traj-lane">
+                                <span>{laneLabels(t)[lane]}</span>
+                                <div className="eval-traj-track">
+                                  {laneEvents.map((ev) => {
+                                    const idx = visibleEvents.indexOf(ev);
+                                    const leftPct = (idx / total) * 100;
+                                    const widthPct = Math.max(100 / total, 4);
+                                    return (
+                                      <button
+                                        key={`${ev.sequence}-${ev.kind}`}
+                                        type="button"
+                                        className={`eval-traj-bar is-${lane}${expandedEventSeq === ev.sequence ? " is-selected" : ""}`}
+                                        style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
+                                        title={`#${ev.sequence} ${ev.kind}`}
+                                        onClick={() =>
+                                          setExpandedEventSeq((prev) =>
+                                            prev === ev.sequence ? undefined : ev.sequence,
+                                          )
+                                        }
+                                      />
+                                    );
+                                  })}
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </section>
+
+                        <div className="eval-traj-ledger">
+                          {visibleEvents.map((ev) => {
+                            const isExpanded = expandedEventSeq === ev.sequence;
+                            const content: TrajectoryEventContent | undefined =
+                              trajectory.contentAccess && "content" in ev
+                                ? (ev.content as TrajectoryEventContent | undefined)
+                                : undefined;
+                            const argumentLabel =
+                              content?.argumentStatus && argumentLabels[content.argumentStatus];
+                            return (
+                              <div
+                                key={`${ev.sequence}-${ev.kind}`}
+                                className={`eval-traj-entry${isExpanded ? " is-selected" : ""}`}
+                              >
+                                <button
+                                  type="button"
+                                  className="eval-traj-entry-btn"
+                                  aria-expanded={isExpanded}
+                                  onClick={() =>
+                                    setExpandedEventSeq((prev) =>
+                                      prev === ev.sequence ? undefined : ev.sequence,
+                                    )
+                                  }
+                                >
+                                  <span className="eval-traj-caret" aria-hidden="true">
+                                    {isExpanded ? "▾" : "▸"}
+                                  </span>
+                                  <span className="eval-mono">#{ev.sequence}</span>
+                                  <Tag>{laneLabels(t)[ev.lane]}</Tag>
+                                  <strong className="eval-mono">{ev.kind}</strong>
+                                  <span className="eval-traj-summary">
+                                    {content?.toolName
+                                      ? t("toolLabel", content.toolName)
+                                      : content?.modelId
+                                        ? t("modelN", content.modelId)
+                                        : content?.text
+                                          ? content.text.slice(0, 60)
+                                          : content?.reasoning
+                                            ? content.reasoning.slice(0, 60)
+                                            : trajectory.contentAccess
+                                              ? (ev.callId ?? "—")
+                                              : t("contentRedactedParen")}
+                                    {argumentLabel && ` · ${argumentLabel}`}
+                                    {content?.fields?.configured === true &&
+                                      ` · ${t("configuredToolResponseUsed")}`}
+                                  </span>
+                                  <span className="eval-mono eval-traj-time">
+                                    {formatTimestamp(ev.occurredAt, localeOf(t))}
+                                  </span>
+                                </button>
+                                {isExpanded && (
+                                  <div className="eval-traj-detail">
+                                    {trajectory.contentAccess && content ? (
+                                      <pre className="eval-json-pre">
+                                        {JSON.stringify(content, null, 2)}
+                                      </pre>
+                                    ) : (
+                                      <Typography.Text type="secondary">
+                                        {trajectory.contentAccess
+                                          ? t("noExtraPayload")
+                                          : t("eventContentHidden")}
+                                      </Typography.Text>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })}
+                          {deltaEvents.length > 0 && (
+                            <details
+                              className="eval-traj-delta-group"
+                              open={trajMode === "all"}
+                              onToggle={(event) => {
+                                const opened = event.currentTarget.open;
+                                setTrajMode(opened ? "all" : "key");
+                              }}
+                            >
+                              <summary>{formatDeltaGroupSummary(deltaEvents, t)}</summary>
+                              <div className="eval-traj-delta-list">
+                                {deltaEvents.map((ev) => {
+                                  const content: TrajectoryEventContent | undefined =
+                                    trajectory.contentAccess && "content" in ev
+                                      ? (ev.content as TrajectoryEventContent | undefined)
+                                      : undefined;
+                                  const deltaPayload =
+                                    content?.text ?? content?.reasoning ?? t("noTextPayload");
                                   return (
-                                    <button
-                                      key={`${ev.sequence}-${ev.kind}`}
-                                      type="button"
-                                      className={`eval-traj-bar is-${lane}${expandedEventSeq === ev.sequence ? " is-selected" : ""}`}
-                                      style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
-                                      title={`#${ev.sequence} ${ev.kind}`}
-                                      onClick={() =>
-                                        setExpandedEventSeq((prev) =>
-                                          prev === ev.sequence ? undefined : ev.sequence,
-                                        )
-                                      }
-                                    />
+                                    <div key={`${ev.sequence}-${ev.kind}`}>
+                                      <span className="eval-mono">#{ev.sequence}</span>{" "}
+                                      <span className="eval-traj-delta-kind">{ev.kind}</span>{" "}
+                                      <span>
+                                        {trajectory.contentAccess
+                                          ? deltaPayload
+                                          : t("contentRedactedParen")}
+                                      </span>
+                                    </div>
                                   );
                                 })}
                               </div>
-                            </div>
-                          );
-                        })}
-                      </section>
+                            </details>
+                          )}
+                        </div>
 
-                      <div className="eval-traj-ledger">
-                        {visibleEvents.map((ev) => {
-                          const isExpanded = expandedEventSeq === ev.sequence;
-                          const content: TrajectoryEventContent | undefined =
-                            trajectory.contentAccess && "content" in ev
-                              ? (ev.content as TrajectoryEventContent | undefined)
-                              : undefined;
-                          const argumentLabel =
-                            content?.argumentStatus && argumentLabels[content.argumentStatus];
-                          return (
-                            <div
-                              key={`${ev.sequence}-${ev.kind}`}
-                              className={`eval-traj-entry${isExpanded ? " is-selected" : ""}`}
-                            >
-                              <button
-                                type="button"
-                                className="eval-traj-entry-btn"
-                                aria-expanded={isExpanded}
-                                onClick={() =>
-                                  setExpandedEventSeq((prev) =>
-                                    prev === ev.sequence ? undefined : ev.sequence,
-                                  )
-                                }
-                              >
-                                <span className="eval-traj-caret" aria-hidden="true">
-                                  {isExpanded ? "▾" : "▸"}
-                                </span>
-                                <span className="eval-mono">#{ev.sequence}</span>
-                                <Tag>{laneLabels(t)[ev.lane]}</Tag>
-                                <strong className="eval-mono">{ev.kind}</strong>
-                                <span className="eval-traj-summary">
-                                  {content?.toolName
-                                    ? t("toolLabel", content.toolName)
-                                    : content?.modelId
-                                      ? t("modelN", content.modelId)
-                                      : content?.text
-                                        ? content.text.slice(0, 60)
-                                        : content?.reasoning
-                                          ? content.reasoning.slice(0, 60)
-                                          : trajectory.contentAccess
-                                            ? (ev.callId ?? "—")
-                                            : t("contentRedactedParen")}
-                                  {argumentLabel && ` · ${argumentLabel}`}
-                                  {content?.fields?.configured === true &&
-                                    ` · ${t("configuredToolResponseUsed")}`}
-                                </span>
-                                <span className="eval-mono eval-traj-time">
-                                  {formatTimestamp(ev.occurredAt, localeOf(t))}
-                                </span>
-                              </button>
-                              {isExpanded && (
-                                <div className="eval-traj-detail">
-                                  {trajectory.contentAccess && content ? (
-                                    <pre className="eval-json-pre">
-                                      {JSON.stringify(content, null, 2)}
-                                    </pre>
-                                  ) : (
-                                    <Typography.Text type="secondary">
-                                      {trajectory.contentAccess
-                                        ? t("noExtraPayload")
-                                        : t("eventContentHidden")}
-                                    </Typography.Text>
-                                  )}
-                                </div>
-                              )}
-                            </div>
-                          );
-                        })}
-                        {deltaEvents.length > 0 && (
-                          <details
-                            className="eval-traj-delta-group"
-                            open={trajMode === "all"}
-                            onToggle={(event) => {
-                              const opened = event.currentTarget.open;
-                              setTrajMode(opened ? "all" : "key");
-                            }}
+                        {nextTrajectoryCursor && (
+                          <Button
+                            size="small"
+                            loading={loadingMore}
+                            onClick={() => void loadMoreTrajectory()}
                           >
-                            <summary>{formatDeltaGroupSummary(deltaEvents, t)}</summary>
-                            <div className="eval-traj-delta-list">
-                              {deltaEvents.map((ev) => {
-                                const content: TrajectoryEventContent | undefined =
-                                  trajectory.contentAccess && "content" in ev
-                                    ? (ev.content as TrajectoryEventContent | undefined)
-                                    : undefined;
-                                const deltaPayload =
-                                  content?.text ?? content?.reasoning ?? t("noTextPayload");
-                                return (
-                                  <div key={`${ev.sequence}-${ev.kind}`}>
-                                    <span className="eval-mono">#{ev.sequence}</span>{" "}
-                                    <span className="eval-traj-delta-kind">{ev.kind}</span>{" "}
-                                    <span>
-                                      {trajectory.contentAccess
-                                        ? deltaPayload
-                                        : t("contentRedactedParen")}
-                                    </span>
-                                  </div>
-                                );
-                              })}
-                            </div>
-                          </details>
+                            {t("loadMoreTraceEvents")}
+                          </Button>
                         )}
-                      </div>
-
-                      {nextTrajectoryCursor && (
-                        <Button
-                          size="small"
-                          loading={loadingMore}
-                          onClick={() => void loadMoreTrajectory()}
-                        >
-                          {t("loadMoreTraceEvents")}
-                        </Button>
-                      )}
-                    </>
-                  )}
-                </Space>
-              ) : null}
+                      </>
+                    )}
+                  </Space>
+                ) : null}
+              </details>
             </section>
           )}
         </Space>

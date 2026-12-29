@@ -1,3 +1,5 @@
+import { RightOutlined } from "@ant-design/icons";
+import { AgentAvatar } from "./agent-ui.js";
 import { adminNotice, errorNotice, useAdminNotice } from "./i18n/notice.js";
 import { displayError } from "./admin-error-message.js";
 import { agentOptionLabel, historyAgentOptions, toAgentOption } from "./agent-options.js";
@@ -25,42 +27,25 @@ import type {
   EvaluationRedesignApiContract,
 } from "./evaluation-redesign-api.js";
 import {
-  batchStatusLabels,
   evaluationRedesignKey,
   evaluationRedesignReauthorize,
-  formatPassRate,
   isAuthDenied,
   isContentVersionConflict,
   reviewerModelKey,
   useEvaluationSessionIdentity,
   usePurgeEvaluationSession,
 } from "./evaluation-redesign-session.js";
-import {
-  lookupRevisionLabel,
-  RevisionLabel,
-  useAgentRevisionLabelMap,
-} from "./evaluation-revision-labels.js";
 import { PlatformDate } from "./platform-page.js";
-
-export interface EvaluationAgentContext {
-  readonly definitionId: string;
-  readonly revisionId?: string | undefined;
-}
 
 export interface EvaluationSuitesPageProps {
   readonly api: EvaluationRedesignApiContract;
   readonly agents: EvaluationRedesignAgentApiContract;
-  readonly initialDefinitionId?: string;
-  readonly initialRevisionId?: string;
   readonly initialIncludeArchived?: boolean;
   readonly contentAccess?: boolean;
-  readonly onOpenSuite: (
-    suiteId: string,
-    tab?: "runs" | "cases",
-    context?: EvaluationAgentContext,
-  ) => void;
-  readonly onOpenLaunch: (suiteId?: string, context?: EvaluationAgentContext) => void;
-  readonly onOpenAgent?: (definitionId: string) => void;
+  readonly onOpenSuite: (suiteId: string, tab: "cases" | "records") => void;
+  readonly onOpenLaunch: (suiteId?: string) => void;
+  /** 只有一个 Agent 跑过时，从列表直接进它的评测记录。 */
+  readonly onOpenAgent: (definitionId: string, suiteId: string) => void;
 }
 
 export function EvaluationSuitesPage(props: EvaluationSuitesPageProps) {
@@ -71,8 +56,6 @@ export function EvaluationSuitesPage(props: EvaluationSuitesPageProps) {
 function SessionSuitesPage({
   api,
   agents,
-  initialDefinitionId,
-  initialRevisionId,
   initialIncludeArchived,
   session,
   onOpenSuite,
@@ -83,15 +66,7 @@ function SessionSuitesPage({
   const queryClient = useQueryClient();
   const purge = usePurgeEvaluationSession(session);
   const [search, setSearch] = useState("");
-  const [definitionId, setDefinitionId] = useState<string | undefined>(initialDefinitionId);
-  const [contextAgent, setContextAgent] = useState<EvaluationAgentContext | undefined>(() =>
-    initialDefinitionId
-      ? {
-          definitionId: initialDefinitionId,
-          ...(initialRevisionId ? { revisionId: initialRevisionId } : {}),
-        }
-      : undefined,
-  );
+  const [definitionId, setDefinitionId] = useState<string>();
   const [includeArchived, setIncludeArchived] = useState(initialIncludeArchived === true);
   const [cursorHistory, setCursorHistory] = useState<(string | undefined)[]>([undefined]);
   const [createOpen, setCreateOpen] = useState(false);
@@ -193,21 +168,8 @@ function SessionSuitesPage({
   });
 
   const items = suitesQuery.data?.items ?? [];
-  const revisionMap = useAgentRevisionLabelMap({
-    agents,
-    session,
-    definitionIds: [
-      ...items.map((suite) => suite.recentBatch?.target.definitionId),
-      contextAgent?.definitionId,
-    ],
-  });
   const canCreate = suitesQuery.data?.canCreate === true;
-  const contextAgentName = contextAgent
-    ? (agentNameById.get(contextAgent.definitionId) ?? contextAgent.definitionId)
-    : undefined;
-  const contextRevisionInfo = contextAgent?.revisionId
-    ? lookupRevisionLabel(revisionMap, contextAgent.definitionId, contextAgent.revisionId)
-    : undefined;
+  const agentName = (id: string) => agentNameById.get(id) ?? t("agentNameUnavailable");
 
   return (
     <div className="admin-page agent-page-wide workspace-page eval-redesign-page">
@@ -218,51 +180,13 @@ function SessionSuitesPage({
         actions={
           <Space wrap>
             {canCreate && (
-              <>
-                <Button onClick={() => onOpenLaunch(undefined, contextAgent)}>
-                  {t("startRun")}
-                </Button>
-                <Button type="primary" onClick={() => setCreateOpen(true)}>
-                  {t("newEvaluationSuite")}
-                </Button>
-              </>
+              <Button type="primary" onClick={() => setCreateOpen(true)}>
+                {t("newEvaluationSuite")}
+              </Button>
             )}
           </Space>
         }
       />
-      {contextAgent && (
-        <section className="eval-context-strip" aria-label={t("sourceAgentContext")}>
-          <div className="eval-context-strip-copy">
-            <span>{t("contextAgentColon")}</span>
-            <strong>{contextAgentName}</strong>
-            {contextAgent.revisionId && (
-              <RevisionLabel
-                revisionId={contextAgent.revisionId}
-                info={contextRevisionInfo}
-                showCopy={false}
-              />
-            )}
-          </div>
-          <Space wrap size={8}>
-            {onOpenAgent && (
-              <Button size="small" onClick={() => onOpenAgent(contextAgent.definitionId)}>
-                {t("backToAgentPublish")}
-              </Button>
-            )}
-            <Button
-              size="small"
-              onClick={() => {
-                setContextAgent(undefined);
-                setDefinitionId(undefined);
-                resetPagination();
-              }}
-            >
-              {t("clearContext")}
-            </Button>
-          </Space>
-        </section>
-      )}
-
       {notice && (
         <Alert
           type="success"
@@ -352,15 +276,13 @@ function SessionSuitesPage({
                 <tr>
                   <th>{t("evaluationSuites")}</th>
                   <th>{t("caseCount")}</th>
-                  <th>{t("agentsThatUsedIt")}</th>
-                  <th>{t("latestEvaluationResult")}</th>
+                  <th>{t("evrRecordsTab")}</th>
                   <th>{t("updatedTime")}</th>
                   <th style={{ textAlign: "right" }}>{t("actions")}</th>
                 </tr>
               </thead>
               <tbody>
                 {items.map((suite) => {
-                  const recent = suite.recentBatch;
                   const sharedAgentIds = suite.usedDefinitionIds;
                   return (
                     <tr key={suite.suiteId}>
@@ -369,7 +291,7 @@ function SessionSuitesPage({
                           <button
                             type="button"
                             className="eval-redesign-link-btn"
-                            onClick={() => onOpenSuite(suite.suiteId, "runs", contextAgent)}
+                            onClick={() => onOpenSuite(suite.suiteId, "cases")}
                           >
                             {suite.name}
                           </button>
@@ -381,59 +303,30 @@ function SessionSuitesPage({
                       </td>
                       <td className="eval-mono">{suite.caseCount}</td>
                       <td>
-                        {sharedAgentIds.length === 0 ? (
-                          <Typography.Text type="secondary">{t("noAgentRunsYet")}</Typography.Text>
+                        {sharedAgentIds[0] === undefined ? (
+                          <Typography.Text type="secondary">{t("evrNeverRun")}</Typography.Text>
                         ) : (
-                          <Space wrap size={4}>
-                            {sharedAgentIds.map((id) =>
-                              onOpenAgent ? (
-                                <Button
-                                  key={id}
-                                  size="small"
-                                  type="link"
-                                  className="eval-suite-agent-link"
-                                  onClick={() => onOpenAgent(id)}
-                                >
-                                  {agentNameById.get(id) ?? id}
-                                </Button>
-                              ) : (
-                                <Tag key={id}>{agentNameById.get(id) ?? id}</Tag>
-                              ),
-                            )}
-                          </Space>
-                        )}
-                      </td>
-                      <td>
-                        {recent ? (
-                          <div className="eval-redesign-recent-batch">
-                            <Space size={6} wrap>
-                              <Tag color={recent.status === "failed" ? "error" : "default"}>
-                                {batchStatusLabels(t)[recent.status]}
-                              </Tag>
-                              <strong className="eval-mono">
-                                {formatPassRate(recent.passRate)}
-                              </strong>
-                            </Space>
-                            <div className="eval-redesign-muted-line eval-target-inline">
-                              <span>
-                                {agentNameById.get(recent.target.definitionId) ??
-                                  recent.target.definitionId}
-                              </span>
-                              <span>·</span>
-                              <RevisionLabel
-                                revisionId={recent.target.revisionId}
-                                info={lookupRevisionLabel(
-                                  revisionMap,
-                                  recent.target.definitionId,
-                                  recent.target.revisionId,
-                                )}
-                                fallbackStatus={recent.target.revisionStatus}
-                                batchId={recent.batchId}
-                              />
-                            </div>
-                          </div>
-                        ) : (
-                          <Typography.Text type="secondary">{t("noRunsYet")}</Typography.Text>
+                          <button
+                            type="button"
+                            className="ev-records-link"
+                            onClick={() =>
+                              sharedAgentIds.length === 1 && sharedAgentIds[0] !== undefined
+                                ? onOpenAgent(sharedAgentIds[0], suite.suiteId)
+                                : onOpenSuite(suite.suiteId, "records")
+                            }
+                          >
+                            <span className="ev-avatars" aria-hidden="true">
+                              {sharedAgentIds.slice(0, 3).map((id) => (
+                                <AgentAvatar key={id} name={agentName(id)} size="sm" />
+                              ))}
+                            </span>
+                            <span className="ev-records-name">
+                              {sharedAgentIds.length === 1
+                                ? agentName(sharedAgentIds[0])
+                                : t("evrAgents", sharedAgentIds.length)}
+                            </span>
+                            <RightOutlined aria-hidden="true" />
+                          </button>
                         )}
                       </td>
                       <td>
@@ -441,13 +334,6 @@ function SessionSuitesPage({
                       </td>
                       <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
                         <Space size={4}>
-                          <Button
-                            size="small"
-                            type="link"
-                            onClick={() => onOpenSuite(suite.suiteId, "runs", contextAgent)}
-                          >
-                            {t("resultsMatrixTitle")}
-                          </Button>
                           <Dropdown
                             trigger={["click"]}
                             menu={{
@@ -455,15 +341,15 @@ function SessionSuitesPage({
                                 {
                                   key: "cases",
                                   label: t("testCase"),
-                                  onClick: () => onOpenSuite(suite.suiteId, "cases", contextAgent),
+                                  onClick: () => onOpenSuite(suite.suiteId, "cases"),
                                 },
                                 ...(canCreate && suite.status === "active"
                                   ? [
                                       {
                                         key: "launch",
-                                        label: t("startRun"),
+                                        label: t("evrLaunch"),
                                         disabled: suite.caseCount === 0,
-                                        onClick: () => onOpenLaunch(suite.suiteId, contextAgent),
+                                        onClick: () => onOpenLaunch(suite.suiteId),
                                       },
                                       {
                                         key: "archive",
@@ -531,7 +417,7 @@ function SessionSuitesPage({
             await queryClient.invalidateQueries({
               queryKey: evaluationRedesignKey(session, "suites"),
             });
-            onOpenSuite(suiteId, "cases", contextAgent);
+            onOpenSuite(suiteId, "cases");
           }}
         />
       )}

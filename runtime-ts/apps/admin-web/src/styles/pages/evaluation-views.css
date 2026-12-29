@@ -1,0 +1,609 @@
+/* 评测：Agent「评测」页签、一次评测、对比和评测记录。 */
+
+.ev-page {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: 100%;
+  max-width: 1104px;
+  margin: 0 auto;
+  padding: 20px 0 32px;
+}
+
+.ev-toolbar,
+.ev-crumbs,
+.ev-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.ev-spacer {
+  flex: 1;
+}
+
+.ev-muted {
+  color: var(--ink-subtle);
+  font-size: 13px;
+}
+
+.ev-trace > summary {
+  cursor: pointer;
+  font-weight: 650;
+}
+
+.ev-trace[open] > summary {
+  margin-bottom: 8px;
+}
+
+.ev-empty {
+  padding: 40px 0;
+  color: var(--ink-subtle);
+  text-align: center;
+}
+
+.ev-card {
+  min-width: 0;
+  overflow-x: auto;
+  background: var(--surface-card);
+  border-radius: var(--radius-card);
+}
+
+.ev-card > .ev-toolbar,
+.ev-card > .ant-segmented {
+  margin: 14px 16px 4px;
+}
+
+.ev-pill,
+.ev-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 22px;
+  padding: 0 9px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  color: var(--ink-secondary);
+  background: var(--surface-subtle);
+  border-radius: var(--radius-sm);
+}
+
+.ev-pill.is-warning {
+  color: var(--color-run);
+  background: var(--color-run-soft);
+}
+
+.ev-tag.is-passed {
+  color: var(--color-ok);
+  background: var(--color-ok-soft);
+}
+
+.ev-tag.is-failed {
+  color: var(--color-bad);
+  background: var(--color-bad-soft);
+}
+
+.ev-link-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 30px;
+  max-width: 100%;
+  padding: 0 11px;
+  color: var(--ink-primary);
+  font-weight: 600;
+  background: var(--surface-card);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-pill);
+  cursor: pointer;
+}
+
+.ev-score {
+  display: inline-flex;
+  align-items: baseline;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.ev-score strong {
+  font-size: 20px;
+}
+
+.ev-score small {
+  color: var(--ink-subtle);
+  font-size: 12px;
+}
+
+.ev-bar {
+  display: inline-flex;
+  flex: none;
+  gap: 2px;
+  width: 92px;
+  height: 7px;
+  overflow: hidden;
+  vertical-align: middle;
+  background: var(--border-default);
+  border-radius: var(--radius-pill);
+}
+
+.ev-bar i.is-passed {
+  background: var(--color-ok);
+}
+
+.ev-bar i.is-failed {
+  background: var(--color-bad);
+}
+
+.ev-suite-icon {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  color: var(--ink-primary);
+  background: var(--color-accent-soft);
+  border-radius: 7px;
+}
+
+.ev-group-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 20px;
+  background: var(--surface-subtle);
+}
+
+.ev-group-notes {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ink-secondary);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ev-group-head .ev-pill {
+  background: var(--surface-card);
+}
+
+.ev-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0 12px;
+  padding: 0 10px;
+}
+
+.ev-row + .ev-row {
+  border-top: 1px solid var(--border-default);
+}
+
+.ev-row.is-highlighted {
+  background: var(--color-accent-soft);
+}
+
+.ev-row-main {
+  display: grid;
+  flex: 1;
+  grid-template-columns: auto minmax(0, 1fr) 64px 70px 92px 120px 90px auto;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+  min-height: 52px;
+  padding: 0;
+  text-align: left;
+  color: inherit;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+
+/* 没跑多次的行没有样本标记，分数仍与其他行对齐。 */
+.ev-row-main > .ev-score {
+  grid-column: 4;
+  justify-self: end;
+}
+
+.ev-row-main > .ev-pill {
+  grid-column: 3;
+  justify-self: end;
+}
+
+.ev-row-name {
+  overflow: hidden;
+  font-weight: 650;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ev-row-status {
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.ev-row-time {
+  justify-self: end;
+  color: var(--ink-subtle);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+/* 取消钮不能嵌在整行按钮里，叠放到状态列的尾部。 */
+.ev-row-action {
+  position: absolute;
+  top: 50%;
+  right: 142px;
+  transform: translateY(-50%);
+}
+
+.ev-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.ev-table th,
+.ev-table td {
+  padding: 11px 16px;
+  text-align: left;
+  vertical-align: middle;
+  border-bottom: 1px solid var(--border-default);
+}
+
+.ev-table thead th {
+  color: var(--ink-subtle);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.ev-table tbody th {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.ev-table tbody tr:last-child > * {
+  border-bottom: 0;
+}
+
+.ev-table button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+
+.ev-dots {
+  display: inline-flex;
+  gap: 4px;
+  margin-right: 4px;
+}
+
+.ev-dots i {
+  width: 9px;
+  height: 9px;
+  background: var(--border-default);
+  border-radius: 50%;
+}
+
+.ev-dots i.is-passed {
+  background: var(--color-ok);
+}
+
+.ev-dots i.is-failed {
+  background: var(--color-bad);
+}
+
+.ev-big {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin: 0;
+  color: var(--ink-primary);
+}
+
+.ev-big strong {
+  font-size: 44px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.ev-big span {
+  color: var(--ink-subtle);
+  white-space: nowrap;
+}
+
+.ev-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px 28px;
+  padding: 20px 24px;
+}
+
+.ev-summary-bar {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 9px;
+  min-width: 200px;
+}
+
+.ev-summary-bar > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ev-summary-bar .ev-bar {
+  width: 100%;
+  height: 9px;
+}
+
+.ev-samples {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ev-samples button {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 12px;
+  color: inherit;
+  text-align: left;
+  background: var(--surface-card);
+  border: 1px solid var(--border-default);
+  border-radius: 12px;
+  cursor: pointer;
+}
+
+.ev-samples button[aria-current="true"] {
+  background: var(--surface-subtle);
+  border-color: transparent;
+}
+
+.ev-sample-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  color: var(--ink-subtle);
+  font-size: 12px;
+}
+
+.ev-row-chevron {
+  width: 32px;
+  color: var(--ink-subtle);
+}
+
+.ev-summary details {
+  flex-basis: 100%;
+}
+
+.ev-summary summary {
+  color: var(--ink-secondary);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ev-summary dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px 16px;
+  margin: 10px 0 0;
+}
+
+.ev-summary dd {
+  margin: 0;
+}
+
+.ev-compare {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 14px;
+}
+
+.ev-compare-card > button {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
+  padding: 18px 20px;
+  color: inherit;
+  text-align: left;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+
+.ev-compare-card .ev-bar {
+  width: 100%;
+}
+
+.ev-compare-card time {
+  color: var(--ink-subtle);
+  font-size: 12px;
+}
+
+.ev-compare-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ev-compare-head > .anticon {
+  margin-left: auto;
+}
+
+.ev-compare-middle {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.ev-records-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 260px;
+  padding: 3px 10px;
+  color: var(--ink-primary);
+  font-weight: 600;
+  white-space: nowrap;
+  background: var(--surface-card);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-pill);
+  cursor: pointer;
+}
+
+.ev-records-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ev-avatars {
+  display: inline-flex;
+}
+
+.ev-avatars > * + * {
+  margin-left: -6px;
+}
+
+.ev-page button:focus-visible,
+.ev-records-link:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+.ev-launch-steps {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 4px 24px;
+}
+
+.ev-launch-step {
+  display: flex;
+  gap: 16px;
+  padding: 18px 0;
+  border-bottom: 1px solid var(--border-default);
+}
+
+.ev-step-no {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  font-weight: 700;
+  color: var(--surface-card);
+  background: var(--color-primary);
+  border-radius: 50%;
+}
+
+.ev-step-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.ev-launch-agent {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 650;
+}
+
+.ev-version-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  max-height: 176px;
+  overflow-y: auto;
+}
+
+.ev-version-option {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 14px;
+  cursor: pointer;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-card);
+}
+
+.ev-version-option:has(input:checked) {
+  border-color: var(--color-primary);
+  box-shadow: inset 0 0 0 1px var(--color-primary);
+}
+
+.ev-launch-advanced {
+  padding: 16px 0;
+}
+
+.ev-launch-advanced > summary,
+.ev-launch-summary summary {
+  cursor: pointer;
+  font-weight: 650;
+}
+
+.ev-launch-advanced > div {
+  margin-top: 12px;
+}
+
+.ev-launch-summary > .ev-muted,
+.ev-launch-summary > .ev-big {
+  margin: 0 auto;
+}
+
+.ev-launch-pills {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+
+@media (max-width: 1000px) {
+  .ev-row-main {
+    grid-template-columns: auto minmax(0, 1fr) 44px 60px 92px auto;
+  }
+
+  .ev-row-status,
+  .ev-row-time {
+    display: none;
+  }
+}
+
+@media (max-width: 700px) {
+  .ev-compare {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .ev-row-main {
+    grid-template-columns: auto minmax(0, 1fr) 0 60px auto;
+  }
+
+  .ev-row-main > .ev-bar {
+    display: none;
+  }
+}

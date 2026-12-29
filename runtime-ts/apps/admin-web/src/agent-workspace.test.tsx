@@ -18,6 +18,7 @@ import type { EvaluationRedesignApiContract } from "./evaluation-redesign-api.js
 import type { PlaygroundInput, PlaygroundReceipt } from "./playground-api.js";
 import type { RunDetailDto, RunExplorerApiContract } from "./run-explorer-api.js";
 import { button, enter, render, settle } from "./testing/admin-component.js";
+import { playgroundRunFixture } from "./testing/playground-run.js";
 
 const ts = "2026-12-28T09:00:00.000Z";
 
@@ -108,42 +109,11 @@ function makeRunApi(replyText = "初稿已完成。"): RunExplorerApiContract {
           },
           attempts: [],
         },
-        timeline: {
-          records: [
-            {
-              id: "rec_1",
-              sequence: 1,
-              endSequence: 1,
-              kind: "reasoning",
-              event: "reasoning",
-              summary: "先核对值班要求",
-              status: "completed",
-              startedAt: ts,
-            },
-            {
-              id: "rec_2",
-              sequence: 2,
-              endSequence: 2,
-              kind: "assistant",
-              event: "assistant",
-              summary: replyText,
-              status: "completed",
-              startedAt: ts,
-              detail: { text: replyText },
-            },
-          ],
-          stats: {
-            eventCount: 2,
-            recordCount: 2,
-            modelSteps: 1,
-            toolCalls: 0,
-            failedToolCalls: 0,
-            errors: 0,
-          },
-        },
+        timeline: playgroundRunFixture(replyText, ts).timeline,
       }),
     ),
     readRunContent: vi.fn(),
+    readTrajectory: vi.fn(async () => playgroundRunFixture(replyText, ts).trajectory),
   };
 }
 
@@ -524,6 +494,16 @@ describe("Agent 卡片列表、共用顶栏与左配置右试跑", () => {
       message: "第一轮问题",
     });
     expect(startRun.mock.calls[0]?.[0].threadId).toBeUndefined();
+
+    // 只显示思考、工具调用和回复；时间线里的状态流转、Agent 启停不进对话。
+    const chat = view.querySelector(".agent-chat-msgs")!;
+    expect(chat.textContent).toContain("先核对值班要求");
+    expect(chat.textContent).toContain("这是回复。");
+    expect(
+      [...chat.querySelectorAll(".agent-step-badge.is-tool")].map((n) => n.textContent),
+    ).toEqual(["http__policy_search"]);
+    expect(chat.textContent).toContain("元旦值班 → 命中 3 条现行规范");
+    expect(chat.textContent).not.toMatch(/attempt_state_changed|agent\.(started|settled)/u);
 
     // 2) 编辑指令产生未保存改动：上方标签变为「发送时先存草稿，跑 第 9 版 草稿」
     const instrInput = view.querySelector<HTMLTextAreaElement>(

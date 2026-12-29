@@ -917,7 +917,7 @@ for (const locale of ["zh-CN", "en"] as const) {
       `/admin/evaluations/suite_locale/launch?definitionId=${agent.id}&revisionId=${revisionId}`,
     );
     const zh = locale === "zh-CN";
-    await page.getByText(zh ? "高级执行参数" : "Advanced execution settings").click();
+    await page.getByText(zh ? "高级设置" : "Advanced settings").click();
     const repeats = page.getByRole("spinbutton", {
       name: zh ? "每题运行次数" : "Runs per test case",
     });
@@ -926,7 +926,7 @@ for (const locale of ["zh-CN", "en"] as const) {
     const summary = page.getByRole("complementary", {
       name: zh ? "运行预检与预估" : "Preflight and estimate",
     });
-    await expect(summary.getByText("42", { exact: true })).toBeVisible();
+    await expect(summary.locator(".ev-big strong")).toHaveText("42");
     await expect(page.locator(".platform-content")).not.toContainText(
       /agent_locale|suite_locale|revision_locale/,
     );
@@ -984,7 +984,7 @@ for (const locale of ["zh-CN", "en"] as const) {
         reason: undefined,
       },
     ] as const;
-    data[`${suitePath}/batches`] = { items: [batch] };
+    data[`${suitePath}/batches/${batch.batchId}`] = batch;
     data[`${suitePath}/matrix`] = {
       baselineBatchId: batch.batchId,
       columns: [
@@ -1055,23 +1055,17 @@ for (const locale of ["zh-CN", "en"] as const) {
         },
       };
     }
-    await page.goto("/admin/evaluations/suite_locale");
-    const cellPattern = zh ? /^查看 /u : /^View result details for /u;
-    await expect(
-      page
-        .getByRole("row", { name: new RegExp(cases[0].name, "u") })
-        .getByRole("button", { name: cellPattern }),
-    ).toHaveAccessibleName(/Updated the incident/u);
-    const waitingCell = page
-      .getByRole("row", { name: new RegExp(cases[2].name, "u") })
-      .getByRole("button", { name: cellPattern });
-    await expect(waitingCell).toContainText(zh ? "等待脚本评分" : "Waiting for script");
-    await expect(waitingCell).not.toContainText(zh ? "无法判定" : "Inconclusive");
-    await capture(page, info, "script-grader-matrix", false, locale);
+    await page.goto(
+      `/admin/agent-definitions/${agent.id}?tab=verify&suite=suite_locale&run=${batch.batchId}`,
+    );
+    const waitingRow = page.getByRole("row", { name: new RegExp(cases[2].name, "u") });
+    await expect(waitingRow).toContainText(zh ? "等待脚本评分" : "Waiting for script");
+    await expect(waitingRow).not.toContainText(zh ? "无法判定" : "Inconclusive");
+    await capture(page, info, "script-grader-run", false, locale);
     for (const { key, name, label, reason, score } of cases) {
       await page
         .getByRole("row", { name: new RegExp(name, "u") })
-        .getByRole("button", { name: cellPattern })
+        .getByRole("button", { name })
         .click();
       const dialog = page.getByRole("dialog");
       const meta = dialog.locator(".eval-drawer-meta");
@@ -1158,8 +1152,10 @@ for (const locale of ["zh-CN", "en"] as const) {
         ...fixtures.casesVisible.data,
         items: [{ ...item, name, content }],
       };
-      data[`${suitePath}/batches`] = {
-        items: [{ ...fixtures.batch.data, suiteId: "suite_locale" }],
+      data[`${suitePath}/batches/${column.batchId}`] = {
+        ...fixtures.batch.data,
+        batchId: column.batchId,
+        suiteId: "suite_locale",
       };
       data[`${suitePath}/matrix`] = {
         baselineBatchId: column.batchId,
@@ -1204,13 +1200,16 @@ for (const locale of ["zh-CN", "en"] as const) {
       await expect(responses.getByRole("textbox")).toHaveCount(0);
       await capture(page, info, `configured-tool-cases-${theme}`, false, locale);
 
-      await page.goto("/admin/evaluations/suite_locale");
+      await page.goto(
+        `/admin/agent-definitions/${agent.id}?tab=verify&suite=suite_locale&run=${column.batchId}`,
+      );
       await page
         .getByRole("row", { name: new RegExp(name, "u") })
-        .getByRole("button", { name: zh ? /^查看 /u : /^View result details for /u })
+        .getByRole("button", { name })
         .click();
       const dialog = page.getByRole("dialog");
       await expect(dialog.getByRole("region", { name: label })).toContainText(body);
+      await dialog.locator(".ev-trace > summary").click();
       const marker = dialog
         .locator(".eval-traj-ledger")
         .getByRole("button", { name: /tool\.completed/u });
@@ -1221,7 +1220,7 @@ for (const locale of ["zh-CN", "en"] as const) {
   }
 
   for (const theme of ["light", "dark"] as const)
-    test(`${locale}: evaluation matrix compares the full sample group in ${theme}`, async ({
+    test(`${locale}: repeated runs and comparison keep every outcome in ${theme}`, async ({
       page,
     }, info) => {
       const { data, revisionSummary } = await mockApi(page, true, theme);
@@ -1289,7 +1288,17 @@ for (const locale of ["zh-CN", "en"] as const) {
         };
         data[`${agentPath}/${agent.id}/revisions`] = { definition: agent, items: [summary] };
       }
-      data[`${suitePath}/batches`] = { items: batches };
+      const samples = batches.map(({ batchId, passedCases, totalCases, status }) => ({
+        batchId,
+        passedCases,
+        totalCases,
+        status,
+      }));
+      data["/v1/admin/control/evaluations/batches"] = {
+        items: batches.map((batch) => ({ ...batch, suiteName: "suite", revision: 3, samples })),
+      };
+      data[`${suitePath}/agents`] = { items: [] };
+      for (const batch of batches) data[`${suitePath}/batches/${batch.batchId}`] = batch;
       const matrix: EvaluationMatrix = {
         baselineBatchId: batches[0]?.batchId ?? null,
         columns: batches.map((batch, index) => ({
@@ -1350,54 +1359,30 @@ for (const locale of ["zh-CN", "en"] as const) {
         }),
       };
       data[`${suitePath}/matrix`] = matrix;
-      await page.goto("/admin/evaluations/suite_locale");
-      await page.getByRole("button", { name: zh ? /历史批次/ : /Past batches/ }).click();
-      const requestedGroup = page.waitForRequest((request) => {
-        const url = new URL(request.url());
-        return (
-          url.pathname.endsWith("/matrix") &&
-          url.searchParams.get("sampleGroupId") === sampleGroupId
-        );
-      });
-      await page
-        .getByRole("button", { name: zh ? "比较重复采样" : "Compare samples" })
-        .first()
-        .click();
-      await requestedGroup;
-      await page.getByRole("button", { name: zh ? "收起历史批次" : "Hide past batches" }).click();
-      const comparisons = page.locator(".eval-matrix-col-head");
-      await expect(comparisons.nth(1)).toContainText(zh ? "共同比较 4 题" : "Cases compared: 4");
-      await expect(comparisons.nth(1)).toContainText(
-        zh ? "-25.0 个百分点" : "-25.0 percentage points",
+      const [first, second] = batches.map((batch) => batch.batchId);
+      await page.goto(
+        `/admin/agent-definitions/${agent.id}?tab=verify&suite=suite_locale&run=${first}`,
       );
-      await expect(comparisons.nth(1)).toContainText(
-        zh ? "通过 → 无法判定（1 题）" : "Passed → inconclusive (1)",
-      );
+      await expect(page.locator(".ev-samples button")).toHaveCount(3);
       const row = page.getByRole("row").filter({ hasText: caseNames[0] });
-      await expect(row).toContainText(
-        zh ? "通过 1 · 失败 1 · 无法判定 1" : "Passed 1 · Failed 1 · Inconclusive 1",
+      await expect(row).toContainText("1/3");
+      await capture(page, info, `evaluation-repeated-run-${theme}`, true, locale);
+
+      await page.goto(
+        `/admin/agent-definitions/${agent.id}?tab=verify&suite=suite_locale&compare=${first},${second}`,
       );
-      await expect(page.locator(".eval-matrix-table tbody")).not.toContainText(
-        zh
-          ? /(?:通过|失败|无法判定|已取消|待判定) 0/
-          : /(?:Passed|Failed|Inconclusive|Canceled|Pending) 0/,
-      );
-      await expect(page.getByRole("row").filter({ hasText: caseNames[3] })).toContainText(
-        zh ? "已取消 1" : "Canceled 1",
-      );
-      await expect(page.getByRole("row").filter({ hasText: caseNames[4] })).toContainText(
-        zh ? "待判定 1" : "Pending 1",
-      );
-      const lost = row
+      await expect(page.locator(".ev-compare-card")).toHaveCount(2);
+      const lost = page
+        .getByRole("row")
+        .filter({ hasText: caseNames[4] })
         .getByRole("cell")
         .filter({ hasText: zh ? "通过 → 无法判定" : "Passed → inconclusive" });
       await expect(lost).toBeVisible();
-      await expect(lost).not.toContainText(zh ? "退步" : "Regressed");
-      await expect(page.getByRole("row").filter({ hasText: caseNames[1] })).toContainText("0.76");
+      await expect(lost).not.toContainText(zh ? "变差" : "Worse");
       await expect(page.locator(".platform-content")).not.toContainText(
         /eval_(?:batch|case|samples)_|agent_locale|revision_locale/,
       );
-      await capture(page, info, `evaluation-sample-matrix-${theme}`, true, locale);
+      await capture(page, info, `evaluation-compare-${theme}`, true, locale);
     });
 
   for (const theme of ["light", "dark"] as const)
@@ -1408,7 +1393,7 @@ for (const locale of ["zh-CN", "en"] as const) {
       const zh = locale === "zh-CN";
       await page.addInitScript((value) => localStorage.setItem("hoox.ui-locale", value), locale);
       const [fixture] = evaluationRedesignFixtures.casesVisible.data.items;
-      if (!fixture || !("content" in fixture)) throw new Error("缺少用例夹具");
+      if (!fixture || !("content" in fixture)) throw new Error("缺少题目夹具");
       const names = zh
         ? [
             "真实对话 · 华东区门店运营与调度复盘助理 · 12/11 03:30",
@@ -1854,9 +1839,10 @@ test.describe("Admin trim batch 3", () => {
 
       await page.goto(`${detail}?tab=evaluations&revisionId=${revisionId}`);
       await expect(page.getByRole("tab", { selected: true })).toHaveText(verify);
-      const launchForm = page.locator(".agent-eval-launch-form");
+      await page.getByRole("button", { name: zh ? "发起评测" : "Start evaluation" }).click();
+      const launchForm = page.locator(".ev-launch-advanced");
       const concurrency = launchForm.getByRole("spinbutton", {
-        name: zh ? "最大并发数" : "Max concurrency",
+        name: zh ? "单批次最大并发" : "Max concurrency per batch",
         includeHidden: true,
       });
       const advanced = launchForm.locator("summary");
@@ -2165,7 +2151,7 @@ test.describe("Admin language", () => {
           }
           if (route === "evaluations/launch")
             await expect(
-              page.getByText(/preflight|pre-check|evaluation run/i).first(),
+              page.getByRole("heading", { name: /start evaluation|发起评测/i }),
             ).toBeVisible();
           if (route === "agent-definitions")
             await expect(page.getByText(name, { exact: true })).toBeVisible();

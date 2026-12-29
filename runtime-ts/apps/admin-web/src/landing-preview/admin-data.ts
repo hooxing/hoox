@@ -229,7 +229,7 @@ const history = {
   definition,
   items: versions.map(({ content: _content, ...item }) => item),
 } as unknown as AdminAgentRevisionHistory;
-const agentList = {
+export const agentList = {
   canManage: true,
   defaultHarnessPrompt: demoText("先核对数据来源和口径。生成文件后，以附件交付可下载版本。"),
   builtinToolLimit: ["read", "exec_command", "skill", "deliver_file"],
@@ -310,6 +310,7 @@ const batches = versions.slice(0, 2).map((revision, index) => ({
   createdAt: index === 0 ? date : "2026-12-09T08:00:00Z",
   finishedAt: date,
   status: "completed",
+  revision: revision.revision,
   target: { definitionId: agentId, revisionId: revision.id, revisionStatus: revision.status },
   suiteVersion: suite.contentVersion,
   passRate: index === 0 ? 1 : 2 / 3,
@@ -353,6 +354,17 @@ export const evaluationApi = {
   listSuites: async () => ({ canCreate: false, items: [suite] }),
   getSuite: async () => suite,
   listBatches: async () => ({ items: batches }),
+  listAgentBatches: async () => ({ items: batches }),
+  listSuiteAgents: async () => ({
+    items: [
+      {
+        definitionId: agentId,
+        displayName: content.displayName,
+        batchCount: batches.length,
+        latestCompletedBatch: batches[0],
+      },
+    ],
+  }),
   getMatrix: async () => ({
     baselineBatchId: batches[1]!.batchId,
     columns: batches.map((batch, i) => ({

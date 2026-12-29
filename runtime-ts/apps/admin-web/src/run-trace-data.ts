@@ -164,7 +164,7 @@ const object = (value: unknown): Record<string, unknown> | undefined =>
 const string = (value: unknown): string => (typeof value === "string" ? value : "");
 
 /** 工具结果里常见的 `content[].text`。 */
-function contentText(value: unknown): string {
+export function contentText(value: unknown): string {
   const content = object(value)?.content;
   if (typeof content === "string") return content;
   if (!Array.isArray(content)) return "";

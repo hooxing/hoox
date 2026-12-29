@@ -763,7 +763,7 @@ time[datetime] {
 
 /* ── 10. 统一非原生勾选框、单选框、下拉框、头像与版本标签 ── */
 input[type="checkbox"]:not(.ant-checkbox-input):not([role="switch"]),
-input[type="radio"]:not(.ant-radio-input) {
+input[type="radio"]:not(.ant-radio-input, .ant-segmented-item-input) {
   appearance: none;
   -webkit-appearance: none;
   position: relative;
@@ -788,17 +788,17 @@ input[type="checkbox"]:not(.ant-checkbox-input):not([role="switch"]) {
   border-radius: 5px;
 }
 
-input[type="radio"]:not(.ant-radio-input) {
+input[type="radio"]:not(.ant-radio-input, .ant-segmented-item-input) {
   border-radius: 50%;
 }
 
 input[type="checkbox"]:not(.ant-checkbox-input):not([role="switch"]):hover:not(:disabled),
-input[type="radio"]:not(.ant-radio-input):hover:not(:disabled) {
+input[type="radio"]:not(.ant-radio-input, .ant-segmented-item-input):hover:not(:disabled) {
   border-color: var(--ink-primary);
 }
 
 input[type="checkbox"]:not(.ant-checkbox-input):not([role="switch"]):focus-visible,
-input[type="radio"]:not(.ant-radio-input):focus-visible {
+input[type="radio"]:not(.ant-radio-input, .ant-segmented-item-input):focus-visible {
   outline: 2px solid var(--focus-outline);
   outline-offset: 2px;
   box-shadow: 0 0 0 3px var(--focus-halo);
@@ -828,12 +828,12 @@ input[type="checkbox"]:not(.ant-checkbox-input):not([role="switch"]):indetermina
   background: var(--color-on-primary);
 }
 
-input[type="radio"]:not(.ant-radio-input):checked {
+input[type="radio"]:not(.ant-radio-input, .ant-segmented-item-input):checked {
   border-color: var(--color-primary);
   background: var(--surface-card);
 }
 
-input[type="radio"]:not(.ant-radio-input):checked::after {
+input[type="radio"]:not(.ant-radio-input, .ant-segmented-item-input):checked::after {
   content: "";
   width: 8px;
   height: 8px;
@@ -842,7 +842,7 @@ input[type="radio"]:not(.ant-radio-input):checked::after {
 }
 
 input[type="checkbox"]:not(.ant-checkbox-input):not([role="switch"]):disabled,
-input[type="radio"]:not(.ant-radio-input):disabled {
+input[type="radio"]:not(.ant-radio-input, .ant-segmented-item-input):disabled {
   cursor: not-allowed;
   opacity: var(--opacity-disabled);
   background: var(--surface-subtle);

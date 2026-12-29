@@ -23,7 +23,7 @@ import { ThemeLanguageSwitch } from "@hoox/ui-theme/theme";
 import { UserAvatar } from "@hoox/ui-theme/user-avatar";
 import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ConfigProviderProps, MenuProps } from "antd";
-import { Alert, App as AntApp, Button, ConfigProvider, Layout, Menu, Tooltip } from "antd";
+import { Alert, App as AntApp, Button, ConfigProvider, Layout, Menu, Spin, Tooltip } from "antd";
 import { default as enUS } from "antd/es/locale/en_US.js";
 import { default as zhCN } from "antd/es/locale/zh_CN.js";
 import {
@@ -63,8 +63,8 @@ import {
   useAdminTheme,
 } from "./admin-theme.js";
 import { AgentBreadcrumbTarget, AgentDefinitionsPage } from "./agent-definitions.js";
-import { AgentWorkspaceShellContext, type LeaveGuardFn } from "./agent-workspace-shell.js";
 import type { AgentOnboardingApi } from "./agent-next-step.js";
+import { AgentWorkspaceShellContext, type LeaveGuardFn } from "./agent-workspace-shell.js";
 import {
   AdminApiError,
   type CreateSkillSubmissionInput,
@@ -86,13 +86,24 @@ import {
   resolveAdminActorDisplayName,
 } from "./control-api.js";
 import { AdminControlConsole } from "./control-console.js";
+import {
+  type EvaluationView,
+  isEvaluationSubview,
+  readEvaluationView,
+  writeEvaluationView,
+} from "./evaluation-agent-tab.js";
 import { EvaluationLaunchPage } from "./evaluation-launch-page.js";
 import {
   defaultEvaluationRedesignApi,
   type EvaluationRedesignApiContract,
 } from "./evaluation-redesign-api.js";
+import {
+  evaluationRedesignKey,
+  useEvaluationSessionIdentity,
+} from "./evaluation-redesign-session.js";
 import { EvaluationSuiteDetailPage } from "./evaluation-suite-detail-page.js";
 import { EvaluationSuitesPage } from "./evaluation-suites-page.js";
+import { baselineFirst } from "./evaluation-view-shared.js";
 import { ExternalToolsPage } from "./external-tools.js";
 import { HttpToolsPage } from "./http-tools.js";
 import { type AdminTranslate, legacy, localeOf, useAdminCopy, zh } from "./i18n/copy.js";
@@ -1332,20 +1343,19 @@ function AdminSectionLayout(props: Parameters<typeof AdminSectionNav>[0]) {
   );
 }
 
-function buildEvaluationContextQuery(options?: {
-  readonly definitionId?: string | undefined;
-  readonly revisionId?: string | undefined;
-  readonly batchIds?: readonly string[] | undefined;
-}): string {
-  const query = new URLSearchParams();
-  if (options?.definitionId) query.set("definitionId", options.definitionId);
-  if (options?.revisionId) query.set("revisionId", options.revisionId);
-  if (options?.batchIds && options.batchIds.length > 0) {
-    query.set("batchIds", options.batchIds.join(","));
-  }
-  const encoded = query.toString();
-  return encoded.length > 0 ? `?${encoded}` : "";
+const agentEvaluationPath = (definitionId: string, view: EvaluationView = {}) =>
+  `/agent-definitions/${encodeURIComponent(definitionId)}?${writeEvaluationView(view)}`;
+
+const suitePath = (suiteId: string, rest = "") =>
+  `/evaluations/${encodeURIComponent(suiteId)}${rest}`;
+
+/** 进入 Agent「评测」页签时带上来处，页签顶栏据此返回。 */
+function evaluationEntry(view: EvaluationView, backTo: string, backLabel: string) {
+  return { backTo, backLabel, entry: evaluationEntryKey(view) };
 }
+
+const evaluationEntryKey = (view: EvaluationView) =>
+  `${view.run ?? ""}|${view.compare?.join(",") ?? ""}`;
 
 function EvaluationSuitesListRoute({
   api,
@@ -1354,92 +1364,122 @@ function EvaluationSuitesListRoute({
   readonly api: EvaluationRedesignApiContract;
   readonly agents: AgentDefinitionApiContract;
 }) {
+  const { t } = useAdminCopy();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const initialDefinitionId = searchParams.get("definitionId") ?? undefined;
-  const initialRevisionId = searchParams.get("revisionId") ?? undefined;
-  const initialIncludeArchived = searchParams.get("includeArchived") === "1";
+  const definitionId = searchParams.get("definitionId");
+  if (definitionId) {
+    const revisionId = searchParams.get("revisionId") ?? undefined;
+    return <Navigate to={agentEvaluationPath(definitionId, { revisionId })} replace />;
+  }
   return (
     <EvaluationSuitesPage
       api={api}
       agents={agents}
-      {...(initialDefinitionId === undefined ? {} : { initialDefinitionId })}
-      {...(initialRevisionId === undefined ? {} : { initialRevisionId })}
-      {...(initialIncludeArchived ? { initialIncludeArchived: true } : {})}
-      onOpenSuite={(suiteId, tab, ctx) => {
-        const query = buildEvaluationContextQuery(ctx);
-        navigate(
-          tab === "cases"
-            ? `/evaluations/${encodeURIComponent(suiteId)}/cases${query}`
-            : `/evaluations/${encodeURIComponent(suiteId)}${query}`,
-        );
-      }}
-      onOpenLaunch={(suiteId, ctx) => {
-        const query = buildEvaluationContextQuery(ctx);
-        navigate(
-          suiteId
-            ? `/evaluations/${encodeURIComponent(suiteId)}/launch${query}`
-            : `/evaluations/launch${query}`,
-        );
-      }}
-      onOpenAgent={(definitionId) =>
-        navigate(`/agent-definitions/${encodeURIComponent(definitionId)}`)
+      {...(searchParams.get("includeArchived") === "1" ? { initialIncludeArchived: true } : {})}
+      onOpenSuite={(suiteId, tab) =>
+        navigate(suitePath(suiteId, tab === "records" ? "/records" : ""))
       }
+      onOpenLaunch={(suiteId) =>
+        navigate(suiteId ? suitePath(suiteId, "/launch") : "/evaluations/launch")
+      }
+      onOpenAgent={(id, suiteId) => {
+        const view = { suiteId };
+        navigate(agentEvaluationPath(id, view), {
+          state: evaluationEntry(view, "/evaluations", t("evaluationSuites")),
+        });
+      }}
     />
   );
+}
+
+/** 旧结果矩阵网址 `?batchIds=`：一个批次到那次评测，两个到对比，更多到 Agent 评测记录。 */
+function LegacyBatchesRoute({
+  api,
+  agents,
+  suiteId,
+  batchIds,
+}: {
+  readonly api: EvaluationRedesignApiContract;
+  readonly agents: AgentDefinitionApiContract;
+  readonly suiteId: string;
+  readonly batchIds: readonly string[];
+}) {
+  const { t } = useAdminCopy();
+  const { session } = useEvaluationSessionIdentity(api);
+  const batches = useQuery({
+    queryKey: evaluationRedesignKey(session, "legacy-batches", batchIds.join(",")),
+    queryFn: async () => {
+      const found = await Promise.all(batchIds.slice(0, 2).map((id) => api.getBatch(suiteId, id)));
+      return Promise.all(
+        found.map(async (batch) => {
+          // 版本号只用来定基线，读不到时按时间排。
+          const versions = await agents
+            .listAgentRevisions(batch.target.definitionId)
+            .catch(() => undefined);
+          const version = versions?.items.find((item) => item.id === batch.target.revisionId);
+          return { ...batch, revision: version?.revision };
+        }),
+      );
+    },
+    gcTime: 0,
+    retry: false,
+  });
+  if (batches.isError) return <Navigate to={suitePath(suiteId, "/records")} replace />;
+  if (!batches.data) return <Spin aria-label={t("loading")} />;
+  const [base, other] = [...batches.data].sort(baselineFirst);
+  if (!base) return <Navigate to={suitePath(suiteId)} replace />;
+  const view: EvaluationView =
+    batchIds.length === 1
+      ? { suiteId, run: base.batchId }
+      : batchIds.length === 2 && other
+        ? { suiteId, compare: [base.batchId, other.batchId] }
+        : { suiteId, highlight: batchIds };
+  return <Navigate to={agentEvaluationPath((other ?? base).target.definitionId, view)} replace />;
 }
 
 function EvaluationSuiteDetailRoute({
   api,
   agents,
-  defaultTab,
+  tab,
 }: {
   readonly api: EvaluationRedesignApiContract;
   readonly agents: AgentDefinitionApiContract;
-  readonly defaultTab: "runs" | "cases";
+  readonly tab: "cases" | "records";
 }) {
+  const { t } = useAdminCopy();
   const navigate = useNavigate();
   const { suiteId } = useParams();
   const [searchParams] = useSearchParams();
   if (suiteId === undefined) return <Navigate to="/evaluations" replace />;
-  const batchIdsParam = searchParams.get("batchIds");
-  const initialBatchIds = batchIdsParam
-    ? batchIdsParam
-        .split(",")
-        .map((item) => item.trim())
-        .filter((item) => item.length > 0)
-    : undefined;
-  const definitionId = searchParams.get("definitionId") ?? undefined;
-  const revisionId = searchParams.get("revisionId") ?? undefined;
-  const contextAgent = definitionId
-    ? {
-        definitionId,
-        ...(revisionId ? { revisionId } : {}),
-      }
-    : undefined;
-  const ctxQuery = buildEvaluationContextQuery(contextAgent);
+  const batchIds = searchParams.get("batchIds")?.split(",").filter(Boolean) ?? [];
+  if (batchIds.length > 0) {
+    return <LegacyBatchesRoute api={api} agents={agents} suiteId={suiteId} batchIds={batchIds} />;
+  }
+  const definitionId = searchParams.get("definitionId");
+  if (definitionId) {
+    return <Navigate to={agentEvaluationPath(definitionId, { suiteId })} replace />;
+  }
+  const openAgent = (id: string, view: EvaluationView) =>
+    navigate(agentEvaluationPath(id, view), {
+      state: evaluationEntry(view, suitePath(suiteId, "/records"), t("evrBackToRecords")),
+    });
   return (
     <EvaluationSuiteDetailPage
-      key={`${suiteId}:${defaultTab}`}
+      key={suiteId}
       api={api}
       agents={agents}
       suiteId={suiteId}
-      defaultTab={defaultTab}
-      {...(initialBatchIds === undefined ? {} : { initialBatchIds })}
-      {...(contextAgent === undefined ? {} : { contextAgent })}
-      onBack={() => navigate(`/evaluations${ctxQuery}`)}
-      onOpenLaunch={(id) => navigate(`/evaluations/${encodeURIComponent(id)}/launch${ctxQuery}`)}
-      onOpenAgent={(defId) => navigate(`/agent-definitions/${encodeURIComponent(defId)}`)}
+      tab={tab}
+      onBack={() => navigate("/evaluations")}
+      onOpenLaunch={(id) => navigate(suitePath(id, "/launch"))}
+      onOpenAgent={(id) => openAgent(id, { suiteId })}
+      onCompare={(id, compare) => openAgent(id, { suiteId, compare })}
       onOpenRun={(tenantId, runId) =>
         navigate(`/runs/${encodeURIComponent(tenantId)}/${encodeURIComponent(runId)}`)
       }
-      onTabChange={(tab) =>
-        navigate(
-          tab === "cases"
-            ? `/evaluations/${encodeURIComponent(suiteId)}/cases${ctxQuery}`
-            : `/evaluations/${encodeURIComponent(suiteId)}${ctxQuery}`,
-          { replace: true },
-        )
+      onTabChange={(next) =>
+        navigate(suitePath(suiteId, next === "records" ? "/records" : ""), { replace: true })
       }
     />
   );
@@ -1457,7 +1497,7 @@ function EvaluationLaunchRoute({
   const [searchParams] = useSearchParams();
   const definitionId = searchParams.get("definitionId") ?? undefined;
   const revisionId = searchParams.get("revisionId") ?? undefined;
-  const ctxQuery = buildEvaluationContextQuery({ definitionId, revisionId });
+  const back = suiteId ? suitePath(suiteId) : "/evaluations";
   return (
     <EvaluationLaunchPage
       api={api}
@@ -1471,18 +1511,16 @@ function EvaluationLaunchRoute({
               ...(revisionId === undefined ? {} : { revisionId }),
             },
           })}
-      onBack={() =>
+      onBack={() => navigate(back)}
+      onLaunched={(launchedSuiteId, batchIds, definitionIds) => {
+        const [only] = definitionIds;
         navigate(
-          suiteId
-            ? `/evaluations/${encodeURIComponent(suiteId)}${ctxQuery}`
-            : `/evaluations${ctxQuery}`,
-        )
-      }
-      onLaunched={(launchedSuiteId, batchIds) => {
-        const query = buildEvaluationContextQuery({ definitionId, revisionId, batchIds });
-        navigate(`/evaluations/${encodeURIComponent(launchedSuiteId)}${query}`);
+          only !== undefined && definitionIds.length === 1
+            ? agentEvaluationPath(only, { suiteId: launchedSuiteId, highlight: batchIds })
+            : suitePath(launchedSuiteId, "/records"),
+        );
       }}
-      onOpenSuite={(id) => navigate(`/evaluations/${encodeURIComponent(id)}${ctxQuery}`)}
+      onOpenSuite={(id) => navigate(suitePath(id))}
     />
   );
 }
@@ -1632,8 +1670,10 @@ function RunExplorerDetailRoute({
   readonly canPublishSkills: boolean;
 }) {
   const navigate = useNavigate();
-  const { search } = useLocation();
+  const { t } = useAdminCopy();
+  const { search, state } = useLocation();
   const { tenantId, runId } = useParams();
+  const fromCase = (state as { fromCase?: boolean } | null)?.fromCase === true;
   if (tenantId === undefined || runId === undefined) return <Navigate to="/runs" replace />;
   return (
     <RunTrace
@@ -1644,7 +1684,8 @@ function RunExplorerDetailRoute({
       evaluationApi={evaluationApi}
       tenantId={tenantId}
       runId={runId}
-      onBack={() => navigate(`/runs${search}`)}
+      onBack={() => (fromCase ? navigate(-1) : navigate(`/runs${search}`))}
+      {...(fromCase ? { backLabel: t("evrBackToRun") } : {})}
       onOpenAgent={(definitionId, revisionId) => {
         const query = new URLSearchParams();
         if (revisionId) {
@@ -1745,6 +1786,7 @@ function AgentDefinitionsRoute({
     | undefined;
 }) {
   const navigate = useNavigate();
+  const location = useLocation();
   const { definitionId } = useParams();
   const [searchParams, setSearchParams] = useSearchParams();
   const base = "/agent-definitions";
@@ -1795,6 +1837,27 @@ function AgentDefinitionsRoute({
           }
         }
       : undefined;
+  const evaluationView = readEvaluationView(searchParams);
+  const entry = location.state as ReturnType<typeof evaluationEntry> | null;
+  const atEntry =
+    !isEvaluationSubview(evaluationView) || entry?.entry === evaluationEntryKey(evaluationView);
+  const evaluationNav =
+    definitionId === undefined
+      ? undefined
+      : {
+          view: evaluationView,
+          onView: (view: EvaluationView, options?: { readonly replace?: boolean }) =>
+            navigate(agentEvaluationPath(definitionId, view), {
+              replace: options?.replace === true,
+              state: location.state,
+            }),
+          back:
+            entry?.backTo && atEntry
+              ? { label: entry.backLabel, onClick: () => navigate(entry.backTo) }
+              : undefined,
+          onOpenAgent: (id: string, view: EvaluationView) =>
+            navigate(agentEvaluationPath(id, view)),
+        };
   return (
     <AgentDefinitionsPage
       api={api}
@@ -1823,6 +1886,7 @@ function AgentDefinitionsRoute({
           : { kind }
       }
       evaluationRedesignApi={evaluationRedesignApi}
+      evaluationNav={evaluationNav}
       loadPlatformDefaults={loadPlatformDefaults}
       loadPinnedModelCatalog={loadPinnedModelCatalog}
       loadWebToolsConfiguration={loadWebToolsConfiguration}
@@ -1853,24 +1917,13 @@ function AgentDefinitionsRoute({
       }}
       playgroundRunApi={playgroundRunApi}
       onOpenApiKeys={() => navigate("/integrations")}
-      onOpenSuite={(suiteId, options) => {
-        const query = buildEvaluationContextQuery({
-          definitionId: options?.definitionId,
-          revisionId: options?.revisionId,
-          batchIds: options?.batchIds,
-        });
-        navigate(
-          options?.tab === "cases"
-            ? `/evaluations/${encodeURIComponent(suiteId)}/cases${query}`
-            : `/evaluations/${encodeURIComponent(suiteId)}${query}`,
-        );
-      }}
-      onOpenEvaluations={(defId, revId) => {
-        const query = buildEvaluationContextQuery({ definitionId: defId, revisionId: revId });
-        navigate(`/evaluations${query}`);
-      }}
+      onOpenSuite={(suiteId) => navigate(suitePath(suiteId))}
+      onOpenSuiteRecords={(suiteId) => navigate(suitePath(suiteId, "/records"), { replace: true })}
       onOpenRun={(tenantId, runId) =>
-        navigate(`/runs/${encodeURIComponent(tenantId)}/${encodeURIComponent(runId)}`)
+        navigate(`/runs/${encodeURIComponent(tenantId)}/${encodeURIComponent(runId)}`, {
+          // 从某一题进运行详情时，详情页返回到这道题。
+          state: { fromCase: initialTab === "verify" && evaluationView.caseId !== undefined },
+        })
       }
     />
   );
@@ -2527,7 +2580,7 @@ function AdminPlatform({
                           <EvaluationSuiteDetailRoute
                             api={evaluationRedesignApi}
                             agents={agentApi}
-                            defaultTab="runs"
+                            tab="cases"
                           />
                         }
                       />
@@ -2537,7 +2590,17 @@ function AdminPlatform({
                           <EvaluationSuiteDetailRoute
                             api={evaluationRedesignApi}
                             agents={agentApi}
-                            defaultTab="cases"
+                            tab="cases"
+                          />
+                        }
+                      />
+                      <Route
+                        path="/evaluations/:suiteId/records"
+                        element={
+                          <EvaluationSuiteDetailRoute
+                            api={evaluationRedesignApi}
+                            agents={agentApi}
+                            tab="records"
                           />
                         }
                       />

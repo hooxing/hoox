@@ -90,7 +90,7 @@ export const en: Messages = {
   commandFailed: "The command failed",
   plannedRuns: (total) => `Starting ${plural(total, "evaluation run")}.`,
   graderBatch: (suiteId, batchId) =>
-    `Evaluation batch ${batchId}. View it in the admin console or run hoox eval results ${suiteId} --query batchIds=${batchId}.`,
+    `Evaluation batch ${batchId}. View it in the Agent's evaluation history in the admin console or run hoox eval results ${suiteId} --query batchIds=${batchId}.`,
   graderNoRevision:
     "This Agent has no current published revision. Select a revision with --revision.",
   graderNoEvidence: (caseName) => `${caseName} · Script grading evidence unavailable`,

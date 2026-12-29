@@ -1,10 +1,11 @@
+import { CheckOutlined } from "@ant-design/icons";
 import { type EvaluationRedesignResponse, evaluationMaxRepeats } from "@hoox/protocol";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Alert, Button, InputNumber, Select, Space, Spin, Typography } from "antd";
 import { useEffect, useId, useMemo, useState } from "react";
-import { type RevisionSummaryItem } from "./agent-harness.js";
-import { RevisionSelect } from "./agent-ui.js";
 import { displayError } from "./admin-error-message.js";
+import type { RevisionSummaryItem } from "./agent-harness.js";
+import { AgentAvatar, RevisionSelect, VersionBadge, versionKindFor } from "./agent-ui.js";
 import { isWriteDiscarded } from "./api.js";
 import type {
   EvaluationRedesignAgentApiContract,
@@ -37,11 +38,11 @@ import { WorkspacePageHead } from "./workspace-page-head.js";
 
 const MAX_LAUNCH_TARGETS = 6;
 
-function initialBatchIds(result: EvaluationRedesignResponse<"launchBatches">["data"]) {
-  const group = result.batches[0]?.sampleGroupId;
-  return result.batches
-    .filter((batch) => batch.sampleGroupId === group)
-    .map((batch) => batch.batchId);
+function launched(result: EvaluationRedesignResponse<"launchBatches">["data"]) {
+  return [
+    result.batches.map((batch) => batch.batchId),
+    [...new Set(result.batches.map((batch) => batch.target.definitionId))],
+  ] as const;
 }
 
 interface SelectedTarget {
@@ -59,7 +60,11 @@ export interface EvaluationLaunchPageProps {
   readonly initialTarget?: { readonly definitionId: string; readonly revisionId?: string };
   readonly contentAccess?: boolean;
   readonly onBack: () => void;
-  readonly onLaunched: (suiteId: string, batchIds: readonly string[]) => void;
+  readonly onLaunched: (
+    suiteId: string,
+    batchIds: readonly string[],
+    definitionIds: readonly string[],
+  ) => void;
   readonly onOpenSuite?: ((suiteId: string) => void) | undefined;
 }
 
@@ -87,7 +92,7 @@ function SessionLaunchPage(
     return (
       <div className="admin-page agent-page-wide workspace-page eval-redesign-page">
         <WorkspacePageHead
-          title={t("startEvaluationRun")}
+          title={t("evrLaunch")}
           parent={{ label: t("evaluationSuites"), onBack: props.onBack }}
         />
         <Alert type="error" showIcon title={t("sessionExpiredSignInRefresh2")} />
@@ -163,6 +168,15 @@ function EvaluationLaunchForm({
     queryKey: evaluationRedesignKey(session, "launch-revisions", pickerDefinitionId),
     queryFn: () => guard.run(() => agents.listAgentRevisions(pickerDefinitionId)),
     enabled: pickerDefinitionId !== "",
+    staleTime: 0,
+    gcTime: 0,
+  });
+
+  const ownDefinitionId = initialTarget?.definitionId ?? "";
+  const ownRevisionsQuery = useQuery({
+    queryKey: evaluationRedesignKey(session, "launch-revisions", ownDefinitionId),
+    queryFn: () => guard.run(() => agents.listAgentRevisions(ownDefinitionId)),
+    enabled: ownDefinitionId !== "",
     staleTime: 0,
     gcTime: 0,
   });
@@ -294,7 +308,7 @@ function EvaluationLaunchForm({
           if (!canLaunchEvaluationSuite(currentSuite(suiteId))) return;
           setConflictVersion(undefined);
           setLaunchedResult({ suiteId, result });
-          onLaunched(suiteId, initialBatchIds(result));
+          onLaunched(suiteId, ...launched(result));
         },
       ),
     onError: (caught) => {
@@ -332,6 +346,34 @@ function EvaluationLaunchForm({
     setPickerRevisionId("");
   }
 
+  // 从某个 Agent 进来时，版本单选只替换本 Agent 的首个目标，另外加入的目标保留。
+  function pickOwnRevision(rev: (typeof ownRevisions)[number]) {
+    setTargets((prev) => {
+      const index = prev.findIndex((item) => item.definitionId === ownDefinitionId);
+      const next: SelectedTarget = {
+        definitionId: ownDefinitionId,
+        definitionName: ownName,
+        revisionId: rev.id,
+        revisionInfo: lookupRevisionLabel(ownRevisionMap, ownDefinitionId, rev.id),
+        revisionStatus: rev.status,
+      };
+      const rest = prev.filter(
+        (item, at) =>
+          at !== index && !(item.definitionId === ownDefinitionId && item.revisionId === rev.id),
+      );
+      return index < 0 ? [next, ...rest].slice(0, MAX_LAUNCH_TARGETS) : [next, ...rest];
+    });
+  }
+  const ownRevisionMap = buildRevisionLabelMap(ownRevisionsQuery.data?.items ?? []);
+  const ownRevisions = (ownRevisionsQuery.data?.items ?? []).filter(
+    (item): item is typeof item & { readonly status: "draft" | "published" } =>
+      item.status === "draft" || item.status === "published",
+  );
+  const ownName =
+    definitionsQuery.data?.items.find((item) => item.definition.id === ownDefinitionId)?.revision
+      ?.displayName ?? t("agentNameUnavailable");
+  const ownTarget = targets.find((item) => item.definitionId === ownDefinitionId);
+
   const preview = canLaunchEvaluationSuite(suiteDetail) ? previewQuery.data : undefined;
   const missingByTarget = useMemo(() => {
     const map = new Map<
@@ -347,32 +389,121 @@ function EvaluationLaunchForm({
     return map;
   }, [preview]);
 
+  // 多轮评测的 totalRuns 是回复上限，这里要的是题目运行次数。
+  const plannedRuns =
+    preview &&
+    (preview.maxSimulatedReplies === undefined
+      ? preview.totalRuns
+      : preview.totalCases * targets.length * repeats);
+
+  const targetPicker = (
+    <div className="eval-target-picker">
+      <Select
+        aria-label={t("targetAgent")}
+        placeholder={t("selectAgent")}
+        showSearch={{ optionFilterProp: "label" }}
+        virtual={false}
+        value={pickerDefinitionId || undefined}
+        options={(definitionsQuery.data?.items ?? [])
+          .filter(
+            ({ definition }) => definition.status !== "disabled" && definition.status !== "revoked",
+          )
+          .map(({ definition, revision }) => ({
+            value: definition.id,
+            label: revision?.displayName ?? t("agentNameUnavailable"),
+          }))}
+        onChange={(value) => {
+          setPickerDefinitionId(value ?? "");
+          setPickerRevisionId("");
+        }}
+      />
+      <RevisionSelect
+        ariaLabel={t("targetVersion")}
+        placeholder={
+          pickerDefinitionId
+            ? revisionsQuery.isLoading
+              ? t("loadingVersions")
+              : t("selectDraftOrPublished")
+            : t("selectAgentFirst")
+        }
+        disabled={!pickerDefinitionId || revisionsQuery.isLoading}
+        items={testableRevisions as readonly RevisionSummaryItem[]}
+        definitionId={pickerDefinitionId}
+        revisionMap={pickerRevisionMap}
+        onlineRevisionId={revisionsQuery.data?.definition?.currentRevisionId}
+        value={pickerRevisionId}
+        onChange={setPickerRevisionId}
+      />
+      <Button
+        disabled={!pickerDefinitionId || !pickerRevisionId || targets.length >= MAX_LAUNCH_TARGETS}
+        onClick={addTarget}
+      >
+        {t("addTarget")}
+      </Button>
+    </div>
+  );
+
+  const targetList = (items: readonly SelectedTarget[]) => (
+    <Space orientation="vertical" style={{ width: "100%" }} size={8}>
+      {items.map((target) => (
+        <div key={`${target.definitionId}:${target.revisionId}`} className="eval-target-card">
+          <div className="eval-target-card-top">
+            <Space wrap size={6}>
+              <strong>{target.definitionName}</strong>
+              <RevisionLabel
+                revisionId={target.revisionId}
+                info={target.revisionInfo}
+                fallbackStatus={target.revisionStatus}
+              />
+            </Space>
+            <Button
+              size="small"
+              type="text"
+              danger
+              onClick={() =>
+                setTargets((prev) =>
+                  prev.filter(
+                    (item) =>
+                      !(
+                        item.definitionId === target.definitionId &&
+                        item.revisionId === target.revisionId
+                      ),
+                  ),
+                )
+              }
+            >
+              {t("remove")}
+            </Button>
+          </div>
+          {missingNote(target)}
+        </div>
+      ))}
+    </Space>
+  );
+
+  function missingNote(target: SelectedTarget) {
+    const missing = missingByTarget.get(`${target.definitionId}:${target.revisionId}`) ?? [];
+    return (
+      missing.length > 0 && (
+        <div className="eval-missing-tools-note" role="note">
+          {t("missingToolsWarning")}
+          {missing
+            .map((item) => t("missingToolAffects", item.toolName, item.affectedCaseCount))
+            .join("、")}
+          {t("missingToolsStartAllowed")}
+        </div>
+      )
+    );
+  }
+
   return (
     <div className="admin-page agent-page-wide workspace-page eval-redesign-page">
       <WorkspacePageHead
-        title={t("startEvaluationRun")}
+        title={t("evrLaunch")}
         parent={{
           label: initialSuiteId ? (suiteDetail?.name ?? t("suiteDetails")) : t("evaluationSuites"),
           onBack,
         }}
-        actions={
-          <Button
-            type="primary"
-            loading={launchMutation.isPending}
-            disabled={
-              !canLaunchEvaluationSuite(suiteDetail) ||
-              targets.length === 0 ||
-              previewQuery.isFetching ||
-              previewQuery.isError ||
-              (repeats > 1 && !preview) ||
-              Boolean(launchedResult)
-            }
-            title={previewQuery.isError ? displayError(previewQuery.error, t) : undefined}
-            onClick={() => launchMutation.mutate()}
-          >
-            {launchedResult ? t("startedOpeningMatrix") : t("startRunTargets", targets.length)}
-          </Button>
-        }
       />
       {launchedResult && (
         <Alert
@@ -390,10 +521,10 @@ function EvaluationLaunchForm({
                   !canLaunchEvaluationSuite(currentSuite(launchedResult.suiteId))
                 )
                   return;
-                onLaunched(launchedResult.suiteId, initialBatchIds(launchedResult.result));
+                onLaunched(launchedResult.suiteId, ...launched(launchedResult.result));
               }}
             >
-              {t("goToResultsMatrix")}
+              {t("evrViewRecords")}
             </Button>
           }
         />
@@ -420,15 +551,67 @@ function EvaluationLaunchForm({
       )}
 
       <div className="eval-launch-grid">
-        <div className="eval-launch-main">
-          <section
-            className="eval-redesign-panel eval-launch-card"
-            aria-label={t("step1SelectSuite")}
-          >
-            <div className="eval-launch-card-head">
-              <strong>{t("step1SelectSuiteNumbered")}</strong>
+        <div className="eval-redesign-panel ev-launch-steps">
+          <section className="ev-launch-step" aria-label={t("evrLaunchVersion")}>
+            <span className="ev-step-no" aria-hidden="true">
+              1
+            </span>
+            <div className="ev-step-body">
+              <strong>{t("evrLaunchVersion")}</strong>
+              {ownDefinitionId ? (
+                <>
+                  <span className="ev-launch-agent">
+                    <AgentAvatar name={ownName} size="sm" /> {ownName}
+                  </span>
+                  <div
+                    className="ev-version-options"
+                    role="radiogroup"
+                    aria-label={t("targetVersion")}
+                  >
+                    {ownRevisions.map((rev) => (
+                      <label key={rev.id} className="ev-version-option">
+                        <input
+                          type="radio"
+                          name="ev-launch-version"
+                          checked={ownTarget?.revisionId === rev.id}
+                          onChange={() => pickOwnRevision(rev)}
+                        />
+                        <VersionBadge
+                          revision={rev.revision}
+                          kind={versionKindFor(
+                            rev,
+                            ownRevisionsQuery.data?.definition?.currentRevisionId,
+                          )}
+                        />
+                      </label>
+                    ))}
+                  </div>
+                  {ownTarget && missingNote(ownTarget)}
+                  {targets.length > (ownTarget ? 1 : 0) &&
+                    targetList(targets.filter((item) => item !== ownTarget))}
+                </>
+              ) : (
+                <>
+                  <Typography.Text type="secondary">
+                    {t("selectedOfMax", targets.length, MAX_LAUNCH_TARGETS)}
+                  </Typography.Text>
+                  {targetPicker}
+                  {targets.length === 0 ? (
+                    <Typography.Text type="secondary">{t("noTargetsYet")}</Typography.Text>
+                  ) : (
+                    targetList(targets)
+                  )}
+                </>
+              )}
             </div>
-            <div className="eval-launch-card-body">
+          </section>
+
+          <section className="ev-launch-step" aria-label={t("evrLaunchSuite")}>
+            <span className="ev-step-no" aria-hidden="true">
+              2
+            </span>
+            <div className="ev-step-body">
+              <strong>{t("evrLaunchSuite")}</strong>
               {suitesQuery.isLoading ? (
                 <Spin />
               ) : (
@@ -440,7 +623,7 @@ function EvaluationLaunchForm({
                   value={suiteId || undefined}
                   options={activeSuites.map((item) => ({
                     value: item.suiteId,
-                    label: t("suiteOptionCases", item.name, item.contentVersion, item.caseCount),
+                    label: t("evrSuiteOption", item.name, item.caseCount),
                   }))}
                   onChange={(value) => {
                     setSuiteId(value ?? "");
@@ -470,124 +653,9 @@ function EvaluationLaunchForm({
             </div>
           </section>
 
-          <section
-            className="eval-redesign-panel eval-launch-card"
-            aria-label={t("step2SelectTargets")}
-          >
-            <div className="eval-launch-card-head">
-              <strong>{t("step2SelectTargetsNumbered", MAX_LAUNCH_TARGETS)}</strong>
-              <Typography.Text type="secondary">
-                {t("selectedOfMax", targets.length, MAX_LAUNCH_TARGETS)}
-              </Typography.Text>
-            </div>
-            <div className="eval-launch-card-body">
-              <div className="eval-target-picker">
-                <Select
-                  aria-label={t("targetAgent")}
-                  placeholder={t("selectAgent")}
-                  showSearch={{ optionFilterProp: "label" }}
-                  virtual={false}
-                  value={pickerDefinitionId || undefined}
-                  options={(definitionsQuery.data?.items ?? [])
-                    .filter(
-                      ({ definition }) =>
-                        definition.status !== "disabled" && definition.status !== "revoked",
-                    )
-                    .map(({ definition, revision }) => ({
-                      value: definition.id,
-                      label: revision?.displayName ?? t("agentNameUnavailable"),
-                    }))}
-                  onChange={(value) => {
-                    setPickerDefinitionId(value ?? "");
-                    setPickerRevisionId("");
-                  }}
-                />
-                <RevisionSelect
-                  ariaLabel={t("targetVersion")}
-                  placeholder={
-                    pickerDefinitionId
-                      ? revisionsQuery.isLoading
-                        ? t("loadingVersions")
-                        : t("selectDraftOrPublished")
-                      : t("selectAgentFirst")
-                  }
-                  disabled={!pickerDefinitionId || revisionsQuery.isLoading}
-                  items={testableRevisions as readonly RevisionSummaryItem[]}
-                  definitionId={pickerDefinitionId}
-                  revisionMap={pickerRevisionMap}
-                  onlineRevisionId={revisionsQuery.data?.definition?.currentRevisionId}
-                  value={pickerRevisionId}
-                  onChange={setPickerRevisionId}
-                />
-                <Button
-                  disabled={
-                    !pickerDefinitionId || !pickerRevisionId || targets.length >= MAX_LAUNCH_TARGETS
-                  }
-                  onClick={addTarget}
-                >
-                  {t("addTarget")}
-                </Button>
-              </div>
-
-              {targets.length === 0 ? (
-                <Typography.Text type="secondary">{t("noTargetsYet")}</Typography.Text>
-              ) : (
-                <Space orientation="vertical" style={{ width: "100%" }} size={8}>
-                  {targets.map((target) => {
-                    const key = `${target.definitionId}:${target.revisionId}`;
-                    const missing = missingByTarget.get(key) ?? [];
-                    return (
-                      <div key={key} className="eval-target-card">
-                        <div className="eval-target-card-top">
-                          <Space wrap size={6}>
-                            <strong>{target.definitionName}</strong>
-                            <RevisionLabel
-                              revisionId={target.revisionId}
-                              info={target.revisionInfo}
-                              fallbackStatus={target.revisionStatus}
-                            />
-                          </Space>
-                          <Button
-                            size="small"
-                            type="text"
-                            danger
-                            onClick={() =>
-                              setTargets((prev) =>
-                                prev.filter(
-                                  (item) =>
-                                    !(
-                                      item.definitionId === target.definitionId &&
-                                      item.revisionId === target.revisionId
-                                    ),
-                                ),
-                              )
-                            }
-                          >
-                            {t("remove")}
-                          </Button>
-                        </div>
-                        {missing.length > 0 && (
-                          <div className="eval-missing-tools-note" role="note">
-                            {t("missingToolsWarning")}
-                            {missing
-                              .map((item) =>
-                                t("missingToolAffects", item.toolName, item.affectedCaseCount),
-                              )
-                              .join("、")}
-                            {t("missingToolsStartAllowed")}
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
-                </Space>
-              )}
-            </div>
-          </section>
-
-          <details className="eval-redesign-panel eval-launch-card">
-            <summary className="eval-launch-card-head">{t("advancedExecution")}</summary>
-            <div className="eval-launch-card-body eval-launch-params">
+          <details className="ev-launch-advanced">
+            <summary>{t("advancedExecution")}</summary>
+            <div className="eval-launch-params">
               <div className="eval-field">
                 <span>{t("maxBatchConcurrencyRange")}</span>
                 <InputNumber
@@ -611,16 +679,24 @@ function EvaluationLaunchForm({
                 />
               </label>
             </div>
+            {ownDefinitionId && (
+              <div className="ev-step-body">
+                <strong>{t("evrMoreTargets", targets.length, MAX_LAUNCH_TARGETS)}</strong>
+                {targetPicker}
+              </div>
+            )}
           </details>
         </div>
 
         <aside
-          className="eval-redesign-panel eval-launch-summary"
+          className="eval-redesign-panel eval-launch-summary ev-launch-summary"
           aria-label={t("preflightAndEstimate")}
         >
-          <Typography.Title level={4} style={{ marginTop: 0 }}>
-            {t("preflightAndEstimate")}
-          </Typography.Title>
+          <span className="ev-muted">{t("evrWillRun")}</span>
+          <p className="ev-big">
+            <strong>{plannedRuns ?? "—"}</strong>
+            <span>{t("evrTimesUnit")}</span>
+          </p>
 
           {previewQuery.isFetching ? (
             <Spin aria-label={t("preflightingBatch")} />
@@ -642,61 +718,82 @@ function EvaluationLaunchForm({
               }
             />
           ) : preview ? (
-            <dl className="eval-summary-dl">
-              <div>
-                <dt>{t("suiteVersion")}</dt>
-                <dd className="eval-mono">v{preview.suiteVersion}</dd>
+            <>
+              <div className="ev-launch-pills">
+                <span className="ev-pill">{t("evrCaseCount", preview.totalCases)}</span>
+                <span className="ev-pill">
+                  {t("evrAgentCount", new Set(targets.map((item) => item.definitionId)).size)}
+                </span>
+                {preview.missingTools.length === 0 ? (
+                  <span className="ev-tag is-passed">
+                    <CheckOutlined aria-hidden="true" /> {t("evrToolsReady")}
+                  </span>
+                ) : (
+                  <span className="ev-pill is-warning">
+                    {t("evrToolsMissing", preview.missingTools.length)}
+                  </span>
+                )}
+                {preview.estimate && (
+                  <span className="ev-pill">
+                    {t("evrAbout", formatUsageCosts(preview.estimate.runUsage, t))}
+                  </span>
+                )}
               </div>
-              <div>
-                <dt>{t("validCaseCount")}</dt>
-                <dd className="eval-mono">{preview.totalCases}</dd>
-              </div>
-              {preview.maxSimulatedReplies !== undefined ? (
-                <>
+              <details>
+                <summary>{t("evrPreflightDetails")}</summary>
+                <dl className="eval-summary-dl">
                   <div>
-                    <dt>{t("evalMultiTurnMaxAgentReplies")}</dt>
-                    <dd className="eval-mono">{preview.totalRuns}</dd>
+                    <dt>{t("validCaseCount")}</dt>
+                    <dd className="eval-mono">{preview.totalCases}</dd>
+                  </div>
+                  {preview.maxSimulatedReplies !== undefined ? (
+                    <>
+                      <div>
+                        <dt>{t("evalMultiTurnMaxAgentReplies")}</dt>
+                        <dd className="eval-mono">{preview.totalRuns}</dd>
+                      </div>
+                      <div>
+                        <dt>{t("evalMultiTurnMaxSimulatedReplies")}</dt>
+                        <dd className="eval-mono">{preview.maxSimulatedReplies}</dd>
+                      </div>
+                    </>
+                  ) : (
+                    <div>
+                      <dt>{t("plannedRuns")}</dt>
+                      <dd className="eval-mono">{preview.totalRuns}</dd>
+                    </div>
+                  )}
+                  <div>
+                    <dt>{t("missingToolsWarningTitle")}</dt>
+                    <dd>{t("itemCount", preview.missingTools.length)}</dd>
                   </div>
                   <div>
-                    <dt>{t("evalMultiTurnMaxSimulatedReplies")}</dt>
-                    <dd className="eval-mono">{preview.maxSimulatedReplies}</dd>
+                    <dt>{t("referenceRunUsageCost")}</dt>
+                    <dd className="eval-mono">
+                      {preview.estimate
+                        ? `${formatUsageTokens(preview.estimate.runUsage, t)} · ${formatUsageCosts(preview.estimate.runUsage, t)}`
+                        : t("noComparableHistory")}
+                    </dd>
                   </div>
-                </>
-              ) : (
-                <div>
-                  <dt>{t("plannedRuns")}</dt>
-                  <dd className="eval-mono">{preview.totalRuns}</dd>
-                </div>
-              )}
-              <div>
-                <dt>{t("missingToolsWarningTitle")}</dt>
-                <dd>{t("itemCount", preview.missingTools.length)}</dd>
-              </div>
-              <div>
-                <dt>{t("referenceRunUsageCost")}</dt>
-                <dd className="eval-mono">
-                  {preview.estimate
-                    ? `${formatUsageTokens(preview.estimate.runUsage, t)} · ${formatUsageCosts(preview.estimate.runUsage, t)}`
-                    : t("noComparableHistory")}
-                </dd>
-              </div>
-              <div>
-                <dt>{t("referenceJudgeUsageCost")}</dt>
-                <dd className="eval-mono">
-                  {preview.estimate
-                    ? `${formatUsageTokens(preview.estimate.reviewUsage, t)} · ${formatUsageCosts(preview.estimate.reviewUsage, t)}`
-                    : t("noComparableHistory")}
-                </dd>
-              </div>
-              <div>
-                <dt>{t("referenceAverageLatency")}</dt>
-                <dd className="eval-mono">
-                  {preview.estimate
-                    ? `${formatLatencyMs(preview.estimate.averageLatencyMs)} (${formatCoverageBadge(preview.estimate.latencyCoverage, t)})`
-                    : "—"}
-                </dd>
-              </div>
-            </dl>
+                  <div>
+                    <dt>{t("referenceJudgeUsageCost")}</dt>
+                    <dd className="eval-mono">
+                      {preview.estimate
+                        ? `${formatUsageTokens(preview.estimate.reviewUsage, t)} · ${formatUsageCosts(preview.estimate.reviewUsage, t)}`
+                        : t("noComparableHistory")}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>{t("referenceAverageLatency")}</dt>
+                    <dd className="eval-mono">
+                      {preview.estimate
+                        ? `${formatLatencyMs(preview.estimate.averageLatencyMs)} (${formatCoverageBadge(preview.estimate.latencyCoverage, t)})`
+                        : "—"}
+                    </dd>
+                  </div>
+                </dl>
+              </details>
+            </>
           ) : (
             <Typography.Text type="secondary">{t("preflightHintAddTarget")}</Typography.Text>
           )}
@@ -713,6 +810,24 @@ function EvaluationLaunchForm({
             conflictVersion === undefined && (
               <Alert type="error" showIcon title={displayError(launchMutation.error, t)} />
             )}
+          <Button
+            type="primary"
+            size="large"
+            block
+            loading={launchMutation.isPending}
+            disabled={
+              !canLaunchEvaluationSuite(suiteDetail) ||
+              targets.length === 0 ||
+              previewQuery.isFetching ||
+              previewQuery.isError ||
+              (repeats > 1 && !preview) ||
+              Boolean(launchedResult)
+            }
+            title={previewQuery.isError ? displayError(previewQuery.error, t) : undefined}
+            onClick={() => launchMutation.mutate()}
+          >
+            {launchedResult ? t("startedOpeningMatrix") : t("evrStart")}
+          </Button>
         </aside>
       </div>
     </div>

@@ -423,6 +423,27 @@ async function setupRoutes(page: Page, locale: "zh-CN" | "en", theme: "light" | 
     if (pathname === `/v1/admin/control/evaluation-suites/${suite.suiteId}/cases`) {
       return data({ contentAccess: true, contentVersion: 8, items: casesItems });
     }
+    if (pathname === "/v1/admin/control/evaluations/batches") {
+      return data({
+        items: batches.map((batch) => ({
+          ...batch,
+          suiteName: suite.name,
+          revision: revision.revision,
+          samples: batches.map(({ batchId, passedCases, totalCases, status }) => ({
+            batchId,
+            passedCases,
+            totalCases,
+            status,
+          })),
+        })),
+      });
+    }
+    const single = batches.find(
+      (batch) =>
+        pathname ===
+        `/v1/admin/control/evaluation-suites/${suite.suiteId}/batches/${batch.batchId}`,
+    );
+    if (single) return data(single);
     if (pathname === `/v1/admin/control/evaluation-suites/${suite.suiteId}/batches`) {
       return data({ items: batches });
     }
@@ -567,6 +588,8 @@ async function maybeShot(page: Page, filename: string, fullPage = true) {
   });
 }
 
+const runPath = `/admin/agent-definitions/${agent.id}?tab=verify&suite=${suite.suiteId}&run=batch_mt_1`;
+
 test.describe("多轮对话评测界面与防溢出验证", () => {
   for (const width of [1280, 1470] as const) {
     test(`中文浅色在 ${width}px 宽下含超长工具名无横向溢出，三个画面与预检完整展示`, async ({
@@ -632,20 +655,16 @@ test.describe("多轮对话评测界面与防溢出验证", () => {
       await maybeShot(page, `1-edit-save-bar-${width}-zh-light.png`, false);
       await page.getByRole("button", { name: "放弃修改" }).click();
 
-      // ③ 结果矩阵：第 1/2/3 次、轮数与停止原因；单轮行不显示多余的「—」。
-      await page.getByRole("tab", { name: "结果矩阵" }).click();
-      const matrixTable = page.locator(".eval-matrix-table");
-      await expect(matrixTable.getByText("第 1 次", { exact: true })).toBeVisible();
-      await expect(matrixTable.getByText("第 3 次", { exact: true })).toBeVisible();
-      await expect(matrixTable.getByText("5 轮 · 办完了")).toBeVisible();
-      await expect(matrixTable.getByText("4 轮 · 办不下去")).toBeVisible();
-      const singleRow = matrixTable.locator("tbody tr").filter({ hasText: "直接办理 · 24 期" });
-      await expect(singleRow.getByText("—", { exact: true })).toHaveCount(0);
+      // ③ 一次评测：连跑几次、轮数与停止原因。
+      await page.goto(runPath);
+      const results = page.locator(".ev-table");
+      await expect(page.locator(".ev-samples button")).toHaveCount(3);
+      await expect(results.getByText("5 轮 · 办完了")).toBeVisible();
       await assertNoHorizontalOverflow(page, width);
-      if (width === 1470) await maybeShot(page, "3-matrix-1470-zh-light.png");
+      if (width === 1470) await maybeShot(page, "3-run-1470-zh-light.png");
 
       // ② 单题结果（通过 & 失败）：完整对话、模型扮演、每轮超长工具名、停止原因；无轨迹时不显示空轨迹段。
-      await matrixTable.getByText("5 轮 · 办完了").click();
+      await results.getByRole("button", { name: "超出月供后改金额" }).click();
       await expect(page.getByText("停止原因：扮演用户的模型认为办完了")).toBeVisible();
       await expect(page.getByText("第 1 次，共 3 次")).toBeVisible();
       await expect(page.getByText("模型扮演").first()).toBeVisible();
@@ -662,7 +681,9 @@ test.describe("多轮对话评测界面与防溢出验证", () => {
       }
 
       await page.locator(".ant-drawer-footer").getByRole("button", { name: "关闭" }).click();
-      await matrixTable.getByText("4 轮 · 办不下去").click();
+      await page.locator(".ev-samples button").nth(2).click();
+      await expect(results.getByText("4 轮 · 办不下去")).toBeVisible();
+      await results.getByRole("button", { name: "超出月供后改金额" }).click();
       await expect(page.getByText("停止原因：扮演用户的模型认为办不下去")).toBeVisible();
       await expect(page.getByText("对方坚持要收入流水才肯继续")).toBeVisible();
       await waitForDrawerSettled(page);
@@ -670,12 +691,13 @@ test.describe("多轮对话评测界面与防溢出验证", () => {
       await page.locator(".ant-drawer-footer").getByRole("button", { name: "关闭" }).click();
 
       // 发起预检：Agent 回复上限与扮演用户次数上限。
-      await page.getByRole("button", { name: "发起运行" }).click();
+      await page.goto(`/admin/evaluations/${suite.suiteId}/launch`);
       await page.getByRole("combobox", { name: "目标 Agent" }).click();
       await page.getByTitle("安禾贷款助手").click();
       await page.getByRole("combobox", { name: "目标版本" }).click();
       await page.getByRole("option", { name: /第 3 版/ }).click();
       await page.getByRole("button", { name: "+ 加入目标" }).click();
+      await page.getByText("预检明细").click();
       await expect(page.getByText("Agent 回复上限")).toBeVisible();
       await expect(page.getByText("扮演用户次数上限")).toBeVisible();
       await assertNoHorizontalOverflow(page, width);
@@ -701,15 +723,14 @@ test.describe("多轮对话评测界面与防溢出验证", () => {
     await assertNoHorizontalOverflow(page, 1280);
     await maybeShot(page, "1-edit-1280-en-dark.png");
 
-    await page.getByRole("tab", { name: "Results Matrix" }).click();
-    const matrixTable = page.locator(".eval-matrix-table");
-    await expect(matrixTable.getByText("Run 1", { exact: true })).toBeVisible();
-    await expect(matrixTable.getByText("5 turns · Completed")).toBeVisible();
-    await expect(matrixTable.getByText("4 turns · Blocked")).toBeVisible();
+    await page.goto(runPath);
+    const results = page.locator(".ev-table");
+    await expect(page.locator(".ev-samples button")).toHaveCount(3);
+    await expect(results.getByText("5 turns · Completed")).toBeVisible();
     await assertNoHorizontalOverflow(page, 1280);
-    await maybeShot(page, "3-matrix-1280-en-dark.png");
+    await maybeShot(page, "3-run-1280-en-dark.png");
 
-    await matrixTable.getByText("5 turns · Completed").click();
+    await results.getByRole("button", { name: "超出月供后改金额" }).click();
     await expect(
       page.getByText("Stop reason: Simulated user marked the goal completed"),
     ).toBeVisible();

@@ -59,7 +59,6 @@ import {
   validateAgentWorkspaceForSave,
 } from "./agent-config-panel.js";
 import {
-  AgentInlineEvaluationPanel,
   AgentPublishModal,
   canPublishAgentRevision,
   findOnlineRevision,
@@ -93,9 +92,9 @@ import {
   AgentAvatar,
   type AgentListItemWithSummary,
   formatRelativeAgentTime,
+  RevisionSelect,
   readAgentListDescription,
   readPendingDraftSummary,
-  RevisionSelect,
   VersionBadge,
   versionKindFor,
 } from "./agent-ui.js";
@@ -103,6 +102,11 @@ import { AgentWorkspaceShellContext } from "./agent-workspace-shell.js";
 import { AgentWorkspaceTopbar, type WorkspaceTabKey } from "./agent-workspace-topbar.js";
 import { AdminApiError, isWriteDiscarded, type SkillAdminApiContract } from "./api.js";
 import type { AgentDefinitionApiContract } from "./control-api.js";
+import {
+  AgentEvaluationTab,
+  type EvaluationView,
+  isEvaluationSubview,
+} from "./evaluation-agent-tab.js";
 import {
   defaultEvaluationRedesignApi,
   type EvaluationRedesignApiContract,
@@ -210,13 +214,6 @@ function RevisionStatus({
   );
 }
 
-type AgentOpenSuiteOptions = {
-  readonly tab?: "runs" | "cases";
-  readonly definitionId?: string;
-  readonly revisionId?: string;
-  readonly batchIds?: readonly string[];
-};
-
 type AgentOpenOptions = {
   readonly tab?: WorkspaceTabKey | undefined;
   readonly action?: "restore" | undefined;
@@ -235,6 +232,8 @@ type AgentDefinitionsPageProps = {
         readonly cliPublication?: { id: string; close(): void } | undefined;
       };
   readonly evaluationRedesignApi?: EvaluationRedesignApiContract | undefined;
+  /** 由路由接管「评测」页签的位置；缺省时就地记在页面状态里。 */
+  readonly evaluationNav?: EvaluationNav | undefined;
   readonly skillApi?: SkillAdminApiContract | undefined;
   readonly onboardingApi?: AgentOnboardingApi | undefined;
   readonly loadPlatformDefaults?:
@@ -261,13 +260,21 @@ type AgentDefinitionsPageProps = {
   readonly playgroundStartRun?: typeof startPlaygroundRun | undefined;
   readonly onOpenApiKeys?: (() => void) | undefined;
   readonly apiExample?: AgentApiExample | undefined;
-  readonly onOpenSuite?: ((suiteId: string, options?: AgentOpenSuiteOptions) => void) | undefined;
-  readonly onOpenEvaluations?: ((definitionId: string, revisionId?: string) => void) | undefined;
+  readonly onOpenSuite?: ((suiteId: string) => void) | undefined;
+  readonly onOpenSuiteRecords?: ((suiteId: string) => void) | undefined;
   readonly onOpenLaunch?:
     | ((suiteId: string, definitionId: string, revisionId?: string) => void)
     | undefined;
   readonly onOpenRun?: ((tenantId: string, runId: string) => void) | undefined;
 };
+
+export interface EvaluationNav {
+  readonly view: EvaluationView;
+  readonly onView: (view: EvaluationView, options?: { readonly replace?: boolean }) => void;
+  /** 从别处跳进来时顶栏返回到原处。 */
+  readonly back?: { readonly label: string; readonly onClick: () => void } | undefined;
+  readonly onOpenAgent: (definitionId: string, view: EvaluationView) => void;
+}
 
 export function AgentDefinitionsPage(props: AgentDefinitionsPageProps) {
   const evaluationRedesignApi = props.evaluationRedesignApi ?? defaultEvaluationRedesignApi;
@@ -305,10 +312,11 @@ function SessionAgentDefinitionsPage({
   onOpenApiKeys,
   apiExample,
   onOpenSuite,
-  onOpenEvaluations,
+  onOpenSuiteRecords,
   onOpenRun,
   session,
   sessionToken,
+  evaluationNav,
 }: AgentDefinitionsPageProps & {
   readonly evaluationRedesignApi: EvaluationRedesignApiContract;
   readonly session: string;
@@ -609,6 +617,7 @@ function SessionAgentDefinitionsPage({
           void query.refetch();
         }}
         evaluationRedesignApi={evaluationRedesignApi}
+        evaluationNav={evaluationNav}
         userAppSettings={userAppSettings}
         onUpdateUserApp={onUpdateUserApp}
         onOpenUserAppSettings={onOpenUserAppSettings}
@@ -622,7 +631,7 @@ function SessionAgentDefinitionsPage({
         onOpenApiKeys={onOpenApiKeys}
         apiExample={apiExample}
         onOpenSuite={onOpenSuite}
-        onOpenEvaluations={onOpenEvaluations}
+        onOpenSuiteRecords={onOpenSuiteRecords}
         onOpenRun={onOpenRun}
       />
     );
@@ -1736,9 +1745,11 @@ function AgentHistory({
   onOpenApiKeys,
   apiExample,
   onOpenSuite,
-  onOpenEvaluations,
+  onOpenSuiteRecords,
   onOpenRun,
+  evaluationNav,
 }: {
+  readonly evaluationNav?: EvaluationNav | undefined;
   readonly api: AgentDefinitionApiContract;
   readonly session: string;
   readonly access: AgentAccess;
@@ -1778,8 +1789,8 @@ function AgentHistory({
   readonly playgroundStartRun?: typeof startPlaygroundRun | undefined;
   readonly onOpenApiKeys?: (() => void) | undefined;
   readonly apiExample?: AgentApiExample | undefined;
-  readonly onOpenSuite?: ((suiteId: string, options?: AgentOpenSuiteOptions) => void) | undefined;
-  readonly onOpenEvaluations?: ((definitionId: string, revisionId?: string) => void) | undefined;
+  readonly onOpenSuite?: ((suiteId: string) => void) | undefined;
+  readonly onOpenSuiteRecords?: ((suiteId: string) => void) | undefined;
   readonly onOpenRun?: ((tenantId: string, runId: string) => void) | undefined;
 }) {
   const { t } = useAdminCopy();
@@ -1859,6 +1870,9 @@ function AgentHistory({
     setDeliverySelectedId(initialRevisionId);
   }
 
+  const [localView, setLocalView] = useState<EvaluationView>({});
+  const evaluationView = evaluationNav?.view ?? localView;
+  const setEvaluationView = evaluationNav?.onView ?? setLocalView;
   const [comparison, setComparison] = useState<string>();
   const [onlyChanged, setOnlyChanged] = useState(true);
   const [expandedDraftGroups, setExpandedDraftGroups] = useState<ReadonlySet<string>>(
@@ -2144,12 +2158,7 @@ function AgentHistory({
   });
 
   const guardedOpenSuite = onOpenSuite
-    ? (suiteId: string, options?: AgentOpenSuiteOptions) =>
-        guardNavigation(() => onOpenSuite(suiteId, options))
-    : undefined;
-  const guardedOpenEvaluations = onOpenEvaluations
-    ? (definitionId: string, revId?: string) =>
-        guardNavigation(() => onOpenEvaluations(definitionId, revId))
+    ? (suiteId: string) => guardNavigation(() => onOpenSuite(suiteId))
     : undefined;
   const guardedOpenRun = onOpenRun
     ? (tenantId: string, runId: string) => guardNavigation(() => onOpenRun(tenantId, runId))
@@ -2665,6 +2674,17 @@ function AgentHistory({
           changeDraftWorkspace({ ...effectiveWorkspace, versionNotes: notes });
         }}
         onBack={() => guardNavigation(onBack)}
+        backOverride={
+          activeTab !== "verify"
+            ? undefined
+            : (evaluationNav?.back ??
+              (isEvaluationSubview(evaluationView)
+                ? {
+                    label: t("evrBackToHistory"),
+                    onClick: () => setEvaluationView(evaluationView.list ?? {}),
+                  }
+                : undefined))
+        }
         onSelectTab={setActiveTab}
         onToggleNarrowChat={setNarrowChatOpen}
         onSelectVersion={selectVersionFromMenu}
@@ -2893,26 +2913,21 @@ function AgentHistory({
         <div className="agent-tab-scroll" role="tabpanel" aria-label={t("tabEval")}>
           <div className="agent-tab-page">
             {canManage ? (
-              <AgentInlineEvaluationPanel
+              <AgentEvaluationTab
                 key={`${session}:${id}`}
                 api={evaluationRedesignApi}
-                session={session}
+                agents={api}
                 definitionId={id}
                 agentName={displayedName}
-                currentRevisionId={onlineRevisionId}
-                initialRevisionId={configRevisionId}
-                latestDraft={isRevoked ? undefined : latestDraft}
                 revisions={items}
-                definitionRevoked={isRevoked}
-                read={readEvaluation}
-                write={(request) => access.write(permissionScope, "evaluation", request)}
-                writeLocked={writeLocked}
-                isScopeCurrent={() => access.isCurrent(permissionScope)}
-                baselineLocked={baselineLocked}
-                baselineLockReason={baselineLockReason}
-                onRequestPublish={requestPublish}
-                onOpenSuite={guardedOpenSuite}
-                onOpenEvaluations={guardedOpenEvaluations}
+                onlineRevisionId={onlineRevisionId}
+                viewingRevisionId={configRevisionId}
+                view={evaluationView}
+                onView={setEvaluationView}
+                onOpenSuite={(suiteId) => guardedOpenSuite?.(suiteId)}
+                onOpenSuiteRecords={(suiteId) => onOpenSuiteRecords?.(suiteId)}
+                onOpenAgent={(next, view) => evaluationNav?.onOpenAgent(next, view)}
+                onPublish={isRevoked ? undefined : requestPublish}
                 onOpenRun={guardedOpenRun}
               />
             ) : (
@@ -3672,16 +3687,14 @@ function AgentHistory({
           writeLocked={baselineLocked || !publishableHistory(publishTarget.revisionId)}
           writeLockReason={baselineLockReason}
           onClose={() => setPublishTarget(undefined)}
-          onOpenSuite={
-            guardedOpenSuite
-              ? (suiteId) =>
-                  guardedOpenSuite(suiteId, {
-                    definitionId: id,
-                    revisionId: publishTarget.revisionId,
-                  })
-              : undefined
-          }
-          onGoToEvaluations={() => setActiveTab("verify")}
+          onOpenEvaluation={(suiteId, run) => {
+            setEvaluationView({ suiteId, run });
+            setActiveTab("verify");
+          }}
+          onGoToEvaluations={() => {
+            setEvaluationView({ launch: true });
+            setActiveTab("verify");
+          }}
           browserBlockedSummary={
             sandboxBrowserStatus?.status === "missing_template" ||
             sandboxBrowserStatus?.status === "unverified"

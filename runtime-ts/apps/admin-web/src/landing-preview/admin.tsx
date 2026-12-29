@@ -11,15 +11,15 @@ import { createRoot } from "react-dom/client";
 import { AgentDefinitionsPage } from "../agent-definitions.js";
 import { applyAdminThemeMode, buildAntdThemeConfig } from "../admin-theme.js";
 import { buildPinnedModelCatalog } from "../model-config-helpers.js";
-import { EvaluationExecutionNotice } from "../agent-evaluations.js";
 import { BrandingSettings } from "../branding-settings.js";
 import { EvaluationCasesPanel } from "../evaluation-cases-panel.js";
-import { EvaluationMatrixPanel } from "../evaluation-matrix-panel.js";
+import { EvaluationComparePage } from "../evaluation-compare-page.js";
 import type { EvaluationRedesignApiContract } from "../evaluation-redesign-api.js";
 import { RunScreeningDetailPage } from "../run-screening-pages.js";
 import {
   agentApi,
   agentId,
+  agentList,
   evaluationApi,
   exampleCases,
   modelName,
@@ -43,45 +43,27 @@ const queryClient = new QueryClient({
 applyAdminThemeMode("light");
 installGuards();
 
-/** 首页要直接看到指令原文和版本列名，打开对应折叠。 */
-function useOpenDetails(selector: string) {
-  useEffect(() => {
-    const open = () => {
-      const all = document.querySelectorAll<HTMLDetailsElement>(selector);
-      for (const details of all) details.open = true;
-      return all.length > 0;
-    };
-    if (open()) return;
-    const observer = new MutationObserver(() => open() && observer.disconnect());
-    observer.observe(document.getElementById("root")!, { childList: true, subtree: true });
-    return () => observer.disconnect();
-  }, [selector]);
-}
 function AgentPane() {
   return (
-    <EvaluationExecutionNotice.Provider
-      value={demoText("离线展示，可查看用例、筛选历史批次并展开结果。")}
-    >
-      <AgentDefinitionsPage
-        api={agentApi}
-        evaluationRedesignApi={evaluationApi}
-        destination={{ kind: "detail", id: agentId }}
-        loadPlatformDefaults={async () => ({
-          modelSummary: modelName,
-          memoryEnabled: overview.activeMemory?.configuration.enabled ?? false,
-        })}
-        loadPinnedModelCatalog={async () => buildPinnedModelCatalog(modelRevisions)}
-        userAppSettings={userAppSettings}
-        playgroundRunApi={playgroundRunApi}
-        playgroundStartRun={noWrite}
-        apiExample={{
-          baseUrl: "https://admin.rideops.example/api",
-          title: demoText("月度复盘"),
-        }}
-        onOpen={() => {}}
-        onBack={() => {}}
-      />
-    </EvaluationExecutionNotice.Provider>
+    <AgentDefinitionsPage
+      api={agentApi}
+      evaluationRedesignApi={evaluationApi}
+      destination={{ kind: "detail", id: agentId }}
+      loadPlatformDefaults={async () => ({
+        modelSummary: modelName,
+        memoryEnabled: overview.activeMemory?.configuration.enabled ?? false,
+      })}
+      loadPinnedModelCatalog={async () => buildPinnedModelCatalog(modelRevisions)}
+      userAppSettings={userAppSettings}
+      playgroundRunApi={playgroundRunApi}
+      playgroundStartRun={noWrite}
+      apiExample={{
+        baseUrl: "https://admin.rideops.example/api",
+        title: demoText("月度复盘"),
+      }}
+      onOpen={() => {}}
+      onBack={() => {}}
+    />
   );
 }
 const redesignApi = {
@@ -94,7 +76,8 @@ const redesignApi = {
   getImportSourceAccess: async () => ({ contentAccess: true }),
 } as unknown as EvaluationRedesignApiContract;
 function EvaluatePane() {
-  useOpenDetails(".eval-column-details");
+  const [openCase, setOpenCase] = useState<{ batchId: string; caseId: string }>();
+  const [batchIds, setBatchIds] = useState<readonly [string, string]>();
   const [suite, setSuite] = useState<EvaluationSuiteDetail>();
   useEffect(() => {
     void redesignApi.getSuite("").then((detail) =>
@@ -104,8 +87,13 @@ function EvaluatePane() {
         permissions: { ...detail.permissions, canWrite: true },
       } as EvaluationSuiteDetail),
     );
+    // 旧版本作基线。
+    void redesignApi.listAgentBatches({ definitionId: agentId }).then(({ items }) => {
+      const [latest, previous] = items;
+      if (latest && previous) setBatchIds([previous.batchId, latest.batchId]);
+    });
   }, []);
-  if (!suite) return null;
+  if (!suite || !batchIds) return null;
   const shared = {
     api: redesignApi,
     session: "preview",
@@ -119,11 +107,16 @@ function EvaluatePane() {
       <h3 className="preview-suite-name">{suite.name}</h3>
       <div className="preview-evaluate">
         <EvaluationCasesPanel {...shared} onSuiteMutated={async () => {}} />
-        <EvaluationMatrixPanel
-          {...shared}
-          agents={agentApi}
-          agentNameById={new Map([[agentId, demoText("运营复盘助理")]])}
-          onOpenLaunch={() => {}}
+        <EvaluationComparePage
+          api={redesignApi}
+          suiteId={suite.suiteId}
+          batchIds={batchIds}
+          onlineRevisionId={agentList.items[0]?.revision?.id}
+          onSwap={() => setBatchIds([batchIds[1], batchIds[0]])}
+          onOpenBatch={() => {}}
+          onOpenSuite={() => {}}
+          openCase={openCase}
+          onOpenCase={setOpenCase}
         />
       </div>
     </>

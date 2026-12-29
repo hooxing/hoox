@@ -116,11 +116,11 @@ async function pick(page: Page, label: string) {
 const pages: ReadonlyArray<readonly [path: string, zh: string, en: string]> = [
   ["agent-definitions", "车辆调度助理", "Fleet dispatch assistant"],
   [`${agent}?tab=config`, "指令", "Instructions"],
-  [`${agent}?tab=verify`, "就地发起评测", "Run evaluation here"],
+  [`${agent}?tab=verify`, "全部评测集", "All suites"],
   [`${agent}?tab=delivery`, "API 接入", "API access"],
   ["evaluations", "共享单车复盘报告核验", "Bike-share review checks"],
   ["evaluations/report-checks", "注册用户对增量的贡献", "Growth from registered riders"],
-  ["evaluations/report-checks/cases", "编辑断言", "Edit assertions"],
+  ["evaluations/report-checks/records", "跑过", "Runs"],
   ["evaluations/screening", "城市运营部", "City operations"],
   ["evaluations/screening/city-operations/screening-week-49", "问题分类分布", "Category breakdown"],
   ["runs", "还车", "returning a bike"],
@@ -265,11 +265,11 @@ const writes: readonly Write[] = [
     },
   },
   {
-    name: "页内发起评测",
-    path: `${agent}?tab=verify`,
+    name: "Agent 页内发起评测",
+    path: `${agent}?tab=verify&suite=report-checks&launch=1`,
     prepare: async (page, say) => {
-      await expect(page.locator(".agent-eval-preview-dl")).toBeVisible();
-      return button(page, say("发起评测", "Start evaluation"));
+      await expect(page.locator(".ev-launch-pills")).toBeVisible();
+      return page.getByRole("button", { name: say("开始运行", "Start") });
     },
   },
   {
@@ -280,8 +280,8 @@ const writes: readonly Write[] = [
       await pick(page, say("目标版本", "Target version"));
       await button(page, say("+ 加入目标", "+ Add target")).click();
       // 只跑一次时发起按钮不等预检，预检结果出来后页面才不再变化。
-      await expect(page.locator(".eval-summary-dl")).toBeVisible();
-      return page.getByRole("button", { name: say("发起评测运行", "Start evaluation run") });
+      await expect(page.locator(".ev-launch-pills")).toBeVisible();
+      return page.getByRole("button", { name: say("开始运行", "Start") });
     },
   },
   {
@@ -291,13 +291,13 @@ const writes: readonly Write[] = [
       await pick(page, say("目标 Agent", "Target agent"));
       await pick(page, say("目标版本", "Target version"));
       await button(page, say("+ 加入目标", "+ Add target")).click();
-      await page.getByText(say("高级执行参数", "Advanced execution settings")).click();
+      await page.getByText(say("高级设置", "Advanced settings")).click();
       await page
         .getByRole("spinbutton", { name: say("每题运行次数", "Runs per test case") })
         .fill("3");
       // 预检按次数算出总运行数后才能发起。
-      await expect(page.locator("dd.eval-mono").filter({ hasText: /^9$/u })).toBeVisible();
-      return page.getByRole("button", { name: say("发起评测运行", "Start evaluation run") });
+      await expect(page.locator(".ev-launch-summary .ev-big strong")).toHaveText("9");
+      return page.getByRole("button", { name: say("开始运行", "Start") });
     },
   },
   {
@@ -437,11 +437,13 @@ test("版本原因与重复采样使用示例数据", async ({ page }) => {
   const content = page.locator(".platform-content");
   await expect(content).toContainText("发布原因：月度对照图和 Word 交付通过复核");
 
-  await page.goto(`${base}/evaluations/report-checks?lang=zh-CN`);
-  await expect(content).toContainText("采样 · 通过 1 · 失败 2");
-  await page.getByText("历史批次 (4)").click();
-  await button(page, "比较重复采样").click();
-  await expect(content.getByText("采样 · 通过 3").first()).toBeVisible();
+  // 上一版每题跑了 3 次：记录里逐次列出，点进一次能切到另外两次。
+  await page.goto(`${base}/${agent}?tab=verify&lang=zh-CN`);
+  await expect(content.getByTitle("连跑", { exact: true })).toHaveCount(3);
+  await content.locator(".ev-row-main").filter({ hasText: "1/3" }).click();
+  await expect(content.locator(".ev-samples button")).toHaveCount(3);
+  await content.getByRole("button", { name: /第 3 次/u }).click();
+  await expect(content.locator(".ev-big")).toContainText("3");
   await expectIsolated(page);
   expect(observed).toEqual({ requests: [], errors: [] });
 });
@@ -491,37 +493,22 @@ test("手机尺寸下示例后台不横向溢出", async ({ page }) => {
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });
 
-for (const [lang, tab] of [
-  ["zh-CN", "评测"],
-  ["en", "Evaluations"],
+for (const [lang, tab, compare] of [
+  ["zh-CN", "评测", "对比"],
+  ["en", "Evaluations", "Compare"],
 ] as const) {
-  test(`手机尺寸下 Agent 验证页与版本筛选条不超出屏幕（${lang}）`, async ({ page }) => {
+  test(`手机尺寸下 Agent 评测记录与对比不超出屏幕（${lang}）`, async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(`${base}/${agent}?lang=${lang}`);
     await page.getByRole("tab", { name: tab }).click();
-    const filter = page.locator(".agent-eval-rev-filter");
-    await expect(filter).toBeVisible();
-    await expect(page.locator(".agent-eval-batch-card").first()).toBeVisible();
-    const box = await filter.boundingBox();
-    expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(390);
-    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
-      390,
-    );
-  });
-}
-
-for (const lang of ["zh-CN", "en"] as const) {
-  test(`手机尺寸下评测矩阵的批次与基线下拉框不超出卡片（${lang}）`, async ({ page }) => {
-    await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto(`${base}/evaluations/report-checks?lang=${lang}`);
-    const selects = page.locator(".eval-redesign-toolbar .eval-inline-control .ant-select");
-    await expect(selects).toHaveCount(2);
-    const card = await page.locator(".eval-redesign-toolbar").boundingBox();
-    for (const select of await selects.all()) {
-      const box = await select.boundingBox();
-      expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(
-        (card?.x ?? 0) + (card?.width ?? 0) + 1,
-      );
-    }
+    const rows = page.locator(".ev-row");
+    await expect(rows.first()).toBeVisible();
+    const fits = () => page.evaluate(() => document.documentElement.scrollWidth);
+    expect(await fits()).toBeLessThanOrEqual(390);
+    await rows.nth(0).getByRole("checkbox").check();
+    await rows.nth(1).getByRole("checkbox").check();
+    await page.getByRole("button", { name: compare, exact: true }).click();
+    await expect(page.locator(".ev-compare-card")).toHaveCount(2);
+    expect(await fits()).toBeLessThanOrEqual(390);
   });
 }

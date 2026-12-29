@@ -1,5 +1,6 @@
-import type { RunScreeningCategory, RunScreeningDetail } from "@hoox/protocol";
 import { csvName, deliver, docxName, input, summary } from "@hoox/landing-demo/story";
+import type { RunScreeningCategory, RunScreeningDetail } from "@hoox/protocol";
+import { projectTrajectory } from "@hoox/trajectory";
 import { modelName } from "../../landing-preview/admin-data.js";
 import { tr } from "../text.js";
 import { agentId, agentNames, currentRevision } from "./agents.js";
@@ -214,23 +215,44 @@ export function listRuns(filters: Record<string, unknown>) {
   return { items, contentAccess: true, qualityCoverage: { judged: stories.length, unjudged: 0 } };
 }
 
+type ObservedEvents = Parameters<typeof projectTrajectory>[0];
+type Payload = Extract<ObservedEvents[number]["event"], { kind: "agent_event" }>["payload"];
+
+/** 与服务端时间线同一套投影，示例里也带状态流转和 Agent 启停。 */
+function runEvents(story: Story) {
+  const agent = (payload: Payload) => ({ kind: "agent_event" as const, payload });
+  const state = (status: "running" | "succeeded" | "failed", stage: string) => ({
+    kind: "attempt_state_changed" as const,
+    payload: { status, stage },
+  });
+  const call = { callId: "call-1", name: story.tool };
+  const failed = Boolean(story.issue);
+  const bodies = [
+    state("running", "model_execution_started"),
+    agent({ type: "agent.started" }),
+    agent({ type: "tool.started", ...call }),
+    agent({
+      type: "tool.completed",
+      ...call,
+      isError: failed,
+      ...(failed ? { failure: { code: "TOOL_FAILED", message: story.toolResult } } : {}),
+    }),
+    agent({ type: "message.delta", delta: story.answer }),
+    agent({ type: "message.completed", stopReason: "stop" }),
+    agent({ type: "agent.settled" }),
+    state(story.status === "failed" ? "failed" : "succeeded", "finished"),
+  ];
+  return bodies.map((body, index) => ({
+    event: { schemaVersion: 1, sequence: index + 1, ...body } as ObservedEvents[number]["event"],
+    observedAt: seconds(story.at, index * 2),
+  }));
+}
+
 export function runDetail(runId: string) {
   const story = stories.find((item) => item.id === runId);
   if (!story) return undefined;
   const run = summaryOf(story);
-  const record = (sequence: number, kind: string, text: string, offset: number) => ({
-    id: `${story.id}-${sequence}`,
-    sequence,
-    endSequence: sequence,
-    kind,
-    event: kind === "tool" ? story.tool : kind,
-    summary: text,
-    status: kind === "tool" && story.issue ? "failed" : "completed",
-    startedAt: seconds(story.at, offset),
-    completedAt: seconds(story.at, offset + 4),
-    durationMs: 4_000,
-    detail: kind === "tool" ? { name: story.tool, result: text } : { text },
-  });
+  const timeline = projectTrajectory(runEvents(story));
   return {
     auditId: "audit-sample",
     contentAccess: true,
@@ -248,22 +270,7 @@ export function runDetail(runId: string) {
       ],
       feedback: [],
     },
-    timeline: {
-      records: [
-        record(1, "user", story.question, 0),
-        record(2, "tool", story.toolResult, 3),
-        record(3, "assistant", story.answer, 9),
-      ],
-      stats: {
-        eventCount: 3,
-        recordCount: 3,
-        modelSteps: 2,
-        toolCalls: 1,
-        failedToolCalls: run.failedToolCalls,
-        errors: run.errorCount,
-        durationMs: run.durationMs,
-      },
-    },
+    timeline,
   };
 }
 

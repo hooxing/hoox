@@ -91,6 +91,7 @@ export function RunTrace({
   tenantId,
   runId,
   onBack,
+  backLabel,
   onOpenAgent,
   onOpenSuite,
   onOpenSandboxes,
@@ -104,6 +105,7 @@ export function RunTrace({
   readonly tenantId: string;
   readonly runId: string;
   readonly onBack?: () => void;
+  readonly backLabel?: string | undefined;
   readonly onOpenAgent?: ((definitionId: string, revisionId?: string) => void) | undefined;
   readonly onOpenSuite?: ((suiteId: string) => void) | undefined;
   readonly onOpenSandboxes?: (() => void) | undefined;
@@ -528,7 +530,7 @@ export function RunTrace({
       <header className="trace-head">
         {!embedded && onBack && (
           <Button type="text" size="small" icon={<LeftOutlined />} onClick={onBack}>
-            {t("navRuns")}
+            {backLabel ?? t("navRuns")}
           </Button>
         )}
         {!embedded && (

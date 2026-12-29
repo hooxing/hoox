@@ -311,13 +311,6 @@
 
 /* 轨迹调试器：水平不折行工具栏、明确展开箭头、错误行高亮 */
 
-@media (max-width: 1040px) {
-  .agent-eval-launch-grid,
-  .agent-eval-form-row {
-    grid-template-columns: 1fr;
-  }
-}
-
 .run-explorer {
   min-width: 0;
 }

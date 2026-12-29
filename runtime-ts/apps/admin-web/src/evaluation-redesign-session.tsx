@@ -1,7 +1,6 @@
 import type {
   EvaluationBatchCase,
   EvaluationBatchSummary,
-  EvaluationMatrix,
   EvaluationRedesignAssertion,
   EvaluationSuiteDetail,
 } from "@hoox/protocol";
@@ -356,12 +355,6 @@ export function formatPassRate(rate: number | null): string {
   return rate === null ? "—" : `${(rate * 100).toFixed(1)}%`;
 }
 
-export function formatPassRateDelta(delta: number, t: AdminTranslate): string {
-  const points = delta * 100;
-  const value = Math.abs(points) < 0.05 ? "0.0" : `${points > 0 ? "+" : ""}${points.toFixed(1)}`;
-  return t("evaluationPercentagePoints", value);
-}
-
 export function formatLatencyMs(ms: number | null): string {
   if (ms === null) return "—";
   if (ms < 1000) return `${Math.round(ms)}ms`;
@@ -449,17 +442,6 @@ export const outcomeLabels = (
   unknown: t("evaluationOutcomeUnknown"),
   cancelled: t("canceled"),
   not_in_batch: t("notIncluded"),
-});
-
-export const changeReasonLabels = (
-  t: AdminTranslate = zh,
-): Readonly<
-  Partial<
-    Record<NonNullable<EvaluationMatrix["rows"][number]["cells"][number]["changeReason"]>, string>
-  >
-> => ({
-  passed_to_unknown: t("evaluationPassedToUnknown"),
-  coverage_change: t("coverageChange"),
 });
 
 export const assertionKindLabels = (

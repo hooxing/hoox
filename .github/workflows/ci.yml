@@ -605,71 +605,61 @@ jobs:
         # 独立分片执行：它会在同一数据库中大量迁移与改写 Schema，与基础套件完全隔离。
         run: node scripts/integration-suites.mjs run postgres-core-remaining
 
+  browser-web-1:
+    name: 用户端浏览器测试（1/2）
+    needs: [path-gates]
+    if: needs.path-gates.outputs.browser == 'true'
+    uses: ./.github/workflows/ci-browser-shard.yml
+    with:
+      suite: web
+      shard: 1
+
+  browser-web-2:
+    name: 用户端浏览器测试（2/2）
+    needs: [path-gates]
+    if: needs.path-gates.outputs.browser == 'true'
+    uses: ./.github/workflows/ci-browser-shard.yml
+    with:
+      suite: web
+      shard: 2
+
+  browser-admin-1:
+    name: 管理后台浏览器测试（1/2）
+    needs: [path-gates]
+    if: needs.path-gates.outputs.browser == 'true'
+    uses: ./.github/workflows/ci-browser-shard.yml
+    with:
+      suite: admin-web
+      shard: 1
+
+  browser-admin-2:
+    name: 管理后台浏览器测试（2/2）
+    needs: [path-gates]
+    if: needs.path-gates.outputs.browser == 'true'
+    uses: ./.github/workflows/ci-browser-shard.yml
+    with:
+      suite: admin-web
+      shard: 2
+
   browser-file-preview:
     name: Chromium 文件预览浏览器测试
-    needs: [path-gates]
-    if: ${{ needs.path-gates.outputs.browser == 'true' }}
+    needs: [path-gates, browser-web-1, browser-web-2, browser-admin-1, browser-admin-2]
+    if: ${{ always() && (needs.path-gates.result != 'success' || needs.path-gates.outputs.browser != 'false') }}
     runs-on: ubuntu-latest
-    container:
-      image: mcr.microsoft.com/playwright:v1.63.0-noble@sha256:eff16c30e6f3f4af0a03fa4b706120d5e9b0891c344a27d64559aff5900a4a27
-    timeout-minutes: 20
+    timeout-minutes: 5
     steps:
-      - name: 检出代码
-        # actions/checkout v4.2.2
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-
-      - name: 安装 pnpm
-        # pnpm/action-setup v4.1.0
-        uses: pnpm/action-setup@7088e561eb65bb68695d245aa206f005ef30921d
-        with:
-          run_install: false
-
-      - name: 安装 Node.js
-        # actions/setup-node v4.4.0
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-        with:
-          node-version-file: .node-version
-          cache: pnpm
-
-      - name: 冻结安装依赖
-        run: pnpm install --frozen-lockfile
-
-      - name: 构建浏览器测试依赖
-        # 单次拓扑构建被 Web / Admin Web 直接依赖的工作区包，避免重复编译共享包。
-        run: pnpm --filter "@hoox/web^..." --filter "@hoox/admin-web^..." build
-
-      - name: 运行文件预览与用户端浏览器用例
-        # 配置禁止复用已有 Vite 进程，测试始终验证本次构建启动的 Web 服务。
+      - name: 确认全部浏览器分片成功
         env:
-          # 容器以 root 运行，默认的 HOME 属于其他用户，Firefox 会拒绝启动。
-          HOME: /root
-        run: xvfb-run --auto-servernum --server-args="-screen 0 1600x1200x24" pnpm test:web:file-preview
-
-      - name: 上传用户端中英文截图
-        if: ${{ github.event_name == 'pull_request' }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: user-workspace-screenshots
-          path: |
-            .tmp/file-preview-results/**/ui-en-*.png
-            .tmp/file-preview-results/**/ui-zh-*.png
-          include-hidden-files: true
-
-      - name: 运行管理后台浏览器用例
-        run: pnpm test:admin-web:browser
-
-      - name: 上传管理后台截图
-        if: ${{ github.event_name == 'pull_request' }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: admin-screenshots
-          path: |
-            .tmp/admin-web-browser-results/**/admin-en-*.png
-            .tmp/admin-web-browser-results/**/admin-zh-CN-*.png
-          include-hidden-files: true
-
-      - name: 输出失败用例的页面快照（仅文本）
-        if: ${{ failure() }}
-        # error-context.md 只包含 Playwright 记录的可访问性快照与错误，便于定位渲染状态；不输出截图或 trace。
+          PATH_GATES_RESULT: ${{ needs.path-gates.result }}
+          BROWSER_SHOULD_RUN: ${{ needs.path-gates.outputs.browser }}
+          WEB_1_RESULT: ${{ needs.browser-web-1.result }}
+          WEB_2_RESULT: ${{ needs.browser-web-2.result }}
+          ADMIN_1_RESULT: ${{ needs.browser-admin-1.result }}
+          ADMIN_2_RESULT: ${{ needs.browser-admin-2.result }}
         run: |
-          find .tmp/file-preview-results .tmp/admin-web-browser-results -name error-context.md -print -exec head -c 4000 {} \; 2>/dev/null || true
+          test "$PATH_GATES_RESULT" = success
+          test "$BROWSER_SHOULD_RUN" = true
+          test "$WEB_1_RESULT" = success
+          test "$WEB_2_RESULT" = success
+          test "$ADMIN_1_RESULT" = success
+          test "$ADMIN_2_RESULT" = success

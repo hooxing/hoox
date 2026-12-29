@@ -101,6 +101,43 @@ describe("main 合并提交的 PR 检查证明", () => {
       });
     },
   );
+  it.each(["success", "skipped", "missing", "failure", "cancelled"])(
+    "浏览器汇总已通过但分片状态为 %s 时核对复用结果",
+    async (conclusion) => {
+      const d = data();
+      const names = [
+        "用户端浏览器测试（1/2）",
+        "用户端浏览器测试（2/2）",
+        "管理后台浏览器测试（1/2）",
+        "管理后台浏览器测试（2/2）",
+      ];
+      const jobs = [
+        ...d.jobs,
+        { name: "Chromium 文件预览浏览器测试", status: "completed", conclusion: "success" },
+        ...names.flatMap((name, i) => {
+          const result = i === 0 ? conclusion : "success";
+          if (result === "missing") return [];
+          return [
+            {
+              name: result === "skipped" ? name : `${name} / 运行 Playwright`,
+              status: "completed",
+              conclusion: result,
+            },
+          ];
+        }),
+      ];
+      d.responses["actions/runs/91/attempts/1/jobs?per_page=100"] = {
+        jobs,
+        total_count: jobs.length,
+      };
+      const proof = await mainPushProof(env, d.get);
+      if (conclusion === "failure" || conclusion === "cancelled") {
+        expect(proof).toBeUndefined();
+      } else {
+        expect(proof?.missing).toEqual({ quickstart: false, browser: conclusion !== "success" });
+      }
+    },
+  );
   const invalid: Array<[string, (d: ReturnType<typeof data>) => void]> = [
     [
       "代码树不同",

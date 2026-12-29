@@ -94,6 +94,7 @@ const QUICKSTART_EXTRA_FILES = new Set([
 ]);
 
 const BROWSER_EXTRA_FILES = new Set([
+  ".github/workflows/ci-browser-shard.yml",
   "playwright.admin-web.config.ts",
   "playwright.file-preview.config.ts",
 ]);

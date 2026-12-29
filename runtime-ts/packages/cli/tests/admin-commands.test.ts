@@ -30,6 +30,78 @@ describe("hoox 管理工作流", () => {
     expect(stderr).toHaveBeenCalledWith(expect.stringContaining("已按后台权限审计"));
   });
 
+  it.each([true, false])("只在可读取正文时提取试跑最终回复（%s）", async (contentAccess) => {
+    const reply = (text: string, stopReason?: string) => ({
+      kind: "assistant",
+      event: "message",
+      detail: { text, stopReason },
+    });
+    const records = [
+      reply("旧回复", "stop"),
+      reply("调用工具之前的说明", "toolUse"),
+      reply("最终回复", "stop"),
+      reply("长度受限的输出", "length"),
+      reply("尚未完成的输出"),
+    ];
+    const data = { run: { status: "succeeded" }, contentAccess, timeline: { records } };
+    const fetcher = vi.fn<typeof fetch>(async () => envelope(data));
+    const stdout = vi.fn();
+    expect(
+      await runCli(["playground", "status", "tenant_example", "run_example", "--wait", "--json"], {
+        env,
+        fetcher,
+        stdout,
+      }),
+    ).toBe(0);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(stdout.mock.calls[0]?.[0]).data).toEqual({
+      ...data,
+      finalReply: contentAccess ? "最终回复" : null,
+    });
+  });
+
+  it.each(["zh", "en"])("试跑帮助列出 mock 键和示例（%s）", async (lang) => {
+    const stdout = vi.fn();
+    expect(
+      await runCli(["playground", "start", "--help"], {
+        env: { ...env, HOOX_LANG: lang },
+        stdout,
+      }),
+    ).toBe(0);
+    const usage = stdout.mock.calls[0]?.[0];
+    expect(usage).toContain('"mocks"');
+    expect(usage).toContain('"lookup_order"');
+    expect(usage).toContain("toolVersionId");
+    expect(usage).toContain("modelToolName");
+  });
+
+  it.each([["create"], ["save", "agent_example"]])(
+    "显示 agent %s 的 Schema 拒绝原因",
+    async (...args) => {
+      const message = "content.tools.clientTools[0].inputSchema 不支持 minLength。";
+      const fetcher = vi.fn<typeof fetch>(async () =>
+        Response.json(
+          {
+            version: "v1",
+            requestId: "req_schema",
+            error: { code: "BAD_REQUEST", message },
+          },
+          { status: 400 },
+        ),
+      );
+      const stdout = vi.fn();
+      expect(
+        await runCli(["agent", ...args, "--input", "agent.json", "--json"], {
+          env,
+          fetcher,
+          stdout,
+          readFile: async () => "{}",
+        }),
+      ).toBe(2);
+      expect(JSON.parse(stdout.mock.calls[0]?.[0]).error.message).toBe(message);
+    },
+  );
+
   it("读取单个评测集时原样给出评审设置", async () => {
     const reviewer = {
       model: { mode: "pinned", providerKey: "provider_example", modelId: "judge-example" },

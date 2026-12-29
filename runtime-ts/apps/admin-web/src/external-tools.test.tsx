@@ -98,6 +98,7 @@ describe("后台外部工具", () => {
       expectedGeneration: 0,
       settings: { endpoint: draft.endpoint },
     });
+    expect(root.textContent).not.toContain("未配置凭据");
     await click("写入凭据");
     const placeholder = "example-placeholder-only";
     fill("新凭据", placeholder);

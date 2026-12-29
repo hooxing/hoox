@@ -24,6 +24,7 @@
     "test": "vitest run --root ../../.. runtime-ts/packages/cli/tests"
   },
   "dependencies": {
+    "@hoox/domain": "workspace:*",
     "@hoox/protocol": "workspace:*",
     "@hoox/process-runtime": "workspace:*",
     "@hoox/sdk": "workspace:*",

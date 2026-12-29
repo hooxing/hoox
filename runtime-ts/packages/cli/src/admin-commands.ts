@@ -22,7 +22,7 @@ import { missingGrants } from "./grants.js";
 import { messages } from "./i18n/index.js";
 import type { Messages } from "./i18n/zh.js";
 import { hideEmails, type IdentityShape } from "./identity.js";
-import { gradeEvaluationBatch, type GraderContext } from "./local-grader.js";
+import { type GraderContext, gradeEvaluationBatch } from "./local-grader.js";
 import { addCases, skillDirectoryFiles } from "./local-inputs.js";
 import { draftRunCases, importRunCases } from "./run-cases.js";
 import { collectTrace, type TraceSource } from "./trace.js";
@@ -712,6 +712,8 @@ async function runAdminOperation(
           ...screeningHint(options.command.operation, data),
           ...emptyResultHint(options.command.operation, data, body),
         };
+        if (options.commandName === "playground status")
+          data.finalReply = playgroundFinalReply(data);
         const hidden = hiddenEmails(options, data);
         if (hidden) hints.hint = hints.hint ? `${hints.hint} ${hidden}` : hidden;
         return {
@@ -857,7 +859,9 @@ async function runAdminOperation(
           : // HTTP_404 是没有错误信封的响应，多半是接口不存在，不能说成对象找不到。
             details.status === 404 && details.code !== "HTTP_404"
             ? notFoundMessage(options.commandName, options.command)
-            : error.message;
+            : "serverMessage" in error && typeof error.serverMessage === "string"
+              ? error.serverMessage
+              : error.message;
     throw new CliError(kind, details.code, message, details.fields, {
       retryable: details.retryable,
       ...(details.requestId === undefined ? {} : { requestId: details.requestId }),
@@ -865,6 +869,24 @@ async function runAdminOperation(
       nextOperation,
     });
   }
+}
+
+function playgroundFinalReply(data: Record<string, unknown>): string | null {
+  if (data.contentAccess !== true || data.timeline === undefined) return null;
+  const records = record(data.timeline).records;
+  if (!Array.isArray(records)) return null;
+  const lastReply = records.findLast((entry: unknown) => {
+    const item = record(entry);
+    return (
+      item.kind === "assistant" &&
+      item.event === "message" &&
+      item.detail !== undefined &&
+      record(item.detail).stopReason === "stop"
+    );
+  });
+  if (!lastReply) return null;
+  const text = record(lastReply.detail).text;
+  return typeof text === "string" && text.length > 0 ? text : null;
 }
 
 /** 请求内容里可能引用到的对象。 */

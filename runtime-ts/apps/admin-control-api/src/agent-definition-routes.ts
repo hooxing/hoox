@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { EvaluationRedesignError } from "@hoox/admin-control";
-import { validateAgentRevisionContent } from "@hoox/domain";
+import { AgentClientToolSchemaError, validateAgentRevisionContent } from "@hoox/domain";
 import {
   AgentDefinitionAccessError,
   type AgentDefinitionAdminRepositoryPort,
@@ -286,13 +286,19 @@ export function registerAgentDefinitionRoutes(
         operatorInstructions: source.operatorInstructions,
         ...(source.harnessPrompt === undefined ? {} : { harnessPrompt: source.harnessPrompt }),
       };
-    } catch {
+    } catch (error) {
       const validationErrors = [
-        {
-          path: "/revision/content",
-          code: "INVALID_VALUE",
-          message: "Agent Revision 内容不符合领域约束",
-        },
+        error instanceof AgentClientToolSchemaError
+          ? {
+              path: `/revision/content/tools/clientTools/${error.index}/inputSchema`,
+              code: error.schemaError ? "UNSUPPORTED_SCHEMA_KEYWORD" : "INVALID_VALUE",
+              message: error.schemaError?.hint ?? "必须使用受支持的封闭对象 Schema。",
+            }
+          : {
+              path: "/revision/content",
+              code: "INVALID_VALUE",
+              message: "Agent Revision 内容不符合领域约束",
+            },
       ];
       if (request.body.dryRun) return success(request, { valid: false, errors: validationErrors });
       throw new AgentConfigurationError(validationErrors);

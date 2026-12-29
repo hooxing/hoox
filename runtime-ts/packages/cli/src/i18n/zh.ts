@@ -1,3 +1,4 @@
+import { externalToolSchemaKeywords } from "@hoox/domain";
 import { type FieldWording, zhFieldWording } from "@hoox/protocol";
 import { zhDocs } from "./zh-docs.js";
 
@@ -165,6 +166,8 @@ export const zh = {
     YAML_COMPLEXITY_LIMIT: "YAML 结构超过复杂度限制",
     DOCUMENT_TOO_LARGE: "配置文件超过允许大小",
   },
+  unsupportedSchemaKeyword: (keyword: string | undefined) =>
+    `${keyword ? `不支持 ${keyword}` : "包含不受支持的关键字"}。支持的关键字为 ${externalToolSchemaKeywords.join("、")}。`,
   fieldRejected: "字段值未通过校验",
   otherFieldsRejected: "另有字段未通过校验",
   /** 文本输出里代替整份配置的路径名；--json 里的 path 不随语言变化。 */

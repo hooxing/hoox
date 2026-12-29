@@ -1,3 +1,4 @@
+import { ExternalToolSchemaKeywordError } from "@hoox/domain";
 import { CliError, type FieldError } from "./errors.js";
 import {
   diagnoseEntryRejection,
@@ -72,6 +73,22 @@ export function fieldErrors(value: unknown): FieldError[] {
     }
     if (!knownAgentConfigurationPath(path)) {
       hiddenField = true;
+      continue;
+    }
+    if (
+      error.code === "UNSUPPORTED_SCHEMA_KEYWORD" &&
+      /^\/revision\/content\/tools\/clientTools\/\d+\/inputSchema$/u.test(path)
+    ) {
+      const rejected =
+        typeof error.message === "string"
+          ? /^不支持 ([\w$]+)。/u.exec(error.message)?.[1]
+          : undefined;
+      const { keyword } = new ExternalToolSchemaKeywordError(rejected ?? "");
+      result.push({
+        path,
+        code: error.code,
+        message: messages().unsupportedSchemaKeyword(keyword),
+      });
       continue;
     }
     const code = error.code.slice(0, 64);

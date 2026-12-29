@@ -243,6 +243,42 @@ describe("hoox 命令行", () => {
     });
   });
 
+  it.each(["validate", "push"])(
+    "%s 显示 YAML 客户端工具不支持的 Schema 关键字",
+    async (command) => {
+      const context = fixture();
+      const path = "/revision/content/tools/clientTools/0/inputSchema";
+      const code = "UNSUPPORTED_SCHEMA_KEYWORD";
+      const errors = [
+        { path, code, message: "不支持 minLength。支持的关键字为 type。" },
+        { path, code, message: "不支持 privateValue。" },
+      ];
+      const remote = command === "validate";
+      context.fetcher.mockResolvedValue(
+        remote
+          ? envelope({ valid: false, errors })
+          : Response.json({ validationErrors: errors }, { status: 400 }),
+      );
+      const args = [command, "agent.yaml", "--json", ...(remote ? ["--remote"] : [])];
+      expect(await context.run(args)).toBe(2);
+      expect(context.result()).toMatchObject({
+        error: {
+          errors: [
+            {
+              path,
+              code,
+              message: expect.stringContaining(
+                "不支持 minLength。支持的关键字为 type、description",
+              ),
+            },
+            { path, code, message: expect.stringContaining("包含不受支持的关键字") },
+          ],
+        },
+      });
+      expect(context.output.join("")).not.toContain("privateValue");
+    },
+  );
+
   it("push 新建草稿输出两个 ID，网络异常和 503 重试复用幂等键与请求字节", async () => {
     const context = fixture();
     context.fetcher

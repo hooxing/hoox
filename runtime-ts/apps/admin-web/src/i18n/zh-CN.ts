@@ -1815,7 +1815,6 @@ export const zhCN = {
   mcpDrafts: "MCP 草稿",
   noMcpServers: "尚未接入 MCP 服务",
   credentialConfigured: "凭据已配置",
-  credentialNotConfigured: "未配置凭据",
   manageDraft: "管理草稿",
   publishedBatches: "发布批次",
   noPublishedToolVersions: "暂无已发布的工具版本。",

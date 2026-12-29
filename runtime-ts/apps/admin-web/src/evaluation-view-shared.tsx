@@ -3,6 +3,8 @@ import type { EvaluationMatrix } from "@hoox/protocol";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Alert } from "antd";
+import type { SampleGroupOrder } from "./evaluation-multiturn.js";
+import type { RevisionLabelEntry } from "./evaluation-revision-labels.js";
 import { useAdminCopy } from "./i18n/copy.js";
 import type { EvaluationRedesignApiContract } from "./evaluation-redesign-api.js";
 import {
@@ -168,6 +170,8 @@ export function CaseDrawer({
   caseId,
   column,
   agentName,
+  revisionInfo,
+  repeatInfo,
   hadContentAccess,
   onSelect,
   onClose,
@@ -183,6 +187,8 @@ export function CaseDrawer({
   readonly caseId: string;
   readonly column: EvaluationMatrix["columns"][number] | undefined;
   readonly agentName: string | undefined;
+  readonly revisionInfo: RevisionLabelEntry | undefined;
+  readonly repeatInfo?: SampleGroupOrder | undefined;
   readonly hadContentAccess: boolean;
   readonly onSelect: (caseId: string) => void;
   readonly onClose: () => void;
@@ -206,6 +212,8 @@ export function CaseDrawer({
       caseId={caseId}
       column={column}
       agentName={agentName}
+      revisionInfo={revisionInfo}
+      repeatInfo={repeatInfo}
       hadContentAccess={hadContentAccess}
       canPrev={index > 0}
       canNext={index >= 0 && index < caseIds.length - 1}

@@ -323,9 +323,11 @@ function SessionSuitesPage({
                                 <AgentAvatar key={id} name={agentName(id)} size="sm" />
                               ))}
                             </span>
-                            {sharedAgentIds.length === 1
-                              ? agentName(sharedAgentIds[0])
-                              : t("evrAgents", sharedAgentIds.length)}
+                            <span className="ev-records-name">
+                              {sharedAgentIds.length === 1
+                                ? agentName(sharedAgentIds[0])
+                                : t("evrAgents", sharedAgentIds.length)}
+                            </span>
                             <RightOutlined aria-hidden="true" />
                           </button>
                         )}

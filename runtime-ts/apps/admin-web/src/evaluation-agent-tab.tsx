@@ -149,6 +149,7 @@ export function AgentEvaluationTab({
         definitionId={definitionId}
         agentName={agentName}
         onlineRevisionId={onlineRevisionId}
+        revisions={revisions}
         suiteId={suiteId}
         batchId={run}
         caseId={view.caseId}

@@ -28,6 +28,11 @@ import {
   useRevokeOnDenied,
   useRevokeOnDowngrade,
 } from "./evaluation-view-shared.js";
+import {
+  type AgentRevisionSummaryItem,
+  buildRevisionLabelMap,
+  lookupRevisionLabel,
+} from "./evaluation-revision-labels.js";
 import { useAdminCopy } from "./i18n/copy.js";
 
 /** 未通过排最前，其次是没有结论的，最后是通过。 */
@@ -47,6 +52,7 @@ export interface EvaluationRunPageProps {
   readonly definitionId: string;
   readonly agentName: string;
   readonly onlineRevisionId: string | undefined;
+  readonly revisions: readonly AgentRevisionSummaryItem[];
   readonly suiteId: string;
   readonly batchId: string;
   readonly caseId: string | undefined;
@@ -69,6 +75,7 @@ function SessionEvaluationRunPage({
   definitionId,
   agentName,
   onlineRevisionId,
+  revisions,
   suiteId,
   batchId,
   caseId,
@@ -149,7 +156,13 @@ function SessionEvaluationRunPage({
       outcomeRank[cellOf(right)?.outcome ?? "pending"],
   );
   const multiTurn = rows.some((row) => cellOf(row)?.turnCount !== undefined);
-  const revision = summary?.revision;
+  const revisionInfo = lookupRevisionLabel(
+    buildRevisionLabelMap(revisions),
+    definitionId,
+    run.target.revisionId,
+  );
+  const revision = revisionInfo?.sequenceNumber ?? summary?.revision;
+  const sampleIndex = samples?.findIndex((item) => item.batchId === batchId) ?? -1;
   const revisionStatus = run.target.revisionStatus;
   const contentChanged = suite.data.contentVersion !== run.suiteVersion;
   const usage = run.metrics.runUsage;
@@ -332,6 +345,12 @@ function SessionEvaluationRunPage({
           caseId={caseId}
           column={column}
           agentName={agentName}
+          revisionInfo={revisionInfo}
+          repeatInfo={
+            samples && sampleIndex >= 0
+              ? { index: sampleIndex + 1, total: samples.length }
+              : undefined
+          }
           hadContentAccess={suite.data.contentAccess}
           onSelect={onCase}
           onClose={() => onCase(undefined)}

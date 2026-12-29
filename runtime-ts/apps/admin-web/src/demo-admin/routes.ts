@@ -14,6 +14,7 @@ import {
   suiteAgents,
   suiteId,
 } from "./sample/evaluations.js";
+import { sourceId } from "./sample/ids.js";
 import * as platform from "./sample/platform.js";
 import * as runs from "./sample/runs.js";
 
@@ -76,8 +77,9 @@ export const routes: readonly Route[] = [
   get(`/agent-definitions/${segment}/cli-ownership`, () => ({ access: "unassigned" })),
 
   get("/evaluations/batches", (request) => {
-    const suite = request.query.get("suiteId");
-    const revision = request.query.get("revisionId");
+    // 查询参数里的标识是对外标识，路径参数之外需要自己换回。
+    const suite = sourceId(request.query.get("suiteId") ?? "");
+    const revision = sourceId(request.query.get("revisionId") ?? "");
     return {
       items: agentBatches.filter(
         (batch) =>

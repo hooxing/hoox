@@ -447,6 +447,11 @@
   cursor: pointer;
 }
 
+.ev-records-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .ev-avatars {
   display: inline-flex;
 }

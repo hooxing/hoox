@@ -132,6 +132,19 @@ function SessionEvaluationComparePage({
       />
     );
   };
+  const revisionInfo = (column: typeof base) => {
+    const sequenceNumber = revisions.data?.find(
+      (item) => item.batchId === column.batchId,
+    )?.revision;
+    return sequenceNumber === undefined
+      ? undefined
+      : {
+          revisionId: column.target.revisionId,
+          definitionId: column.target.definitionId,
+          status: column.target.revisionStatus,
+          sequenceNumber,
+        };
+  };
   const agentName = (definitionId: string) =>
     agents.data?.items.find((item) => item.definitionId === definitionId)?.displayName;
   const names = [...new Set([base, other].map((c) => agentName(c.target.definitionId)))];
@@ -252,6 +265,7 @@ function SessionEvaluationComparePage({
           caseId={open.caseId}
           column={drawerColumn}
           agentName={agentName(drawerColumn.target.definitionId)}
+          revisionInfo={revisionInfo(drawerColumn)}
           hadContentAccess={suite.data.contentAccess}
           onSelect={(caseId) => setOpen({ batchId: open.batchId, caseId })}
           onClose={() => setOpen(undefined)}

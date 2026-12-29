@@ -25,6 +25,7 @@ export function EvaluationRunHarness({
         definitionId={definitionId}
         agentName="退款助手"
         onlineRevisionId="rev_published"
+        revisions={[]}
         suiteId={suiteId}
         batchId={batchId}
         caseId={caseId}

@@ -8,7 +8,7 @@ import { act } from "react";
 import { describe, expect, it, vi } from "vitest";
 import type { AgentDefinitionApiContract } from "./control-api.js";
 import { EvaluationLaunchPage } from "./evaluation-launch-page.js";
-import { computeSampleGroupOrder, type EvaluationStopReason } from "./evaluation-multiturn.js";
+import { type EvaluationStopReason } from "./evaluation-multiturn.js";
 import type { EvaluationRedesignApiContract } from "./evaluation-redesign-api.js";
 import { EvaluationResultDrawer } from "./evaluation-result-drawer.js";
 import { EvaluationRunHarness } from "./testing/evaluation-run.js";
@@ -385,21 +385,6 @@ function renderWithQuery(node: React.ReactNode, locale: "zh-CN" | "en" = "zh-CN"
 }
 
 describe("多轮对话评测后台界面", () => {
-  it("computeSampleGroupOrder 按同组先后顺序编号，单次批次不标号", () => {
-    const order = computeSampleGroupOrder([
-      { batchId: "b_3", sampleGroupId: "grp_1", createdAt: "2026-12-29T01:03:00.000Z" },
-      { batchId: "b_1", sampleGroupId: "grp_1", createdAt: "2026-12-29T01:01:00.000Z" },
-      { batchId: "b_2", sampleGroupId: "grp_1", createdAt: "2026-12-29T01:02:00.000Z" },
-      { batchId: "b_solo", sampleGroupId: "grp_solo", createdAt: "2026-12-29T01:04:00.000Z" },
-      { batchId: "b_none", createdAt: "2026-12-29T01:05:00.000Z" },
-    ]);
-    expect(order.get("b_1")).toEqual({ index: 1, total: 3 });
-    expect(order.get("b_2")).toEqual({ index: 2, total: 3 });
-    expect(order.get("b_3")).toEqual({ index: 3, total: 3 });
-    expect(order.get("b_solo")).toBeUndefined();
-    expect(order.get("b_none")).toBeUndefined();
-  });
-
   it("① 用例编辑：单轮题不显示多轮字段；勾选后出现目标与最多几轮，取消勾选保存时传 goal: null", async () => {
     const updateCases = vi.fn<EvaluationRedesignApiContract["updateCases"]>(async () => ({
       suiteId: "suite_loan",

@@ -137,6 +137,9 @@ function makeAgentList(): AdminAgentDefinitionList {
     items: [
       {
         definition: legalDefinition,
+        description: "",
+        pendingDraftRevisionId: null,
+        pendingDraftRevision: null,
         revision: {
           id: "arev_legal_3",
           definitionId: legalDefinition.id,
@@ -151,6 +154,9 @@ function makeAgentList(): AdminAgentDefinitionList {
       },
       {
         definition: supportDefinition,
+        description: "",
+        pendingDraftRevisionId: null,
+        pendingDraftRevision: null,
         revision: {
           id: "arev_support_2",
           definitionId: supportDefinition.id,
@@ -165,6 +171,9 @@ function makeAgentList(): AdminAgentDefinitionList {
       },
       {
         definition: draftDefinition,
+        description: "",
+        pendingDraftRevisionId: "arev_bid_1",
+        pendingDraftRevision: 1,
         revision: {
           id: "arev_bid_1",
           definitionId: draftDefinition.id,
@@ -506,6 +515,7 @@ describe("P3 后台用户端设置与导航收敛", () => {
             digest: legalRevision.digest,
             createdAt: legalRevision.createdAt,
             createdBy: legalRevision.createdBy,
+            hasEvaluations: false,
           },
         ],
       })),

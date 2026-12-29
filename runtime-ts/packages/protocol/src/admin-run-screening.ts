@@ -571,6 +571,13 @@ export const RunScreeningPageQuerySchema = Type.Object(
   },
   strict,
 );
+export const RunScreeningBatchListQuerySchema = Type.Object(
+  {
+    ...RunScreeningPageQuerySchema.properties,
+    agentDefinitionId: Type.Optional(id),
+  },
+  strict,
+);
 export const RunScreeningTrendQuerySchema = Type.Object(
   {
     days: Type.Optional(Type.Integer({ minimum: 1, maximum: 90 })),
@@ -647,6 +654,7 @@ export type RunScreeningBatchPage = Static<typeof RunScreeningBatchPageSchema>;
 export type RunScreeningResultPage = Static<typeof RunScreeningResultPageSchema>;
 export type RunScreeningSettings = Static<typeof RunScreeningSettingsSchema>;
 export type RunScreeningPageQuery = Static<typeof RunScreeningPageQuerySchema>;
+export type RunScreeningBatchListQuery = Static<typeof RunScreeningBatchListQuerySchema>;
 export type RunScreeningTrendQuery = Static<typeof RunScreeningTrendQuerySchema>;
 export type RunScreeningTrend = Static<typeof RunScreeningTrendSchema>;
 export type RunScreeningGroupScope = Static<typeof RunScreeningGroupScopeSchema>;

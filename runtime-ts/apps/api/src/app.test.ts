@@ -1685,6 +1685,17 @@ describe("管理员 Playground 受理", () => {
     expect(accept).toHaveBeenCalledWith(expect.objectContaining({ mocks }));
   });
 
+  it("试跑续聊传入 threadId，目标不可见时按不存在处理", async () => {
+    const accept = vi.fn(async () => null);
+    const { app } = fixture({ playground: { accept } });
+    openApps.push(app);
+    const threadId = "thread_playground";
+    const reply = await app.inject({ ...request, payload: { ...request.payload, threadId } });
+    expect(reply.statusCode).toBe(404);
+    expect(reply.json().error.code).toBe("NOT_FOUND");
+    expect(accept).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ threadId }));
+  });
+
   it("不是 Agent 管理员时不确认受理；不能切换 Tenant 或使用集成 Key", async () => {
     const accept = vi.fn(async () => undefined);
     const owner = personalBundle("owner_a");

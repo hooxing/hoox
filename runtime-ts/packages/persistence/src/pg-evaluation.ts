@@ -98,6 +98,12 @@ type BatchRow = {
   cancel_requested_at: Date | null;
 };
 type TargetStatus = EvaluationBatchSummary["target"]["revisionStatus"];
+type HistoryBatch = EvaluationData<"listAgentBatches">["items"][number];
+type HistoryBatchRow = Omit<BatchRow, "cancelled_cases" | "max_concurrency"> & {
+  suite_name: string;
+  revision: string;
+  samples: HistoryBatch["samples"] | null;
+};
 type UsageRow = {
   population: string;
   token_samples: string;
@@ -116,6 +122,46 @@ const batchProjection = `SELECT b.id,b.definition_id,b.revision_id,b.suite_id,b.
   (SELECT count(*)::int FROM agent_evaluation_case_jobs j WHERE j.evaluation_run_id=b.id AND j.status='cancelled') AS cancelled_cases
   FROM agent_evaluation_runs b JOIN agent_revisions r ON r.id=b.revision_id AND r.definition_id=b.definition_id
   LEFT JOIN agent_revision_revocations revoked ON revoked.revision_id=b.revision_id`;
+const historyBatchColumns = `b.id,b.definition_id,b.revision_id,b.suite_id,b.suite_version,
+  ${evaluationBatchStatusSql("b")} AS status,b.total_cases,b.passed_cases,b.failed_cases,b.unknown_cases,
+  b.cancel_requested_at,b.created_at,b.finished_at,b.sample_group_id,
+  CASE WHEN revoked.revision_id IS NOT NULL THEN 'revoked' ELSE r.status END AS revision_status,
+  r.revision::text,suite.name AS suite_name,
+  (SELECT jsonb_agg(jsonb_build_object('batchId',run.id,'passedCases',run.passed_cases,
+    'totalCases',run.total_cases,'status',${evaluationBatchStatusSql("run")}) ORDER BY run.created_at,run.id)
+   FROM agent_evaluation_runs run WHERE run.suite_id=b.suite_id AND run.sample_group_id=b.sample_group_id) AS samples`;
+const historyBatchJoins = `JOIN agent_evaluation_suites suite ON suite.id=b.suite_id
+  JOIN agent_revisions r ON r.id=b.revision_id AND r.definition_id=b.definition_id
+  LEFT JOIN agent_revision_revocations revoked ON revoked.revision_id=b.revision_id`;
+
+function historyBatch(row: HistoryBatchRow): HistoryBatch {
+  return {
+    batchId: row.id,
+    suiteId: row.suite_id,
+    suiteName: row.suite_name,
+    suiteVersion: Number(row.suite_version),
+    target: {
+      definitionId: row.definition_id,
+      revisionId: row.revision_id,
+      revisionStatus: row.revision_status,
+    },
+    revision: Number(row.revision),
+    status: row.status,
+    totalCases: row.total_cases,
+    passedCases: row.passed_cases,
+    failedCases: row.failed_cases,
+    unknownCases: row.unknown_cases,
+    passRate: evaluationPassRate(row.passed_cases, row.failed_cases),
+    canCancel:
+      row.cancel_requested_at === null && (row.status === "queued" || row.status === "running"),
+    createdAt: row.created_at.toISOString(),
+    ...(row.finished_at ? { finishedAt: row.finished_at.toISOString() } : {}),
+    ...(row.sample_group_id && row.samples
+      ? { sampleGroupId: row.sample_group_id, samples: row.samples }
+      : {}),
+  };
+}
+
 const usageProjection = `, currency_cost AS (SELECT n,currency,sum(cost)::text AS amount FROM facts WHERE cost IS NOT NULL AND currency IS NOT NULL GROUP BY n,currency)
   SELECT n,population, count(input_tokens)::text AS token_samples,count(cost)::text AS cost_samples,count(latency_ms)::text AS latency_samples,
     sum(input_tokens)::text AS input_tokens,sum(output_tokens)::text AS output_tokens,sum(cache_read_tokens)::text AS cache_read_tokens,
@@ -1312,6 +1358,99 @@ export class PgEvaluationRepository {
       const nextCursor = page.next(rows, limit);
       return {
         items: await summarizeBatches(client, rows.slice(0, limit)),
+        ...(nextCursor ? { nextCursor } : {}),
+      };
+    });
+  }
+
+  listAgentBatches(
+    actor: string,
+    {
+      definitionId,
+      suiteId,
+      revisionId,
+      cursor,
+      limit = 50,
+    }: EvaluationRedesignRequest<"listAgentBatches">["query"],
+  ): Promise<EvaluationData<"listAgentBatches">> {
+    return withTransaction(this.pool, async (client) => {
+      await requireEvaluationRole(client, actor);
+      const page = evaluationPage(cursor, [
+        "agent-batches",
+        definitionId,
+        suiteId ?? null,
+        revisionId ?? null,
+      ]);
+      const { rows } = await client.query<HistoryBatchRow>(
+        `WITH page AS (
+           SELECT * FROM agent_evaluation_runs b
+           WHERE b.definition_id=$1 AND ($2::text IS NULL OR b.suite_id=$2)
+             AND ($3::text IS NULL OR b.revision_id=$3)
+             AND ($4::text IS NULL OR (b.created_at,b.id)<(
+               SELECT prior.created_at,prior.id FROM agent_evaluation_runs prior WHERE prior.id=$4))
+           ORDER BY b.created_at DESC,b.id DESC LIMIT $5
+         )
+         SELECT ${historyBatchColumns} FROM page b ${historyBatchJoins}
+         ORDER BY b.created_at DESC,b.id DESC`,
+        [definitionId, suiteId ?? null, revisionId ?? null, page.after, limit + 1],
+      );
+      const nextCursor = page.next(rows, limit);
+      return {
+        items: rows.slice(0, limit).map(historyBatch),
+        ...(nextCursor ? { nextCursor } : {}),
+      };
+    });
+  }
+
+  listSuiteAgents(
+    actor: string,
+    suiteId: string,
+    { cursor, limit = 50 }: EvaluationRedesignRequest<"listSuiteAgents">["query"],
+  ): Promise<EvaluationData<"listSuiteAgents">> {
+    return withTransaction(this.pool, async (client) => {
+      await requireEvaluationRole(client, actor);
+      if (
+        !(await client.query("SELECT 1 FROM agent_evaluation_suites WHERE id=$1", [suiteId]))
+          .rowCount
+      )
+        throw new EvaluationRedesignError("NOT_FOUND");
+      const page = evaluationPage(cursor, ["suite-agents", suiteId]);
+      const { rows } = await client.query<
+        HistoryBatchRow & { batch_count: string; display_name: string }
+      >(
+        `WITH page AS MATERIALIZED (
+           SELECT DISTINCT definition_id FROM agent_evaluation_runs
+           WHERE suite_id=$1 AND definition_id>$2
+           ORDER BY definition_id LIMIT $3
+         )
+         SELECT ${historyBatchColumns},counts.batch_count,r.content->>'displayName' AS display_name
+         FROM page
+         CROSS JOIN LATERAL (
+           SELECT b.* FROM agent_evaluation_runs b
+           WHERE b.suite_id=$1 AND b.definition_id=page.definition_id
+           ORDER BY (${evaluationBatchStatusSql("b")}='completed') DESC,
+             CASE WHEN ${evaluationBatchStatusSql("b")}='completed' THEN b.finished_at END DESC NULLS LAST,
+             b.created_at DESC,b.id DESC LIMIT 1
+         ) b
+         CROSS JOIN LATERAL (
+           SELECT count(*)::text AS batch_count FROM agent_evaluation_runs history
+           WHERE history.suite_id=$1 AND history.definition_id=page.definition_id
+         ) counts
+         ${historyBatchJoins}
+         ORDER BY page.definition_id`,
+        [suiteId, page.after ?? "", limit + 1],
+      );
+      const nextCursor = page.next(
+        rows.map((row) => ({ id: row.definition_id })),
+        limit,
+      );
+      return {
+        items: rows.slice(0, limit).map((row) => ({
+          definitionId: row.definition_id,
+          displayName: row.display_name,
+          batchCount: Number(row.batch_count),
+          latestCompletedBatch: row.status === "completed" ? historyBatch(row) : null,
+        })),
         ...(nextCursor ? { nextCursor } : {}),
       };
     });

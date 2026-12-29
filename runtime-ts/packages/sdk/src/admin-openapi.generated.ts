@@ -62,7 +62,7 @@ type Schema_96d0a790a4f592b4 = {
     | "validation-artifacts:read"
   >;
 };
-type Schema_2a4d601a4e7db04d = {
+type Schema_6fd0f36e4a9b1e22 = {
   canManage: boolean;
   defaultHarnessPrompt: string;
   builtinToolLimit: Array<string>;
@@ -70,7 +70,7 @@ type Schema_2a4d601a4e7db04d = {
   pinnedModelOptions: Array<Schema_0d4193c087e50a6f>;
   skillOptions: Array<Schema_e782056a3fedab2b>;
   externalToolOptions: Array<Schema_ef0ffe0c67aa6ff9>;
-  items: Array<{ definition: AgentDefinitionDto; revision?: Schema_0da0578cf2295375 }>;
+  items: Array<Schema_a94ff9078b076c4e>;
 };
 type AgentDefinitionResponse = { definition: AgentDefinitionDto; revision?: AgentRevisionDto };
 type Schema_2830f5f979744ac8 = {
@@ -80,10 +80,10 @@ type Schema_2830f5f979744ac8 = {
   versionNotes?: string;
   expectedGeneration: number;
 };
-type Schema_9dc111e8eb1fe05d = {
+type Schema_5a934d2999d1bbb2 = {
   version: "v1";
   requestId: string;
-  data: { definition: AgentDefinitionDto; items: Array<Schema_0da0578cf2295375> };
+  data: { definition: AgentDefinitionDto; items: Array<Schema_eecd3a460fc47a57> };
 };
 type Schema_01f6677975211724 = {
   id: string;
@@ -328,9 +328,10 @@ type Schema_07fd129a3f8a7703 = {
   requestId: string;
 };
 type Schema_0f6d6c96ff4dd7f8 = { tenantId: string; threadId: string; runId: string };
-type Schema_f3774cf314244baa = {
+type Schema_6a75cbd6fe3df7af = {
   definitionId: string;
   revisionId: string;
+  threadId?: string;
   message: string;
   mocks?: { [key: string]: unknown };
 };
@@ -429,6 +430,16 @@ type Schema_1d7772bcb2efe795 = {
 type Schema_c88023fd79d25423 = {
   batchId: string;
   cancellation: "requested" | "already_requested" | "already_settled";
+};
+type Schema_a080f278f10c0a95 = {
+  version: "v1";
+  requestId: string;
+  data: { items: Array<Schema_efcd440be49c5fcc>; nextCursor?: string };
+};
+type Schema_7e0de0cff04ecaab = {
+  version: "v1";
+  requestId: string;
+  data: { items: Array<Schema_b33022765f78117a>; nextCursor?: string };
 };
 type Schema_2a5bb62f43d6cdaa = {
   baselineBatchId: string | null;
@@ -588,6 +599,16 @@ type Schema_35849b0c20657dcd = {
   priorTurnCount?: number;
   textOnly?: boolean;
 };
+type Schema_dc29785a04e88df7 = {
+  version: "v1";
+  requestId: string;
+  data: { items: Array<Schema_4fc6bc28c875b8f5>; nextCursor?: string };
+};
+type Schema_d5c2629870020e6f = {
+  version: "v1";
+  requestId: string;
+  data: { items: Array<Schema_4e30b759e1376367>; nextCursor?: string };
+};
 type Schema_23da94e2e78c0d9f = {
   from: string;
   to: string;
@@ -623,6 +644,13 @@ type Schema_ef0ffe0c67aa6ff9 = {
   description: string;
   batchName: string;
 };
+type Schema_a94ff9078b076c4e = {
+  definition: AgentDefinitionDto;
+  revision?: Schema_0da0578cf2295375;
+  description: string;
+  pendingDraftRevisionId: string | null;
+  pendingDraftRevision: number | null;
+};
 type AgentDefinitionDto = {
   id: string;
   status: "draft" | "published" | "disabled" | "revoked";
@@ -630,23 +658,6 @@ type AgentDefinitionDto = {
   currentRevisionId?: string;
   createdAt: string;
   updatedAt: string;
-};
-type Schema_0da0578cf2295375 = {
-  id: string;
-  definitionId: string;
-  revision: number;
-  status: "draft" | "published" | "revoked";
-  versionNotes?: string;
-  digest: string;
-  createdAt: string;
-  createdBy: string;
-  createdByDisplayName?: string;
-  displayName: string;
-  changedSections?: Array<
-    "instructions" | "model" | "tools" | "skills" | "sandbox" | "memory" | "display"
-  >;
-  isCurrent?: boolean;
-  publicationDecision?: Schema_c908dcbf4085d6e8;
 };
 type AgentRevisionContent = {
   displayName: string;
@@ -664,6 +675,24 @@ type AgentRevisionContent = {
   sandboxIdleAction: "pause" | "kill";
   browserEnabled?: boolean;
   memory: { mode: "platform_default" } | { mode: "configured"; longTermEnabled: boolean };
+};
+type Schema_eecd3a460fc47a57 = {
+  id: string;
+  definitionId: string;
+  revision: number;
+  status: "draft" | "published" | "revoked";
+  versionNotes?: string;
+  digest: string;
+  createdAt: string;
+  createdBy: string;
+  createdByDisplayName?: string;
+  displayName: string;
+  changedSections?: Array<
+    "instructions" | "model" | "tools" | "skills" | "sandbox" | "memory" | "display"
+  >;
+  isCurrent?: boolean;
+  publicationDecision?: Schema_c908dcbf4085d6e8;
+  hasEvaluations: boolean;
 };
 type Schema_1acbbbb4a60f130e = {
   valid: false;
@@ -850,6 +879,31 @@ type Schema_ccad6e0f7e4ae9c6 = {
   definitionId: string;
   revisionId: string;
   revisionStatus: "draft" | "published" | "revoked";
+};
+type Schema_efcd440be49c5fcc = {
+  batchId: string;
+  suiteId: string;
+  suiteVersion: number;
+  target: Schema_ccad6e0f7e4ae9c6;
+  status: "queued" | "running" | "cancelled" | "completed" | "failed";
+  totalCases: number;
+  passedCases: number;
+  failedCases: number;
+  unknownCases: number;
+  passRate: number | null;
+  canCancel: boolean;
+  createdAt: string;
+  finishedAt?: string;
+  sampleGroupId?: string;
+  suiteName: string;
+  revision: number;
+  samples?: Array<Schema_decef61bd0239da1>;
+};
+type Schema_b33022765f78117a = {
+  definitionId: string;
+  displayName: string;
+  batchCount: number;
+  latestCompletedBatch: Schema_efcd440be49c5fcc | null;
 };
 type Schema_a4804967db49802e = {
   batchId: string;
@@ -1173,6 +1227,23 @@ type Schema_2b37c7a94416f3ec =
   | { kind: "model_score"; minimumScore: number; rubric?: string }
   | Schema_d648eb24d2bf59a9
   | { kind: "local_grader" };
+type Schema_4e30b759e1376367 = {
+  id: string;
+  createdAt: string;
+  status: "queued" | "running" | "completed" | "cancelled";
+  scope: Schema_96d7c262c6238635;
+  total: number;
+  processed: number;
+  issues: number;
+  failed: number;
+  cancelled: number;
+  inputTokens: number;
+  historicalResults?: boolean;
+  reusedRuns?: number;
+  reusedFinishedAt?: string;
+  categoryCounts?: Schema_e3d479ab34706f61;
+  spaces: Array<{ tenantId: string; batchId: string; total: number }>;
+};
 type Schema_a29cc16d1e3206ed = {
   agentDefinitionId: string | null;
   agentRevisionId: string | null;
@@ -1181,6 +1252,23 @@ type Schema_a29cc16d1e3206ed = {
   counts: Schema_f0c16326e126ccbf;
   categories: Schema_e3d479ab34706f61;
   days: Array<Schema_a86e2aa32db5a9e8>;
+};
+type Schema_0da0578cf2295375 = {
+  id: string;
+  definitionId: string;
+  revision: number;
+  status: "draft" | "published" | "revoked";
+  versionNotes?: string;
+  digest: string;
+  createdAt: string;
+  createdBy: string;
+  createdByDisplayName?: string;
+  displayName: string;
+  changedSections?: Array<
+    "instructions" | "model" | "tools" | "skills" | "sandbox" | "memory" | "display"
+  >;
+  isCurrent?: boolean;
+  publicationDecision?: Schema_c908dcbf4085d6e8;
 };
 type Schema_512f8806ed1549a9 = {
   mode: "configured";
@@ -1219,6 +1307,12 @@ type Schema_65a5c1c81555d9cd = {
   state: "complete" | "partial" | "missing";
   samples: number;
   population: number;
+};
+type Schema_decef61bd0239da1 = {
+  batchId: string;
+  passedCases: number;
+  totalCases: number;
+  status: "queued" | "running" | "cancelled" | "completed" | "failed";
 };
 type Schema_57efc50305cb0304 = {
   turnCount?: number;
@@ -1432,6 +1526,15 @@ type Schema_d648eb24d2bf59a9 = {
   kind: "tool_called_args";
   toolName: string;
   expectedArgs: Record<string, never>;
+};
+type Schema_96d7c262c6238635 = {
+  tenantId?: string;
+  agentDefinitionIds?: Array<string>;
+  createdFrom: string;
+  createdTo: string;
+  origin?: "normal" | "api";
+  selection?: "suspect" | "recent" | "random" | "all";
+  limit?: number;
 };
 type Schema_f0c16326e126ccbf = {
   eligible: number;
@@ -1741,7 +1844,7 @@ export interface Operations {
     headers: Record<string, never>;
     body: never;
     query: Record<string, never>;
-    response: { version: "v1"; requestId: string; data: Schema_2a4d601a4e7db04d };
+    response: { version: "v1"; requestId: string; data: Schema_6fd0f36e4a9b1e22 };
   };
   createAgent: {
     path: Record<string, never>;
@@ -1755,7 +1858,7 @@ export interface Operations {
     headers: Record<string, never>;
     body: never;
     query: Record<string, never>;
-    response: Schema_9dc111e8eb1fe05d;
+    response: Schema_5a934d2999d1bbb2;
   };
   saveAgentRevision: {
     path: { definitionId: string };
@@ -1932,7 +2035,7 @@ export interface Operations {
   startPlaygroundRun: {
     path: Record<string, never>;
     headers: { "idempotency-key": string };
-    body: Schema_f3774cf314244baa;
+    body: Schema_6a75cbd6fe3df7af;
     query: Record<string, never>;
     response: {
       version: "v1";
@@ -2038,6 +2141,26 @@ export interface Operations {
     body: never;
     query: Record<string, never>;
     response: { version: "v1"; requestId: string; data: Schema_c88023fd79d25423 };
+  };
+  listAgentEvaluationBatches: {
+    path: Record<string, never>;
+    headers: Record<string, never>;
+    body: never;
+    query: {
+      cursor?: string;
+      limit?: number;
+      definitionId: string;
+      suiteId?: string;
+      revisionId?: string;
+    };
+    response: Schema_a080f278f10c0a95;
+  };
+  listEvaluationSuiteAgents: {
+    path: { suiteId: string };
+    headers: Record<string, never>;
+    body: never;
+    query: { cursor?: string; limit?: number };
+    response: Schema_7e0de0cff04ecaab;
   };
   getEvaluationMatrix: {
     path: { suiteId: string };
@@ -2213,6 +2336,20 @@ export interface Operations {
     body: never;
     query: Record<string, never>;
     response: { version: "v1"; requestId: string; data: Schema_4fc6bc28c875b8f5 };
+  };
+  listScreeningBatches: {
+    path: { tenantId: string };
+    headers: Record<string, never>;
+    body: never;
+    query: { cursor?: string; limit?: number; agentDefinitionId?: string };
+    response: Schema_dc29785a04e88df7;
+  };
+  listScreeningGroups: {
+    path: Record<string, never>;
+    headers: Record<string, never>;
+    body: never;
+    query: { cursor?: string; limit?: number; agentDefinitionId?: string };
+    response: Schema_d5c2629870020e6f;
   };
   listScreeningResults: {
     path: { tenantId: string; batchId: string };
@@ -2573,6 +2710,20 @@ export const routes = {
     owner: "admin",
     queryFields: [],
   },
+  listAgentEvaluationBatches: {
+    method: "GET",
+    path: "/v1/admin/control/evaluations/batches",
+    accept: "application/json",
+    owner: "admin",
+    queryFields: ["cursor", "limit", "definitionId", "suiteId", "revisionId"],
+  },
+  listEvaluationSuiteAgents: {
+    method: "GET",
+    path: "/v1/admin/control/evaluation-suites/{suiteId}/agents",
+    accept: "application/json",
+    owner: "admin",
+    queryFields: ["cursor", "limit"],
+  },
   getEvaluationMatrix: {
     method: "GET",
     path: "/v1/admin/control/evaluation-suites/{suiteId}/matrix",
@@ -2740,6 +2891,20 @@ export const routes = {
     accept: "application/json",
     owner: "admin",
     queryFields: [],
+  },
+  listScreeningBatches: {
+    method: "GET",
+    path: "/v1/admin/control/run-screenings/{tenantId}/batches",
+    accept: "application/json",
+    owner: "admin",
+    queryFields: ["cursor", "limit", "agentDefinitionId"],
+  },
+  listScreeningGroups: {
+    method: "GET",
+    path: "/v1/admin/control/run-screenings/groups",
+    accept: "application/json",
+    owner: "admin",
+    queryFields: ["cursor", "limit", "agentDefinitionId"],
   },
   listScreeningResults: {
     method: "GET",

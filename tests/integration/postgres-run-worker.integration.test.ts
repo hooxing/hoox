@@ -5918,6 +5918,8 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
     }
     const definitionId = `m4-agent-${label}`;
     const draftId = `m4-draft-${label}`;
+    const nextDraftId = `m4-next-draft-${label}`;
+    const revokedRevisionId = `m4-revoked-${label}`;
     let otherPlaygroundThreadId: ReturnType<typeof threadId> | undefined;
     if (origin === "playground") {
       const otherPlaygroundThread = createThread({
@@ -5957,8 +5959,20 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
       });
       await admin.query(
         `INSERT INTO "${schema}".agent_revisions(id,definition_id,revision,status,content,content_digest,created_by)
-         VALUES($1,$2,1,'draft',$3,$4,$5)`,
-        [draftId, definitionId, draft.content, draft.revisionDigest, userA.id],
+         VALUES($1,$2,1,'draft',$3,$4,$5),($6,$2,2,'draft',$3,$4,$5),($7,$2,3,'published',$3,$4,$5)`,
+        [
+          draftId,
+          definitionId,
+          draft.content,
+          draft.revisionDigest,
+          userA.id,
+          nextDraftId,
+          revokedRevisionId,
+        ],
+      );
+      await admin.query(
+        `INSERT INTO "${schema}".agent_revision_revocations(revision_id) VALUES ($1)`,
+        [revokedRevisionId],
       );
     }
     let readinessAvailable = true;
@@ -6020,6 +6034,16 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
       readonly error?: { readonly code?: string };
     };
     const responseJson = async (response: Response) => (await response.json()) as RunPathEnvelope;
+    const followUp = (thread: string, revisionId = nextDraftId) =>
+      request("/v1/playground/runs", {
+        method: "POST",
+        headers: {
+          authorization: requestAuthorization,
+          "content-type": "application/json",
+          "idempotency-key": `m4-playground-follow-up-${label}`,
+        },
+        body: JSON.stringify({ definitionId, revisionId, threadId: thread, message: "续聊试跑" }),
+      });
     try {
       if (origin === "playground") {
         const requestInit = {
@@ -6056,6 +6080,49 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
         const replay = await request("/v1/playground/runs", requestInit);
         expect(replay.status).toBe(200);
         expect((await responseJson(replay)).data).toEqual(receipt);
+        let continuation: Promise<Response> | undefined;
+        let activeConflict: Response | undefined;
+        try {
+          await withTenantTransaction(runtime, { tenantId: tenantA.tenant.id }, async (worker) => {
+            const {
+              rows: [head],
+            } = await worker.query<{ pid: number }>(
+              `SELECT pg_backend_pid() AS pid FROM thread_execution_heads
+               WHERE tenant_id=$1 AND thread_id=$2 FOR UPDATE`,
+              [tenantA.tenant.id, generatedThreadId],
+            );
+            if (!head) throw new Error("缺少试跑执行队首");
+            continuation = followUp(generatedThreadId).then((response) => {
+              activeConflict = response;
+              return response;
+            });
+            await expect
+              .poll(async () => {
+                if (activeConflict) return true;
+                const {
+                  rows: [lock],
+                } = await admin.query<{ blocked: boolean }>(
+                  `SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE $1=ANY(pg_blocking_pids(pid))) AS blocked`,
+                  [head.pid],
+                );
+                return lock?.blocked;
+              })
+              .toBe(true);
+            // 模拟 Worker 写入上下文时的外键检查。旧受理路径等待队首时阻塞该锁。
+            await worker.query(
+              "SELECT 1 FROM threads WHERE tenant_id=$1 AND id=$2 FOR KEY SHARE NOWAIT",
+              [tenantA.tenant.id, generatedThreadId],
+            );
+            expect(activeConflict?.status).toBe(409);
+          });
+        } finally {
+          await continuation;
+        }
+        if (!activeConflict) throw new Error("缺少续聊冲突响应");
+        expect((await responseJson(activeConflict)).error?.code).toBe("CONFLICT");
+        const otherRevision = await followUp(generatedThreadId, "agent_default_revision_1");
+        expect(otherRevision.status).toBe(404);
+        expect((await responseJson(otherRevision)).error?.code).toBe("NOT_FOUND");
         const ordinaryAuthorization = "Bearer dev-user-a";
         const hiddenPlaygroundContinuity = await request(
           `/v1/threads/${generatedThreadId}/continuity`,
@@ -6086,6 +6153,12 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
         expect((await responseJson(hiddenEvaluationContinuity)).error?.code).toBe(
           missingBody.error?.code,
         );
+        for (const invalidThreadId of [evaluationThreadId, otherPlaygroundThreadId]) {
+          if (invalidThreadId === undefined) throw new Error("缺少非试跑对话夹具");
+          const rejected = await followUp(invalidThreadId);
+          expect(rejected.status).toBe(404);
+          expect((await responseJson(rejected)).error?.code).toBe("NOT_FOUND");
+        }
       } else {
         const threadRequest = {
           method: "POST",
@@ -6473,6 +6546,66 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
           [tenantA.tenant.id, generatedRunId],
         );
         expect(clientTools.rowCount).toBe(0);
+        const revokedStart = await request("/v1/playground/runs", {
+          method: "POST",
+          headers: {
+            authorization: requestAuthorization,
+            "content-type": "application/json",
+            "idempotency-key": `m4-playground-revoked-${label}`,
+          },
+          body: JSON.stringify({ definitionId, revisionId: revokedRevisionId, message: "撤销版" }),
+        });
+        for (const rejected of [
+          revokedStart,
+          await followUp(generatedThreadId, revokedRevisionId),
+        ]) {
+          expect(rejected.status).toBe(409);
+          expect((await responseJson(rejected)).error?.code).toBe("AGENT_REVISION_UNAVAILABLE");
+        }
+        expect(
+          (
+            await admin.query(
+              `SELECT 1 FROM "${schema}".run_agent_snapshots WHERE tenant_id=$1 AND revision_id=$2`,
+              [tenantA.tenant.id, revokedRevisionId],
+            )
+          ).rowCount,
+        ).toBe(0);
+        const continued = await followUp(generatedThreadId);
+        expect(continued.status).toBe(200);
+        const next = (await responseJson(continued)).data;
+        expect(next?.threadId).toBe(generatedThreadId);
+        expect(next?.runId).not.toBe(generatedRunId);
+        expect((await responseJson(await followUp(generatedThreadId))).data).toEqual(next);
+        expect((await followUp(generatedThreadId, draftId)).status).toBe(409);
+        const pinned = await admin.query(
+          `SELECT s.revision_id,i.input_text FROM "${schema}".run_agent_snapshots s
+           JOIN "${schema}".run_execution_inputs i USING (tenant_id,run_id,thread_id)
+           WHERE s.tenant_id=$1 AND s.run_id=$2 AND s.thread_id=$3`,
+          [tenantA.tenant.id, next?.runId, generatedThreadId],
+        );
+        expect(pinned.rows).toEqual([{ revision_id: nextDraftId, input_text: "续聊试跑" }]);
+        faux.setResponses([fauxAssistantMessage("续聊完成")]);
+        expect(
+          await tick({
+            tenantId: tenantA.tenant.id,
+            dispatcherId: "m4-playground-follow-up",
+            limit: 1,
+            leaseMilliseconds: 30_000,
+          }),
+        ).toBe(1);
+        await expect(prepareHistory.mock.results.at(-1)?.value).resolves.toMatchObject({
+          messages: expect.arrayContaining([
+            expect.objectContaining({ role: "user", text: "草稿试运行" }),
+          ]),
+        });
+        expect(
+          (
+            await admin.query(`SELECT status FROM "${schema}".runs WHERE tenant_id=$1 AND id=$2`, [
+              tenantA.tenant.id,
+              next?.runId,
+            ])
+          ).rows,
+        ).toEqual([{ status: "succeeded" }]);
       } else {
         expect(succeeded.status).toBe(200);
         expect((await responseJson(succeeded)).data?.status).toBe("succeeded");

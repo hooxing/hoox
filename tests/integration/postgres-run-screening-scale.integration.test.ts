@@ -295,6 +295,31 @@ describe("运行筛查在实际部署规模下的耗时", () => {
     const listed = await timed("批次组列表", () => screening.listGroups("user_admin", {}));
     expect(listed.value.items).toHaveLength(1);
     expect(listed.elapsed).toBeLessThan(budgetMs);
+    const agentDefinitionId = "agent_1";
+    const matching = await timed("按 Agent 筛选批次组", () =>
+      screening.listGroups("user_admin", { agentDefinitionId }),
+    );
+    expect(matching.value.items).toMatchObject([{ id: launched.value.id, total: 500 }]);
+    expect(matching.elapsed).toBeLessThan(budgetMs);
+    expect(
+      await screening.listGroups("user_admin", { agentDefinitionId: "agent_missing" }),
+    ).toEqual({
+      items: [],
+    });
+    const batch = launched.value.spaces.find(({ tenantId }) => tenantId === "tenant_00");
+    if (!batch) throw new Error("缺少种子空间的筛查批次");
+    expect(
+      await screening.listBatches("user_admin", batch.tenantId, { agentDefinitionId }),
+    ).toMatchObject({
+      items: [{ total: batch.total }],
+    });
+    expect(
+      await screening.listBatches("user_admin", batch.tenantId, {
+        agentDefinitionId: "agent_missing",
+      }),
+    ).toEqual({
+      items: [],
+    });
   });
 
   // 墙钟预算随机器快慢浮动；下面按读取行数与语句数判断规模关系，任何机器上结果一致。

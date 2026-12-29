@@ -15,6 +15,7 @@ import type {
 import { EvaluationSuiteDetailPage } from "./evaluation-suite-detail-page.js";
 import { EvaluationSuitesPage } from "./evaluation-suites-page.js";
 import { button, render, settle } from "./testing/admin-component.js";
+import { EvaluationRunHarness, firstCaseButton } from "./testing/evaluation-run.js";
 
 const timestamp = "2026-11-29T18:00:00.000Z";
 
@@ -144,7 +145,9 @@ function baseApi(
     previewBatch: vi.fn(),
     launchBatches: vi.fn(),
     listBatches: vi.fn(async () => ({ items: [] })),
-    getBatch: vi.fn(),
+    listAgentBatches: vi.fn(async () => ({ items: [] })),
+    listSuiteAgents: vi.fn(async () => ({ items: [] })),
+    getBatch: vi.fn(async () => evaluationRedesignFixtures.batch.data),
     cancelBatch: vi.fn(async () => ({
       batchId: "batch_current",
       cancellation: "requested" as const,
@@ -183,9 +186,11 @@ describe("评测改版前端安全行为（迁移 D5 与 #129 不变量）", () 
           api={api}
           agents={agentsFixture()}
           suiteId="suite_refund"
-          defaultTab="cases"
+          tab="cases"
           onBack={vi.fn()}
           onOpenLaunch={vi.fn()}
+          onOpenAgent={vi.fn()}
+          onCompare={vi.fn()}
         />
       </MemoryRouter>,
     );
@@ -225,9 +230,11 @@ describe("评测改版前端安全行为（迁移 D5 与 #129 不变量）", () 
                 api={pendingApi}
                 agents={agentsFixture()}
                 suiteId="suite_refund"
-                defaultTab="cases"
+                tab="cases"
                 onBack={vi.fn()}
                 onOpenLaunch={vi.fn()}
+                onOpenAgent={vi.fn()}
+                onCompare={vi.fn()}
               />
             </MemoryRouter>
           </QueryClientProvider>,
@@ -252,10 +259,12 @@ describe("评测改版前端安全行为（迁移 D5 与 #129 不变量）", () 
                 api={adminApi}
                 agents={agentsFixture()}
                 suiteId="suite_refund"
-                defaultTab="cases"
+                tab="cases"
                 contentAccess={true}
                 onBack={vi.fn()}
                 onOpenLaunch={vi.fn()}
+                onOpenAgent={vi.fn()}
+                onCompare={vi.fn()}
               />
             </MemoryRouter>
           </QueryClientProvider>,
@@ -288,10 +297,12 @@ describe("评测改版前端安全行为（迁移 D5 与 #129 不变量）", () 
                 api={redactedApi}
                 agents={agentsFixture()}
                 suiteId="suite_refund"
-                defaultTab="cases"
+                tab="cases"
                 contentAccess={false}
                 onBack={vi.fn()}
                 onOpenLaunch={vi.fn()}
+                onOpenAgent={vi.fn()}
+                onCompare={vi.fn()}
               />
             </MemoryRouter>
           </QueryClientProvider>,
@@ -318,7 +329,7 @@ describe("评测改版前端安全行为（迁移 D5 与 #129 不变量）", () 
           if (revoked && scenario === "详情拒绝") {
             throw new AdminApiError("unauthorized", 401, false);
           }
-          if (revoked && scenario === "角色降权") {
+          if (revoked && scenario !== "详情拒绝") {
             return evaluationRedesignFixtures.detailRedacted.data;
           }
           return evaluationRedesignFixtures.detailVisible.data;
@@ -327,22 +338,12 @@ describe("评测改版前端安全行为（迁移 D5 与 #129 不变量）", () 
 
       const page = render(
         <QueryClientProvider client={client}>
-          <MemoryRouter>
-            <EvaluationSuiteDetailPage
-              api={api}
-              agents={agentsFixture()}
-              suiteId="suite_refund"
-              onBack={vi.fn()}
-              onOpenLaunch={vi.fn()}
-            />
-          </MemoryRouter>
+          <EvaluationRunHarness api={api} />
         </QueryClientProvider>,
       );
       await settle();
 
-      const cellBtn = page.querySelector<HTMLButtonElement>('button[aria-label*="rev_draft"]');
-      if (!cellBtn) throw new Error("缺少矩阵单元格按钮");
-      act(() => cellBtn.click());
+      act(() => firstCaseButton(page).click());
       await settle();
       expect(document.body.textContent).toContain("单次调用匹配两个参数。");
 
@@ -437,9 +438,11 @@ describe("评测改版前端安全行为（迁移 D5 与 #129 不变量）", () 
             api={api}
             agents={agentsFixture()}
             suiteId="suite_refund"
-            defaultTab="cases"
+            tab="cases"
             onBack={vi.fn()}
             onOpenLaunch={vi.fn()}
+            onOpenAgent={vi.fn()}
+            onCompare={vi.fn()}
           />
         </MemoryRouter>,
       );
@@ -545,9 +548,11 @@ describe("评测改版前端安全行为（迁移 D5 与 #129 不变量）", () 
             api={api}
             agents={agentsFixture()}
             suiteId="suite_refund"
-            defaultTab="cases"
+            tab="cases"
             onBack={vi.fn()}
             onOpenLaunch={vi.fn()}
+            onOpenAgent={vi.fn()}
+            onCompare={vi.fn()}
           />
         </MemoryRouter>,
       );
@@ -583,17 +588,10 @@ describe("评测改版前端安全行为（迁移 D5 与 #129 不变量）", () 
         nameInputBefore,
       );
 
-      // 切到结果矩阵并打开详情抽屉，再验证抽屉后台降权立即隐藏
-      const runsTab = [...page.querySelectorAll<HTMLElement>('[role="tab"]')].find((item) =>
-        item.textContent?.includes("结果矩阵"),
-      );
-      if (!runsTab) throw new Error("未找到结果矩阵标签");
-      act(() => runsTab.click());
+      // 再到「一次评测」页打开题目抽屉，验证抽屉后台降权立即隐藏
+      const runPage = render(<EvaluationRunHarness api={api} />);
       await flush(10);
-
-      const cellBtn = page.querySelector<HTMLButtonElement>('button[aria-label*="rev_draft"]');
-      if (!cellBtn) throw new Error("未找到矩阵单元格");
-      act(() => cellBtn.click());
+      act(() => firstCaseButton(runPage).click());
       await flush(10);
       expect(document.body.textContent).toContain("单次调用匹配两个参数。");
 
@@ -606,7 +604,7 @@ describe("评测改版前端安全行为（迁移 D5 与 #129 不变量）", () 
       pendingDetail.resolve(evaluationRedesignFixtures.detailRedacted.data);
       await flush(10);
       expect(document.body.textContent).not.toContain("单次调用匹配两个参数。");
-      expect(page.textContent).toContain("会话失效或权限已变化");
+      expect(runPage.textContent).toContain("会话失效或权限已变化");
     } finally {
       pendingSuite.resolve(evaluationRedesignFixtures.suiteVisible.data);
       pendingModels.resolve({ contentAccess: true, models: [] });
@@ -617,15 +615,13 @@ describe("评测改版前端安全行为（迁移 D5 与 #129 不变量）", () 
     }
   });
 
-  it("operator 对评测集列表和详情完全只读，不能新建或归档，但可查看矩阵并取消活跃批次且不读取正文", async () => {
+  it("operator 对评测集列表和详情完全只读，不能新建或归档，但可查看结果并取消进行中的评测且不读取正文", async () => {
     const cancelBatch = vi.fn(async () => ({
       batchId: "batch_running",
       cancellation: "requested" as const,
     }));
-    const [baseColumn, currentColumn] = evaluationRedesignFixtures.matrix.data.columns;
-    if (!baseColumn || !currentColumn) throw new Error("缺少矩阵夹具列");
-    const runningColumn = {
-      ...currentColumn,
+    const running = {
+      ...evaluationRedesignFixtures.batch.data,
       batchId: "batch_running",
       status: "running" as const,
       canCancel: true,
@@ -645,11 +641,7 @@ describe("评测改版前端安全行为（迁移 D5 与 #129 不变量）", () 
       getSuite: vi.fn(async () => suiteRedacted()),
       listReviewerModels: vi.fn(async () => ({ contentAccess: false as const, models: [] })),
       listCases: vi.fn(async () => evaluationRedesignFixtures.casesRedacted.data),
-      getMatrix: vi.fn(async () => ({
-        ...evaluationRedesignFixtures.matrix.data,
-        columns: [baseColumn, runningColumn],
-      })),
-      listBatches: vi.fn(async () => ({ items: [runningColumn] })),
+      getBatch: vi.fn(async () => running),
       cancelBatch,
     });
 
@@ -660,6 +652,7 @@ describe("评测改版前端安全行为（迁移 D5 与 #129 不变量）", () 
           agents={agentsFixture()}
           onOpenSuite={vi.fn()}
           onOpenLaunch={vi.fn()}
+          onOpenAgent={vi.fn()}
         />
       </MemoryRouter>,
     );
@@ -678,6 +671,8 @@ describe("评测改版前端安全行为（迁移 D5 与 #129 不变量）", () 
           suiteId="suite_refund"
           onBack={vi.fn()}
           onOpenLaunch={vi.fn()}
+          onOpenAgent={vi.fn()}
+          onCompare={vi.fn()}
         />
       </MemoryRouter>,
     );
@@ -686,7 +681,9 @@ describe("评测改版前端安全行为（迁移 D5 与 #129 不变量）", () 
     expect(detailView.textContent).not.toContain("编辑评测集");
     expect(detailView.textContent).not.toContain("发起运行");
 
-    act(() => button(detailView, "取消批次").click());
+    const runView = render(<EvaluationRunHarness api={api} batchId="batch_running" />);
+    await settle();
+    act(() => button(runView, "取消运行").click());
     await settle();
     expect(cancelBatch).toHaveBeenCalledExactlyOnceWith("suite_refund", "batch_running");
     expect(api.getBatchCase).not.toHaveBeenCalled();
@@ -741,22 +738,12 @@ describe("评测改版前端安全行为（迁移 D5 与 #129 不变量）", () 
     try {
       const page = render(
         <QueryClientProvider client={client}>
-          <MemoryRouter>
-            <EvaluationSuiteDetailPage
-              api={api}
-              agents={agentsFixture()}
-              suiteId="suite_refund"
-              onBack={vi.fn()}
-              onOpenLaunch={vi.fn()}
-            />
-          </MemoryRouter>
+          <EvaluationRunHarness api={api} />
         </QueryClientProvider>,
       );
       await settle();
 
-      const cellBtn = page.querySelector<HTMLButtonElement>('button[aria-label*="rev_draft"]');
-      if (!cellBtn) throw new Error("缺少矩阵单元格按钮");
-      act(() => cellBtn.click());
+      act(() => firstCaseButton(page).click());
       await settle();
       expect(document.body.textContent).toContain("单次调用匹配两个参数。");
 

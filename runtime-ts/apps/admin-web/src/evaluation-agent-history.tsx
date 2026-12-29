@@ -20,6 +20,7 @@ import type { EvaluationRedesignApiContract } from "./evaluation-redesign-api.js
 import {
   batchStatusLabels,
   evaluationRedesignKey,
+  useEvaluationSessionIdentity,
   isBatchActive,
 } from "./evaluation-redesign-session.js";
 import type { AgentRevisionSummaryItem } from "./evaluation-revision-labels.js";
@@ -48,7 +49,13 @@ export interface AgentEvaluationHistoryProps {
   readonly onLaunch: () => void;
 }
 
-export function AgentEvaluationHistory({
+export function AgentEvaluationHistory(props: AgentEvaluationHistoryProps) {
+  const { session } = useEvaluationSessionIdentity(props.api);
+  // 换了登录会话就整页重建，不沿用上一会话读到的内容和失权结论。
+  return <SessionAgentEvaluationHistory key={session} {...props} />;
+}
+
+function SessionAgentEvaluationHistory({
   api,
   definitionId,
   revisions,
@@ -74,6 +81,7 @@ export function AgentEvaluationHistory({
     revisionId,
   );
   const history = useInfiniteQuery({
+    enabled: !view.revoked,
     queryKey: historyKey,
     queryFn: ({ pageParam }) =>
       api.listAgentBatches({
@@ -93,6 +101,7 @@ export function AgentEvaluationHistory({
         : false,
   });
   const suites = useQuery({
+    enabled: !view.revoked,
     queryKey: evaluationRedesignKey(view.session, "suite-options"),
     queryFn: () => api.listSuites({ limit: 100 }),
     gcTime: 0,

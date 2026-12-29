@@ -1,7 +1,7 @@
 import { CheckOutlined, CloseOutlined, MinusOutlined, QuestionOutlined } from "@ant-design/icons";
 import type { EvaluationMatrix } from "@hoox/protocol";
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Alert } from "antd";
 import { useAdminCopy } from "./i18n/copy.js";
 import type { EvaluationRedesignApiContract } from "./evaluation-redesign-api.js";
@@ -53,8 +53,16 @@ const outcomeIcon: Partial<Record<Outcome, typeof CheckOutlined>> = {
   unknown: QuestionOutlined,
 };
 
-export function OutcomeTag({ outcome }: { readonly outcome: Outcome }) {
+export function OutcomeTag({
+  outcome,
+  waitingForScript,
+}: {
+  readonly outcome: Outcome;
+  readonly waitingForScript?: boolean | undefined;
+}) {
   const { t } = useAdminCopy();
+  // 脚本评分由 CLI 补跑，没跑完前不算无法判定。
+  if (waitingForScript) return <span className="ev-tag">{t("evrWaitingScript")}</span>;
   const Icon = outcomeIcon[outcome] ?? MinusOutlined;
   return (
     <span className={`ev-tag is-${outcome}`}>
@@ -125,6 +133,16 @@ export function useRevokeOnDenied(revoke: () => void, ...errors: readonly unknow
   useEffect(() => {
     if (denied) revoke();
   }, [denied]);
+}
+
+/** 同一会话里正文权限从有到无：连同已缓存的正文一起清掉。 */
+export function useRevokeOnDowngrade(revoke: () => void, contentAccess: boolean | undefined) {
+  const had = useRef(false);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: 只响应权限结论变化。
+  useLayoutEffect(() => {
+    if (contentAccess) had.current = true;
+    else if (contentAccess === false && had.current) revoke();
+  }, [contentAccess]);
 }
 
 export function RevokedNotice() {

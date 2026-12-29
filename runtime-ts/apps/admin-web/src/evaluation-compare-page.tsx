@@ -5,7 +5,11 @@ import { useState } from "react";
 import { displayError } from "./admin-error-message.js";
 import { formatRelativeAgentTime, VersionBadge, versionKindFor } from "./agent-ui.js";
 import type { EvaluationRedesignApiContract } from "./evaluation-redesign-api.js";
-import { evaluationRedesignKey } from "./evaluation-redesign-session.js";
+import {
+  evaluationRedesignKey,
+  evaluationRedesignReauthorize,
+  useEvaluationSessionIdentity,
+} from "./evaluation-redesign-session.js";
 import {
   CaseDrawer,
   OutcomeTag,
@@ -14,6 +18,7 @@ import {
   useBatchMatrix,
   useEvaluationView,
   useRevokeOnDenied,
+  useRevokeOnDowngrade,
 } from "./evaluation-view-shared.js";
 import { useAdminCopy } from "./i18n/copy.js";
 
@@ -31,7 +36,13 @@ export interface EvaluationComparePageProps {
   readonly onOpenCase: (next: { batchId: string; caseId: string } | undefined) => void;
 }
 
-export function EvaluationComparePage({
+export function EvaluationComparePage(props: EvaluationComparePageProps) {
+  const { session } = useEvaluationSessionIdentity(props.api);
+  // 换了登录会话就整页重建，不沿用上一会话读到的内容和失权结论。
+  return <SessionEvaluationComparePage key={session} {...props} />;
+}
+
+function SessionEvaluationComparePage({
   api,
   suiteId,
   batchIds,
@@ -49,21 +60,30 @@ export function EvaluationComparePage({
   const options = { gcTime: 0, staleTime: 0, retry: false } as const;
   const suite = useQuery({
     ...options,
+    ...evaluationRedesignReauthorize,
     queryKey: evaluationRedesignKey(view.session, "suite", suiteId),
+    enabled: !view.revoked,
     queryFn: () => api.getSuite(suiteId),
   });
   const agents = useQuery({
     ...options,
     queryKey: evaluationRedesignKey(view.session, "suite-agents", suiteId),
+    enabled: !view.revoked,
     queryFn: () => api.listSuiteAgents(suiteId, { limit: 100 }),
   });
-  const matrix = useBatchMatrix(api, view.session, suiteId, batchIds, batchIds[0]);
+  const matrix = useBatchMatrix(
+    api,
+    view.session,
+    suiteId,
+    view.revoked ? [] : batchIds,
+    batchIds[0],
+  );
   const columns = batchIds.map((id) => matrix.data?.columns.find((item) => item.batchId === id));
   // 版本号只在评测历史里给出。
   const revisions = useQuery({
     ...options,
     queryKey: evaluationRedesignKey(view.session, "compare-revisions", suiteId, batchIds),
-    enabled: columns.every(Boolean),
+    enabled: !view.revoked && columns.every(Boolean),
     queryFn: async () => {
       const pages = await Promise.all(
         [...new Set(columns.map((column) => column?.target.definitionId as string))].map(
@@ -73,6 +93,7 @@ export function EvaluationComparePage({
       return pages.flatMap((page) => page.items);
     },
   });
+  useRevokeOnDowngrade(view.revoke, suite.data?.contentAccess);
   useRevokeOnDenied(view.revoke, suite.error, agents.error, matrix.error, revisions.error);
 
   if (view.revoked) return <RevokedNotice />;
@@ -191,7 +212,10 @@ export function EvaluationComparePage({
                         type="button"
                         onClick={() => setOpen({ batchId: cell.batchId, caseId: item.row.caseId })}
                       >
-                        <OutcomeTag outcome={cell.outcome} />
+                        <OutcomeTag
+                          outcome={cell.outcome}
+                          waitingForScript={cell.waitingForScript}
+                        />
                         <RightOutlined aria-hidden="true" />
                       </button>
                     )}
@@ -204,7 +228,13 @@ export function EvaluationComparePage({
                   {change(item) === "regressed" && (
                     <span className="ev-tag is-failed">▼ {t("evrWorse")}</span>
                   )}
-                  {change(item) === "changed" && <span className="ev-pill">{t("evrChanged")}</span>}
+                  {item.cells[1]?.changeReason === "passed_to_unknown" ? (
+                    <span className="ev-pill is-warning">{t("evaluationPassedToUnknown")}</span>
+                  ) : item.cells[1]?.changeReason === "coverage_change" ? (
+                    <span className="ev-pill">{t("coverageChange")}</span>
+                  ) : (
+                    change(item) === "changed" && <span className="ev-pill">{t("evrChanged")}</span>
+                  )}
                 </td>
               </tr>
             ))}

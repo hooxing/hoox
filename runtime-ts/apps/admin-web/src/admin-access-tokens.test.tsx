@@ -26,7 +26,7 @@ const accessToken: AdminAccessTokenDto = {
 };
 
 describe("后台访问令牌", () => {
-  it("识别访问令牌页顶栏，并给评测菜单项提供可访问名称", async () => {
+  it("识别访问令牌页顶栏，并给评测集菜单项提供可访问名称", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async () => Response.json({ data: { items: [], nextCursor: null } })),
@@ -42,7 +42,7 @@ describe("后台访问令牌", () => {
     );
     await settle();
     expect(root.querySelector(".platform-page-context strong")?.textContent).toBe("后台访问令牌");
-    expect(root.querySelector('[role="menuitem"][aria-label="评测"]')).not.toBeNull();
+    expect(root.querySelector('[role="menuitem"][aria-label="评测集"]')).not.toBeNull();
   });
 
   it("创建时仅展示一次明文，并允许撤销", async () => {

@@ -9,6 +9,8 @@ import {
   batchStatusLabels,
   batchWaitText,
   evaluationRedesignKey,
+  useEvaluationSessionIdentity,
+  evaluationRedesignReauthorize,
   formatLatencyMs,
   formatUsageCosts,
   formatUsageTokens,
@@ -24,6 +26,7 @@ import {
   useBatchMatrix,
   useEvaluationView,
   useRevokeOnDenied,
+  useRevokeOnDowngrade,
 } from "./evaluation-view-shared.js";
 import { useAdminCopy } from "./i18n/copy.js";
 
@@ -55,7 +58,13 @@ export interface EvaluationRunPageProps {
   readonly onOpenRun?: ((tenantId: string, runId: string) => void) | undefined;
 }
 
-export function EvaluationRunPage({
+export function EvaluationRunPage(props: EvaluationRunPageProps) {
+  const { session } = useEvaluationSessionIdentity(props.api);
+  // 换了登录会话就整页重建，不沿用上一会话读到的内容和失权结论。
+  return <SessionEvaluationRunPage key={session} {...props} />;
+}
+
+function SessionEvaluationRunPage({
   api,
   definitionId,
   agentName,
@@ -75,12 +84,15 @@ export function EvaluationRunPage({
   const options = { gcTime: 0, staleTime: 0, retry: false } as const;
   const suite = useQuery({
     ...options,
+    ...evaluationRedesignReauthorize,
     queryKey: evaluationRedesignKey(view.session, "suite", suiteId),
+    enabled: !view.revoked,
     queryFn: () => api.getSuite(suiteId),
   });
   const batch = useQuery({
     ...options,
     queryKey: evaluationRedesignKey(view.session, "batch", suiteId, batchId),
+    enabled: !view.revoked,
     queryFn: () => api.getBatch(suiteId, batchId),
     refetchInterval: (query) =>
       query.state.data && isBatchActive(query.state.data.status) ? 2_000 : false,
@@ -89,7 +101,7 @@ export function EvaluationRunPage({
   const history = useQuery({
     ...options,
     queryKey: evaluationRedesignKey(view.session, "samples", definitionId, suiteId, batchId),
-    enabled: batch.data?.sampleGroupId !== undefined,
+    enabled: !view.revoked && batch.data?.sampleGroupId !== undefined,
     queryFn: () => api.listAgentBatches({ definitionId, suiteId, limit: 100 }),
     refetchInterval: (query) =>
       query.state.data?.items.some((item) => isBatchActive(item.status)) ? 2_000 : false,
@@ -101,13 +113,16 @@ export function EvaluationRunPage({
     api,
     view.session,
     suiteId,
-    batch.data && sampled ? (samples?.map((item) => item.batchId) ?? [batchId]) : [],
+    !view.revoked && batch.data && sampled
+      ? (samples?.map((item) => item.batchId) ?? [batchId])
+      : [],
   );
   const cancel = useMutation({
     mutationKey: evaluationRedesignKey(view.session, "cancel-batch"),
     mutationFn: () => api.cancelBatch(suiteId, batchId),
     onSettled: () => batch.refetch(),
   });
+  useRevokeOnDowngrade(view.revoke, suite.data?.contentAccess);
   useRevokeOnDenied(view.revoke, suite.error, batch.error, history.error, matrix.error);
 
   if (view.revoked) return <RevokedNotice />;
@@ -264,7 +279,14 @@ export function EvaluationRunPage({
                 const passed = row.cells.filter((item) => item.outcome === "passed").length;
                 return (
                   <tr key={row.caseId}>
-                    <td>{cell && <OutcomeTag outcome={cell.outcome} />}</td>
+                    <td>
+                      {cell && (
+                        <OutcomeTag
+                          outcome={cell.outcome}
+                          waitingForScript={cell.waitingForScript}
+                        />
+                      )}
+                    </td>
                     <th scope="row">
                       <button type="button" onClick={() => onCase(row.caseId)}>
                         {row.name}
@@ -277,9 +299,6 @@ export function EvaluationRunPage({
                             {t("evalMultiTurnTurnsTag", cell.turnCount)}
                             {cell.stopReason && ` · ${stopReasonShortLabel(cell.stopReason, t)}`}
                           </span>
-                        )}
-                        {cell?.waitingForScript && (
-                          <span className="ev-pill">{t("evrWaitingScript")}</span>
                         )}
                       </td>
                     )}

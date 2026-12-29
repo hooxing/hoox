@@ -2033,15 +2033,14 @@ describe("后台 Agent 管理", () => {
 
   it("有未保存草稿时禁用撤销/发布等基线变更操作并提示请先保存或放弃草稿，离开页面按钮先确认", async () => {
     const api = fixture(true);
-    const onOpenEvaluations = vi.fn();
+    const onBack = vi.fn();
     const container = render(
       <AgentDefinitionsPage
         api={api}
         evaluationRedesignApi={evaluationFixture()}
         destination={{ kind: "detail", id: definition.id }}
         onOpen={vi.fn()}
-        onBack={vi.fn()}
-        onOpenEvaluations={onOpenEvaluations}
+        onBack={onBack}
       />,
     );
     await settle();
@@ -2078,14 +2077,12 @@ describe("后台 Agent 管理", () => {
         ?.value,
     ).toBe("保留中的自定义 Harness");
 
-    clickTab(container, "评测");
+    act(() => container.querySelector<HTMLButtonElement>(".agent-ebar-back")?.click());
     await settle();
-    act(() => button(container, "全部评测集 ↗").click());
-    await settle();
-    expect(onOpenEvaluations).not.toHaveBeenCalled();
+    expect(onBack).not.toHaveBeenCalled();
     act(() => button(document.body, "放弃并离开").click());
     await settle();
-    expect(onOpenEvaluations).toHaveBeenCalledExactlyOnceWith(definition.id, current.id);
+    expect(onBack).toHaveBeenCalledOnce();
   });
 
   it("新建 Agent 请求在途时切换会话或降权，迟到的创建响应不得触发新会话路由跳转", async () => {
@@ -2979,56 +2976,6 @@ describe("后台 Agent 管理", () => {
     expect(button(view, "发布第 3 版").disabled).toBe(false);
   });
 
-  it("已确认 Agent 管理权也不能绕过评测集单独的 canLaunch 检查", async () => {
-    const api = fixture(true);
-    const evaluation = inlineEvaluationFixture();
-    const client = new QueryClient();
-    const view = render(
-      <QueryClientProvider client={client}>
-        <AgentDefinitionsPage
-          api={api}
-          evaluationRedesignApi={evaluation}
-          destination={{ kind: "detail", id: definition.id }}
-          onOpen={vi.fn()}
-          onBack={vi.fn()}
-        />
-      </QueryClientProvider>,
-    );
-    await settle();
-    clickTab(view, "评测");
-    await settle();
-    const launchBtn = button(view, "发起评测");
-    const suiteQuery = client
-      .getQueryCache()
-      .findAll()
-      .find(({ queryKey }) => queryKey[2] === "inline-eval-suite");
-    if (!suiteQuery) throw new Error("未读取评测集权限");
-    act(() => {
-      client.setQueryData(suiteQuery.queryKey, {
-        suiteId: "suite_default",
-        name: "客服工单回归",
-        description: "验证工单分流与工具调用",
-        status: "active",
-        contentVersion: 3,
-        caseCount: 4,
-        reviewer: null,
-        createdAt: "2026-11-30T10:00:00.000Z",
-        updatedAt: "2026-11-30T10:00:00.000Z",
-        permissions: {
-          canEdit: false,
-          canLaunch: false,
-          canArchive: false,
-          canExport: false,
-        },
-      });
-      expect(launchBtn.disabled).toBe(false);
-      launchBtn.click();
-    });
-    await settle();
-    expect(evaluation.launchBatches).not.toHaveBeenCalled();
-    expect(view.textContent).toContain("当前账号没有发起该评测集运行的权限");
-  });
-
   it("复核确认后旧下载世代仍无效，只有新发起的 YAML 请求可以交付", async () => {
     const api = fixture(true);
     const oldExport = Promise.withResolvers<string>();
@@ -3498,106 +3445,6 @@ describe("后台 Agent 管理", () => {
     act(() => button(document.body, "确认发布").click());
     await settle();
     expect(evalApi.publishRevision).toHaveBeenCalledExactlyOnceWith(definition.id, current.id, {
-      expectedGeneration: definition.generation,
-    });
-  });
-
-  it("Agent 详情页「评测」标签支持就地选评测集、预估、发起评测并从结果区直接发布草稿", async () => {
-    const api = fixture(true);
-    const evalApi = inlineEvaluationFixture();
-    const draftRev: AgentRevisionDto = {
-      ...current,
-      id: "revision_draft_3",
-      revision: 3,
-      status: "draft",
-      versionNotes: "优化工单分流口径",
-    };
-    api.listAgentRevisions.mockResolvedValue({
-      definition,
-      items: [summary(draftRev), summary(current), summary(previous)],
-    });
-    vi.mocked(evalApi.listBatches).mockResolvedValue({
-      items: [
-        {
-          batchId: "batch_draft_3",
-          suiteId: "suite_default",
-          suiteVersion: 3,
-          status: "completed",
-          target: {
-            definitionId: definition.id,
-            revisionId: draftRev.id,
-            revisionStatus: "draft",
-          },
-          maxConcurrency: 4,
-          totalCases: 4,
-          passedCases: 3,
-          failedCases: 1,
-          unknownCases: 0,
-          cancelledCases: 0,
-          passRate: 0.75,
-          canCancel: false,
-          metrics: {
-            runUsage: {
-              tokens: { input: 2100, output: 640, cacheRead: 0 },
-              tokenCoverage: { state: "complete", samples: 4, population: 4 },
-              costs: [],
-              costCoverage: { state: "missing", samples: 0, population: 4 },
-            },
-            reviewUsage: {
-              tokens: null,
-              tokenCoverage: { state: "missing", samples: 0, population: 4 },
-              costs: [],
-              costCoverage: { state: "missing", samples: 0, population: 4 },
-            },
-            averageLatencyMs: 1400,
-            latencyCoverage: { state: "complete", samples: 4, population: 4 },
-          },
-          createdAt: "2026-12-01T04:00:00.000Z",
-          finishedAt: "2026-12-01T04:01:00.000Z",
-        },
-      ],
-    });
-    const view = render(
-      <AgentDefinitionsPage
-        api={api}
-        evaluationRedesignApi={evalApi}
-        destination={{ kind: "detail", id: definition.id }}
-        onOpen={vi.fn()}
-        onBack={vi.fn()}
-      />,
-    );
-    await settle();
-
-    clickTab(view, "评测");
-    await settle();
-
-    expect(view.textContent).toContain("就地发起评测");
-    expect(view.textContent).toContain("客服工单回归");
-    expect(evalApi.previewBatch).toHaveBeenCalledWith(
-      "suite_default",
-      expect.objectContaining({
-        targets: [{ definitionId: definition.id, revisionId: draftRev.id }],
-      }),
-    );
-
-    act(() => button(view, "发起评测").click());
-    await settle();
-    expect(evalApi.launchBatches).toHaveBeenCalledWith(
-      "suite_default",
-      expect.objectContaining({
-        expectedContentVersion: 3,
-        targets: [{ definitionId: definition.id, revisionId: draftRev.id }],
-      }),
-    );
-
-    // 即使通过率为 75%（存在失败用例），仍可直接发布第 3 版，无门槛阻断
-    act(() => button(view, "接着发布第 3 版").click());
-    await settle();
-    expect(document.body.textContent).toContain("确认发布第 3 版草稿");
-    expect(document.body.textContent).toContain("75.0%");
-    act(() => button(document.body, "确认发布").click());
-    await settle();
-    expect(evalApi.publishRevision).toHaveBeenCalledWith(definition.id, draftRev.id, {
       expectedGeneration: definition.generation,
     });
   });

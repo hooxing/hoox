@@ -1708,30 +1708,33 @@ export class RunWorker {
     });
   }
 
-  /** Pi 必须先发布并持久化同一 callId 的 tool.started，之后才允许领取工具许可。 */
+  /** Pi 必须先发布并持久化同一 callId 的 tool.started，之后才校验指定返回或领取工具许可。 */
+  private async reserveToolCallAfterStarted(
+    context: ExecutionContext,
+    call: Pick<ExternalEffectCall, "callId" | "toolName">,
+  ): Promise<void> {
+    const gate = context.toolStartedGates.get(call.callId);
+    if (gate?.name === call.toolName) {
+      await gate.committed;
+      if (!gate.authorizationRequested && !context.adapterRejected && context.eventAcceptanceOpen) {
+        // callId 在 Attempt 内永久一次性；即使后续授权失败，也不能重新领取许可。
+        gate.authorizationRequested = true;
+        return;
+      }
+    }
+    context.adapterRejected = true;
+    context.agentFailure = "PROTOCOL";
+    closeEventAcceptance(context);
+    this.abortAuthorizationFailure(context, "tool_execution");
+    throw new Error("EXTERNAL_EFFECT_NOT_AUTHORIZED");
+  }
+
   private async authorizeToolEffectAfterStarted(
     context: ExecutionContext,
     cancellation: AbortSignal,
     call: ExternalEffectCall,
   ): Promise<ConsumedExternalEffectAuthorization> {
-    const gate = context.toolStartedGates.get(call.callId);
-    if (gate === undefined || gate.name !== call.toolName) {
-      context.adapterRejected = true;
-      context.agentFailure = "PROTOCOL";
-      closeEventAcceptance(context);
-      this.abortAuthorizationFailure(context, "tool_execution");
-      throw new Error("EXTERNAL_EFFECT_NOT_AUTHORIZED");
-    }
-    await gate.committed;
-    if (gate.authorizationRequested || context.adapterRejected || !context.eventAcceptanceOpen) {
-      context.adapterRejected = true;
-      context.agentFailure = "PROTOCOL";
-      closeEventAcceptance(context);
-      this.abortAuthorizationFailure(context, "tool_execution");
-      throw new Error("EXTERNAL_EFFECT_NOT_AUTHORIZED");
-    }
-    // callId 在 Attempt 内永久一次性；即使后续授权失败，也不能重新领取许可。
-    gate.authorizationRequested = true;
+    await this.reserveToolCallAfterStarted(context, call);
     const toolBudget = this.dependencies.concurrencyBudgets?.toolExecution;
     let releaseToolPermit: (() => void) | undefined;
     if (toolBudget !== undefined) {
@@ -1823,8 +1826,9 @@ export class RunWorker {
     return {
       configuredEvaluationTools: {
         responses: snapshot.evaluationToolResponses,
-        check: (call: ConfiguredEvaluationToolCall) =>
-          context.durableLane.run(async () => {
+        check: async (call: ConfiguredEvaluationToolCall) => {
+          await this.reserveToolCallAfterStarted(context, call);
+          await context.durableLane.run(async () => {
             refreshLocalStop(context, cancellation, this.dependencies.shutdownSignal);
             if (!context.stopped) {
               try {
@@ -1843,7 +1847,8 @@ export class RunWorker {
               this.abortAuthorizationFailure(context, "tool_execution");
               throw new Error("EXTERNAL_EFFECT_NOT_AUTHORIZED");
             }
-          }),
+          });
+        },
       },
     };
   }

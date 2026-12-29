@@ -731,7 +731,6 @@ export function createAdminControlApiApp(
       responseSchemas,
       isCliRequest: (request) =>
         singleHeader(request, "authorization")?.startsWith("Bearer hoox_at_") === true,
-      adminWebUrl: dependencies.adminWebUrl ?? "/admin/",
     });
   }
   if (dependencies.integrations) {

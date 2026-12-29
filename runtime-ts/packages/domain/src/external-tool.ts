@@ -49,6 +49,64 @@ const SUPPORTED = new Set([
   "enum",
 ]);
 
+// Schema 关键字可能来自远端。只在诊断中回显已知的 JSON Schema 关键字。
+const knownUnsupportedKeywords = new Set([
+  "$schema",
+  "$id",
+  "$ref",
+  "$defs",
+  "definitions",
+  "title",
+  "default",
+  "examples",
+  "format",
+  "const",
+  "allOf",
+  "anyOf",
+  "oneOf",
+  "not",
+  "if",
+  "then",
+  "else",
+  "minLength",
+  "maxLength",
+  "pattern",
+  "minimum",
+  "maximum",
+  "exclusiveMinimum",
+  "exclusiveMaximum",
+  "multipleOf",
+  "minItems",
+  "maxItems",
+  "uniqueItems",
+  "prefixItems",
+  "contains",
+  "minContains",
+  "maxContains",
+  "minProperties",
+  "maxProperties",
+  "patternProperties",
+  "propertyNames",
+  "dependentRequired",
+  "dependentSchemas",
+  "unevaluatedProperties",
+  "unevaluatedItems",
+]);
+
+export class ExternalToolSchemaKeywordError extends TypeError {
+  readonly keyword: string | undefined;
+
+  constructor(key: string) {
+    super("EXTERNAL_TOOL_SCHEMA_KEYWORD_UNSUPPORTED");
+    this.keyword = knownUnsupportedKeywords.has(key) ? key : undefined;
+  }
+
+  get hint() {
+    const rejected = this.keyword === undefined ? "包含不受支持的关键字" : `不支持 ${this.keyword}`;
+    return `${rejected}。支持的关键字为 ${[...SUPPORTED].join("、")}。`;
+  }
+}
+
 export function normalizeExternalToolName(
   source: ExternalToolSource,
   server: string,
@@ -87,7 +145,7 @@ export function normalizeExternalToolSchema(input: unknown): {
       throw new TypeError("EXTERNAL_TOOL_SCHEMA_INVALID");
     const obj = raw as Record<string, unknown>;
     for (const key of Object.keys(obj))
-      if (!SUPPORTED.has(key)) throw new TypeError("EXTERNAL_TOOL_SCHEMA_KEYWORD_UNSUPPORTED");
+      if (!SUPPORTED.has(key)) throw new ExternalToolSchemaKeywordError(key);
     const type = obj.type;
     if (!["object", "string", "number", "integer", "boolean", "array"].includes(String(type)))
       throw new TypeError("EXTERNAL_TOOL_SCHEMA_TYPE_UNSUPPORTED");

@@ -106,11 +106,7 @@ export function ExternalToolsPage({
                         {d.serverName} · {d.endpoint}
                       </span>
                     </div>
-                    <Tag>
-                      {d.credentialConfigured
-                        ? t("credentialConfigured")
-                        : t("credentialNotConfigured")}
-                    </Tag>
+                    {d.credentialConfigured && <Tag>{t("credentialConfigured")}</Tag>}
                     <Button onClick={() => setSelected(d.draftId)}>{t("manageDraft")}</Button>
                   </li>
                 ))}
@@ -221,11 +217,7 @@ function DraftPanel({
           <strong>{draft.endpoint}</strong>
           <span>{t("timeoutAndLimit", draft.timeoutMs, draft.maxResponseBytes)}</span>
           <Space wrap>
-            <Tag>
-              {draft.credentialConfigured
-                ? t("credentialConfigured")
-                : t("credentialNotConfigured")}
-            </Tag>
+            {draft.credentialConfigured && <Tag>{t("credentialConfigured")}</Tag>}
             <Button disabled={action.pending} onClick={() => setCredentialEdit("write")}>
               {draft.credentialConfigured ? t("replaceCredential") : t("writeCredential")}
             </Button>

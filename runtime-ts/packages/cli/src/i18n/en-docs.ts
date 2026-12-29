@@ -39,7 +39,7 @@ const examples: (typeof zhDocs)["examples"] = {
   candidateNotes: "Ask the user to confirm when the end time is earlier than the start time.",
   publishReason: "All maintenance notice regression cases passed.",
   declineReason: "Missing coverage for maintenance windows across time zones.",
-  playgroundMessage: "Draft a status page notice for a planned maintenance window.",
+  playgroundMessage: "Check the status of order example-order.",
   suite: {
     name: "Maintenance notice regression",
     description: "Checks the maintenance window.",
@@ -79,6 +79,10 @@ const evaluationCase: (typeof zhDocs)["evaluationCase"] = {
   ],
 };
 
+const agentToolFields =
+  "The platform supplies tool names, descriptions, and parameters to the model automatically. In your instructions, specify when to use each tool and what business rules apply.\n" +
+  "Client tool inputSchema must be a closed object at the root. Supported keywords are type, description, properties, required, additionalProperties, items, and enum.";
+
 const commandDocs: (typeof zhDocs)["commandDocs"] = {
   "auth status": {
     summary: "Show what the current credential can do",
@@ -99,7 +103,7 @@ const commandDocs: (typeof zhDocs)["commandDocs"] = {
   "tool create": {
     summary: "Create an MCP tool draft",
     fields:
-      "Drafts hold no secrets. If authentication is needed, give credentialSetupUrl to the developer to fill in from the console.",
+      "If authentication is needed, have the developer open the draft under External Tools in the admin console and enter the credential.",
     next: "hoox tool probe <draftId>",
   },
   "tool update": {
@@ -166,8 +170,7 @@ const commandDocs: (typeof zhDocs)["commandDocs"] = {
   "agent list": { summary: "List Agents", next: "hoox agent revisions <definitionId>" },
   "agent create": {
     summary: "Create an Agent and its first draft revision",
-    fields:
-      "Set expectedGeneration to 0. content holds the instructions, suggested questions, model, tools and Skills. With includeTenantSkills set to false, Skills installed from the user app's skill center aren't used in runs, and the skill center is hidden when the user app is bound to this Agent. versionNotes is optional: what changed in this version, up to 2000 characters.",
+    fields: `Set expectedGeneration to 0. content holds the instructions, suggested questions, model, tools and Skills. With includeTenantSkills set to false, Skills installed from the user app's skill center aren't used in runs, and the skill center is hidden when the user app is bound to this Agent. versionNotes is optional: what changed in this version, up to 2000 characters.\n${agentToolFields}`,
     next: "Try the draft with hoox playground start.",
   },
   "agent revisions": {
@@ -182,7 +185,7 @@ const commandDocs: (typeof zhDocs)["commandDocs"] = {
   },
   "agent save": {
     summary: "Add a draft revision to an existing Agent",
-    fields: `${generation} definitionGeneration in the receipt is the new value after saving. versionNotes is optional: what changed in this version, up to 2000 characters.`,
+    fields: `${generation} definitionGeneration in the receipt is the new value after saving. versionNotes is optional: what changed in this version, up to 2000 characters.\n${agentToolFields}`,
     next: "Compare the old and new versions on the same evaluation suite.",
   },
   "agent publish": {
@@ -203,10 +206,15 @@ const commandDocs: (typeof zhDocs)["commandDocs"] = {
   "agent restore": { summary: "Restore a revoked Agent", fields: generation },
   "playground start": {
     summary: "Start a trial run on a specific revision",
+    fields:
+      "Each mocks value is the JSON to return. Key client tools by name and external tools by toolVersionId or modelToolName (toolVersionId takes precedence).\n" +
+      "Playground simulates client and external tools. Calls without a matching mock fail. To verify a real external call, use an evaluation without a configured response for that tool or run the Agent normally. To verify client tools, run the Agent from a client that implements them.",
     next: "hoox playground status <tenantId> <runId> --wait",
   },
   "playground status": {
     summary: "Check a trial run",
+    fields:
+      "data.finalReply is the completed reply text, or null if there is no final reply or content access is restricted.",
     next: "hoox runs trace <tenantId> <runId> -o trace.json",
   },
   "eval suites": { summary: "List evaluation suites", next: "hoox eval cases <suiteId>" },

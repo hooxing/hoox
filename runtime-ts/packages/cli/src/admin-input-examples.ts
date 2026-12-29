@@ -124,6 +124,7 @@ export function adminInputExamples(): Partial<Record<Operation, object>> {
       definitionId: "agent_example",
       revisionId: "revision_example",
       message: examples.playgroundMessage,
+      mocks: { lookup_order: { found: true, status: "shipped" } },
     },
     createEvaluationSuite: { ...examples.suite, reviewer },
     updateEvaluationSuite: { expectedContentVersion: 1, changes: { reviewer } },

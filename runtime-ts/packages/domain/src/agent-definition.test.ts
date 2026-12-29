@@ -116,6 +116,34 @@ describe("AgentDefinition 领域约束", () => {
       }),
     ).toThrow("模型引用无效");
   });
+  it("指出客户端工具 Schema 中不支持的标准关键字，不回显自定义关键字", () => {
+    const check = (key: string) =>
+      validateAgentRevisionContent({
+        ...content,
+        tools: {
+          ...configuredTools,
+          clientTools: [
+            {
+              name: "find_order",
+              description: "查询订单",
+              inputSchema: {
+                type: "object",
+                properties: { order: { type: "string", [key]: 2 } },
+                additionalProperties: false,
+              },
+            },
+          ],
+        },
+      });
+    expect(() => check("minLength")).toThrow(
+      "content.tools.clientTools[0].inputSchema 不支持 minLength。支持的关键字为 type、description、properties、required、additionalProperties、items、enum。",
+    );
+    expect(() => check("private-key-placeholder")).toThrow(
+      /^content\.tools\.clientTools\[0\]\.inputSchema 包含不受支持的关键字。/u,
+    );
+    expect(() => check("private-key-placeholder")).not.toThrow("private-key-placeholder");
+  });
+
   it("拒绝 PTC 客户端工具组合并校验客户端等待时限", () => {
     const clientTool = {
       name: "send_order",

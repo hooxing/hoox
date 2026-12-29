@@ -365,8 +365,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.metric-row-agent time,
-.metric-row-agent small > span:not([title]) {
+.metric-row-agent time {
   flex: none;
 }
 .metric-row-details {

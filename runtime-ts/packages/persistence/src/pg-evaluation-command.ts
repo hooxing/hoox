@@ -355,7 +355,7 @@ export class PgEvaluationCommand {
         return { outcome: "cancelled" };
       }
       if (existing) return { outcome: "active" };
-      if (!executorActive || !job.case_snapshot) return { outcome: "unavailable" };
+      if (!job.case_snapshot) return { outcome: "unavailable" };
 
       if (id !== thread) {
         await createRevisionFollowUp(client, {

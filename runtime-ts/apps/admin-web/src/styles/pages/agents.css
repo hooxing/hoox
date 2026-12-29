@@ -235,8 +235,7 @@
 
 .agent-table {
   width: 100%;
-  /* 1280 宽视口下卡片内容区约 930px。 */
-  min-width: 900px;
+  min-width: 1020px;
   table-layout: fixed;
   border-collapse: collapse;
 }
@@ -2513,7 +2512,7 @@
 .agent-update-meta {
   color: var(--ink-secondary);
   font-size: var(--text-xs);
-  overflow-wrap: anywhere;
+  white-space: nowrap;
 }
 .agent-list-search input.ant-input::placeholder {
   color: var(--ink-subtle);
@@ -2810,8 +2809,6 @@
 
 .agent-delivery-example {
   overflow: auto;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
   padding: var(--space-3);
   border: 1px solid var(--border-hairline);
   border-radius: var(--radius-input);

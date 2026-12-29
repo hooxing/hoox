@@ -2081,14 +2081,8 @@ export function ModelConfigWorkspace({
             aria-expanded={expanded}
             onClick={toggleExpanded}
           >
-            <span className="mc-model-row-id" title={displayId}>
-              {displayId}
-            </span>
-            {displayName !== "" && (
-              <span className="mc-model-row-name" title={displayName}>
-                {displayName}
-              </span>
-            )}
+            <span className="mc-model-row-id">{displayId}</span>
+            {displayName !== "" && <span className="mc-model-row-name">{displayName}</span>}
             {hasProtocolOverride && model.protocol !== undefined && (
               <span className="mc-tag mc-tag-muted mc-model-row-protocol">
                 {modelProtocolOption(model.protocol, t).shortLabel}

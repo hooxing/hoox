@@ -393,12 +393,11 @@ async function readEarlierTurns<T>(
 ) {
   const results: T[] = [];
   if (turns.length < 2) return results;
-  const {
-    rows: [saved],
-  } = await client.query<{ audit: string; attempt: string }>(
-    `SELECT current_setting('app.evaluation_cell_audit') AS audit,current_setting('app.evaluation_cell_attempt') AS attempt`,
-  );
-  if (!saved) throw new EvaluationRedesignError("FORBIDDEN");
+  const [saved] = (
+    await client.query(
+      `SELECT current_setting('app.evaluation_cell_audit') AS audit,current_setting('app.evaluation_cell_attempt') AS attempt`,
+    )
+  ).rows as [{ audit: string; attempt: string }];
   for (const turn of turns.slice(0, -1)) {
     await client.query("SELECT set_config('app.evaluation_turn_run',$1,true)", [turn.run_id]);
     const {
@@ -473,12 +472,13 @@ export class PgEvaluationDetails {
         JOIN admin_evaluation_cell c ON (c.suite_id,c.evaluation_run_id,c.case_id,c.tenant_id,c.run_id)=
           (r.suite_id,r.evaluation_run_id,r.case_id,r.tenant_id,r.run_id)`)
       ).rows[0];
-      // 评分记录的 Attempt ID 是唯一事实来源，规则见 evidenceAttemptFor。
-      // 扮演失败不开放脚本评分。详情仍可读取扮演前已取证的末轮回复。
-      const simulationAttempt =
-        dialogue?.stop_reason === "simulation_error" ? dialogue.attempt_id : undefined;
-      const attempt = simulationAttempt
-        ? attempts.find((a) => a.attempt_id === simulationAttempt)
+      // 取消和扮演失败不开放脚本评分。详情仍可读取已经完成的轮次。
+      const completedAttempt =
+        dialogue?.stop_reason === "simulation_error" || dialogue?.stop_reason === "cancelled"
+          ? dialogue.attempt_id
+          : undefined;
+      const attempt = completedAttempt
+        ? attempts.find((a) => a.attempt_id === completedAttempt)
         : evidenceAttemptFor(attempts, result);
       const basis = evidenceBasisOf(result);
       const { data, allowed: liveAccess } = await readAuditedAttempt(

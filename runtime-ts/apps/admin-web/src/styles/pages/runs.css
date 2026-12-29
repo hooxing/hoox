@@ -46,10 +46,6 @@
   padding: 11px 8px;
 }
 
-.run-table th {
-  white-space: normal;
-}
-
 .run-table th:first-child,
 .run-table td:first-child {
   padding-left: 16px;

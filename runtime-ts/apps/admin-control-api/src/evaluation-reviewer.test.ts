@@ -355,6 +355,7 @@ describe("Admin Control 模型评审调用", () => {
     await expect(
       callEvaluationReviewer({
         ...input,
+        rubric: "检查每项订单的处理结果。".repeat(300),
         evidence,
         priorTurns: [
           {
@@ -376,13 +377,32 @@ describe("Admin Control 模型评审调用", () => {
     });
   });
 
+  it("扮演用户时完整发送二十轮长回复", async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>(async () =>
+      response({ content: '{"action":"completed","text":"已完成"}' }),
+    );
+    vi.stubGlobal("fetch", fetch);
+    const simulation = {
+      goal: "核对订单",
+      turns: Array.from({ length: 20 }, (_, index) => ({
+        user: `核对第 ${index + 1} 份订单`,
+        assistant: "中".repeat(13_000),
+      })),
+    };
+    expect(await callEvaluationReviewer({ ...input, simulation })).toMatchObject({
+      action: "completed",
+    });
+    const request = JSON.parse(String(fetch.mock.calls[0]?.[1]?.body));
+    expect(JSON.parse(request.messages[1].content)).toEqual(simulation);
+  });
+
   it("按 JSON 序列化后的 UTF-8 总字节数限制证据", async () => {
     const fetch = vi.fn();
     vi.stubGlobal("fetch", fetch);
     await expect(
       callEvaluationReviewer({
         ...input,
-        evidence: { ...input.evidence, finalText: "中".repeat(20_000) },
+        evidence: { ...input.evidence, finalText: "中".repeat(700_000) },
       }),
     ).rejects.toThrow("review_evidence_too_large");
     expect(fetch).not.toHaveBeenCalled();

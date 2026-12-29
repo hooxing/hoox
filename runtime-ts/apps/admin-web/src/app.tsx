@@ -266,9 +266,7 @@ function SubmissionList({
               aria-pressed={submission.submissionId === selectedId}
               onClick={() => onSelect(submission.submissionId)}
             >
-              <span className="submission-title" title={submission.displayName}>
-                {submission.displayName}
-              </span>
+              <span className="submission-title">{submission.displayName}</span>
               <span className="submission-key">
                 {resolveSkillSubmissionVersionLabel(submission)}
               </span>

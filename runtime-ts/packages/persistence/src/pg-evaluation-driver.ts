@@ -308,26 +308,26 @@ export class PgEvaluationDriver {
         turn = turns.at(-1);
         if (turn && turn.run_id !== runId) throw new Error("evaluation_turn_mismatch");
         const history = [...(snapshot.prior_turns ?? [])];
+        const readSample = (id: string): Promise<EvaluationEvidence> =>
+          abortable(this.readEvidence(userId, tenantId, id, evidenceExpires), evidenceSignal).catch(
+            () => ({ finalText: "", toolCalls: [], artifacts: [], unavailable: true }),
+          );
         const samples: EvaluationEvidence[] = [];
-        for (const item of turns.length ? turns : [undefined]) {
-          const sample: EvaluationEvidence = await abortable(
-            this.readEvidence(userId, tenantId, item?.run_id ?? runId, evidenceExpires),
-            evidenceSignal,
-          ).catch(() => ({ finalText: "", toolCalls: [], artifacts: [], unavailable: true }));
-          if (item?.attempt_id && sample.attemptId !== item.attempt_id)
+        for (const item of turns.slice(0, -1)) {
+          const sample = await readSample(item.run_id);
+          if (sample.attemptId !== item.attempt_id)
             throw new Error("evaluation_turn_attempt_changed");
-          if (item && item.run_id !== runId)
-            history.push({
-              runId: item.run_id,
-              createdAt: item.created_at.toISOString(),
-              userText: item.input,
-              assistantText: sample.finalText,
-              attachmentNames: [],
-            });
+          history.push({
+            runId: item.run_id,
+            createdAt: item.created_at.toISOString(),
+            userText: item.input,
+            assistantText: sample.finalText,
+            attachmentNames: [],
+          });
           samples.push(sample);
         }
-        const last = samples.at(-1);
-        if (!last) throw new Error("evaluation_evidence_unavailable");
+        const last = await readSample(runId);
+        samples.push(last);
         const evidence: EvaluationEvidence = {
           ...last,
           toolCalls: samples.flatMap((sample) => sample.toolCalls),

@@ -6,12 +6,13 @@ type Row = EvaluationMatrix["rows"][number];
 
 // 行顺序与用例列表一致：按用例创建时间，并列时按标识。
 export const evaluationMatrixRowsSql = `WITH snapshots AS MATERIALIZED (
-  SELECT j.case_id,j.batch_id,j.case_name,j.is_imported,j.outcome,j.score,
+  SELECT j.case_id,j.batch_id,j.case_name,j.is_imported,j.outcome,j.score,dialogue.turn_count,dialogue.stop_reason,
     (j.outcome='unknown' AND r.outcome='unknown'
       AND COALESCE(r.assertion_results @> '[{"reasonCode":"local_grader_pending"}]'::jsonb,false)) AS waiting_script,
     test_case.created_at AS position
   FROM unnest($1::text[]) AS selected(batch_id)
   JOIN admin_evaluation_matrix_cells j ON j.batch_id=selected.batch_id AND j.suite_id=$2
+  LEFT JOIN admin_evaluation_turn_summary dialogue ON (dialogue.evaluation_run_id,dialogue.case_id)=(j.batch_id,j.case_id)
   JOIN agent_evaluation_cases test_case ON test_case.suite_id=$2 AND test_case.id=j.case_id
   LEFT JOIN agent_evaluation_results r ON r.evaluation_run_id=j.batch_id AND r.suite_id=j.suite_id AND r.case_id=j.case_id
   WHERE ($5::text IS NULL OR (test_case.created_at,test_case.id COLLATE "C")>(SELECT prior.created_at,prior.id COLLATE "C"
@@ -36,7 +37,7 @@ export const evaluationMatrixRowsSql = `WITH snapshots AS MATERIALIZED (
     (array_agg(case_name ORDER BY (batch_id=$3) DESC,array_position($4::text[],batch_id)))[1] AS name,
     (array_agg(is_imported ORDER BY (batch_id=$3) DESC,array_position($4::text[],batch_id)))[1] AS imported,
     jsonb_object_agg(batch_id,jsonb_strip_nulls(jsonb_build_object('batchId',batch_id,'outcome',outcome,
-      'score',score,'waitingForScript',CASE WHEN waiting_script THEN true END,
+      'turnCount',turn_count,'stopReason',stop_reason,'score',score,'waitingForScript',CASE WHEN waiting_script THEN true END,
       'change',change,'changeReason',reason,'canOpenDetail',true))) AS cells
   FROM compared GROUP BY case_id
   HAVING $6='all' OR ($6='regressed' AND bool_or(change='regressed'))

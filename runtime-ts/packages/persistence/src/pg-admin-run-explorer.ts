@@ -659,7 +659,7 @@ export class PgAdminRunExplorerRepository implements RunExplorerRepository {
           await client.query<{ latest_attempt_id: string | null }>(
             `SELECT latest_attempt_id FROM admin_run_directory WHERE tenant_id=$1 AND run_id=$2 AND origin='evaluation' AND status='succeeded'
              AND EXISTS(SELECT 1 FROM admin_evaluation_review_executor e JOIN agent_evaluation_runs b ON b.created_by=e.user_id AND b.tenant_id=e.tenant_id
-               JOIN agent_evaluation_case_jobs j ON j.evaluation_run_id=b.id WHERE e.tenant_id=$1 AND j.planned_run_id=$2)`,
+               JOIN agent_evaluation_case_jobs j ON j.evaluation_run_id=b.id WHERE e.tenant_id=$1 AND j.planned_run_id=admin_run_directory.thread_id AND j.tenant_id=$1)`,
             [tenantId, runId],
           )
         ).rows[0]?.latest_attempt_id;

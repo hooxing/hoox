@@ -10,6 +10,16 @@ const parse = (format: "csv" | "jsonl", body: string) =>
   parseEvaluationCaseFile(format, Buffer.from(body));
 
 describe("评测批量文件", () => {
+  it("多轮题按 JSONL 往返，拒绝超限轮数和 CSV 丢字段", () => {
+    const item = { ...fixture, goal: "确认订单", maxTurns: 20 };
+    expect(parse("jsonl", renderEvaluationCaseFile("jsonl", [item])).cases).toEqual([item]);
+    for (const fields of [{ goal: "  " }, { maxTurns: 21 }, { maxTurns: 0 }, { maxTurns: 1.5 }])
+      expect(parse("jsonl", JSON.stringify({ ...item, ...fields })).report.valid).toBe(false);
+    expect(() => renderEvaluationCaseFile("csv", [fixture, item])).toThrow("INVALID_REQUEST");
+    expect(
+      parse("csv", "name_json,input_text_json,assertions_json,goal,maxTurns\n").report.valid,
+    ).toBe(false);
+  });
   it.each(["csv", "jsonl"] as const)("%s 往返保留文本但不生成公式单元格", (format) => {
     const withToolSuccess = {
       ...fixture,

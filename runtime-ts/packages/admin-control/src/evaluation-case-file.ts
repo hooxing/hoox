@@ -373,6 +373,8 @@ export function renderEvaluationCaseFile(
   cases: EvaluationPortableCase[],
 ): string {
   if (format === "jsonl") return cases.map((item) => `${JSON.stringify(item)}\n`).join("");
+  if (cases.some((item) => item.goal !== undefined || item.maxTurns !== undefined))
+    throw evaluationFieldError("/format", "INVALID_VALUE", "CSV 不支持多轮题，请使用 JSONL 导出");
   const cell = (value: unknown) => `"${JSON.stringify(value).replaceAll('"', '""')}"`;
   const hasToolResponses = cases.some((item) => item.toolResponses !== undefined);
   const header = hasToolResponses ? [...csvHeader, csvToolResponsesHeader] : csvHeader;

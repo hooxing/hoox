@@ -2400,8 +2400,8 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
       await client.query(
         `WITH budget AS (
           SELECT count(*) AS calls,coalesce(sum(evidence_bytes),0) AS bytes
-          FROM evaluation_local_grader_evidence
-          WHERE tenant_id=$1 AND attempt_id=$2
+          FROM evaluation_local_grader_evidence e JOIN execution_attempts a USING(tenant_id,attempt_id)
+          WHERE e.tenant_id=$1 AND a.thread_id=$7 AND (a.attempt_id=$2 OR a.run_id<>$8)
         ) INSERT INTO evaluation_local_grader_evidence
           (tenant_id,attempt_id,call_id,evidence_json,expires_at)
         SELECT permit.tenant_id,permit.attempt_id,permit.call_id,
@@ -2419,6 +2419,8 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
           permit.callId,
           bounded,
           this.options.evaluationArgumentRetentionDays ?? 30,
+          fence.scope.threadId,
+          fence.scope.runId,
         ],
       );
     });

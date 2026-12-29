@@ -4558,7 +4558,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Schema_e4fac322c47d5880"
+                  "$ref": "#/components/schemas/Schema_07eea8f2f6bad535"
                 }
               }
             }
@@ -4639,7 +4639,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Schema_fead0029eefc3919"
+                "$ref": "#/components/schemas/Schema_5befe1dcb13eef1a"
               }
             }
           }
@@ -4847,7 +4847,7 @@
                       "type": "string"
                     },
                     "data": {
-                      "$ref": "#/components/schemas/Schema_728a4b48072fbeae"
+                      "$ref": "#/components/schemas/Schema_ec8d2b064e34af66"
                     }
                   }
                 }
@@ -5526,7 +5526,7 @@
                       "type": "string"
                     },
                     "data": {
-                      "$ref": "#/components/schemas/Schema_22b55acf78bbb5f5"
+                      "$ref": "#/components/schemas/Schema_2a5bb62f43d6cdaa"
                     }
                   }
                 }
@@ -5634,7 +5634,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Schema_9078ae89c66e5c75"
+                  "$ref": "#/components/schemas/Schema_bd3d8aa5c10c0881"
                 }
               }
             }
@@ -5755,7 +5755,7 @@
                       "type": "string"
                     },
                     "data": {
-                      "$ref": "#/components/schemas/Schema_976a1fb877edcf64"
+                      "$ref": "#/components/schemas/Schema_b00ccb64c1d2ae87"
                     }
                   }
                 }
@@ -12930,7 +12930,7 @@
           }
         }
       },
-      "Schema_fe0be0bce53c2d40": {
+      "Schema_2519ffddd94e8ef7": {
         "additionalProperties": false,
         "type": "object",
         "required": ["inputText", "assertions", "attachments"],
@@ -12944,6 +12944,17 @@
           },
           "judgement": {
             "$ref": "#/components/schemas/Schema_1931dff19e05474d"
+          },
+          "goal": {
+            "minLength": 1,
+            "maxLength": 65536,
+            "pattern": "^(?![\\s\\S]*\\u0000)[\\s\\S]*\\S[\\s\\S]*$",
+            "type": "string"
+          },
+          "maxTurns": {
+            "minimum": 1,
+            "maximum": 20,
+            "type": "integer"
           },
           "inputText": {
             "maxLength": 65536,
@@ -13017,7 +13028,7 @@
           }
         }
       },
-      "Schema_eeba4a5671ef3d00": {
+      "Schema_7ce64f8d15ae0d90": {
         "additionalProperties": false,
         "type": "object",
         "required": ["caseId", "name", "imported", "content"],
@@ -13037,11 +13048,11 @@
             "type": "boolean"
           },
           "content": {
-            "$ref": "#/components/schemas/Schema_fe0be0bce53c2d40"
+            "$ref": "#/components/schemas/Schema_2519ffddd94e8ef7"
           }
         }
       },
-      "Schema_8e67468943b8d081": {
+      "Schema_e5ca4d65f27df0ad": {
         "additionalProperties": false,
         "type": "object",
         "required": ["contentAccess", "contentVersion", "items"],
@@ -13059,7 +13070,7 @@
             "maxItems": 100,
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/Schema_eeba4a5671ef3d00"
+              "$ref": "#/components/schemas/Schema_7ce64f8d15ae0d90"
             }
           },
           "nextCursor": {
@@ -13141,7 +13152,7 @@
           }
         }
       },
-      "Schema_e4fac322c47d5880": {
+      "Schema_07eea8f2f6bad535": {
         "additionalProperties": false,
         "type": "object",
         "required": ["version", "requestId", "data"],
@@ -13159,7 +13170,7 @@
           "data": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/Schema_8e67468943b8d081"
+                "$ref": "#/components/schemas/Schema_e5ca4d65f27df0ad"
               },
               {
                 "$ref": "#/components/schemas/Schema_4979512856b2e14f"
@@ -13196,11 +13207,22 @@
           }
         }
       },
-      "Schema_ed550e51e14a9274": {
+      "Schema_1d9cb17128c9f627": {
         "additionalProperties": false,
         "type": "object",
         "required": ["name", "inputText", "assertions", "attachments"],
         "properties": {
+          "goal": {
+            "minLength": 1,
+            "maxLength": 65536,
+            "pattern": "^(?![\\s\\S]*\\u0000)[\\s\\S]*\\S[\\s\\S]*$",
+            "type": "string"
+          },
+          "maxTurns": {
+            "minimum": 1,
+            "maximum": 20,
+            "type": "integer"
+          },
           "name": {
             "minLength": 1,
             "maxLength": 200,
@@ -13272,10 +13294,28 @@
           }
         }
       },
-      "Schema_9a4638be5e6b7bce": {
+      "Schema_1f35e8f928858c6d": {
         "additionalProperties": false,
         "type": "object",
         "properties": {
+          "goal": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "maxLength": 65536,
+                "pattern": "^(?![\\s\\S]*\\u0000)[\\s\\S]*\\S[\\s\\S]*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "maxTurns": {
+            "minimum": 1,
+            "maximum": 20,
+            "type": "integer"
+          },
           "name": {
             "minLength": 1,
             "maxLength": 200,
@@ -13365,7 +13405,7 @@
         },
         "minProperties": 1
       },
-      "Schema_fead0029eefc3919": {
+      "Schema_5befe1dcb13eef1a": {
         "additionalProperties": false,
         "type": "object",
         "required": ["expectedContentVersion", "operations"],
@@ -13391,7 +13431,7 @@
                       "type": "string"
                     },
                     "value": {
-                      "$ref": "#/components/schemas/Schema_ed550e51e14a9274"
+                      "$ref": "#/components/schemas/Schema_1d9cb17128c9f627"
                     }
                   }
                 },
@@ -13411,7 +13451,7 @@
                       "type": "string"
                     },
                     "changes": {
-                      "$ref": "#/components/schemas/Schema_9a4638be5e6b7bce"
+                      "$ref": "#/components/schemas/Schema_1f35e8f928858c6d"
                     }
                   }
                 },
@@ -13681,7 +13721,7 @@
           }
         }
       },
-      "Schema_728a4b48072fbeae": {
+      "Schema_ec8d2b064e34af66": {
         "additionalProperties": false,
         "type": "object",
         "required": [
@@ -13710,6 +13750,11 @@
             "type": "integer"
           },
           "totalRuns": {
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "maxSimulatedReplies": {
             "minimum": 0,
             "maximum": 9007199254740991,
             "type": "integer"
@@ -14227,11 +14272,44 @@
           }
         }
       },
-      "Schema_1c5d9e27cb9091e9": {
+      "Schema_57efc50305cb0304": {
         "additionalProperties": false,
         "type": "object",
         "required": ["batchId", "outcome", "change", "canOpenDetail"],
         "properties": {
+          "turnCount": {
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "stopReason": {
+            "anyOf": [
+              {
+                "const": "completed",
+                "type": "string"
+              },
+              {
+                "const": "blocked",
+                "type": "string"
+              },
+              {
+                "const": "max_turns",
+                "type": "string"
+              },
+              {
+                "const": "simulation_error",
+                "type": "string"
+              },
+              {
+                "const": "run_failed",
+                "type": "string"
+              },
+              {
+                "const": "cancelled",
+                "type": "string"
+              }
+            ]
+          },
           "batchId": {
             "minLength": 3,
             "maxLength": 128,
@@ -14387,7 +14465,7 @@
           }
         }
       },
-      "Schema_8f4a1453b4481662": {
+      "Schema_6ed375b6d97205c4": {
         "additionalProperties": false,
         "type": "object",
         "required": ["cells", "caseId", "name", "imported"],
@@ -14397,7 +14475,7 @@
             "maxItems": 6,
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/Schema_1c5d9e27cb9091e9"
+              "$ref": "#/components/schemas/Schema_57efc50305cb0304"
             }
           },
           "sampleRates": {
@@ -14424,7 +14502,7 @@
           }
         }
       },
-      "Schema_4c260061ad6b791d": {
+      "Schema_3cec9581bc58968c": {
         "additionalProperties": false,
         "type": "object",
         "required": ["cells", "caseId", "imported", "name"],
@@ -14434,7 +14512,7 @@
             "maxItems": 6,
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/Schema_1c5d9e27cb9091e9"
+              "$ref": "#/components/schemas/Schema_57efc50305cb0304"
             }
           },
           "sampleRates": {
@@ -14460,7 +14538,7 @@
           }
         }
       },
-      "Schema_22b55acf78bbb5f5": {
+      "Schema_2a5bb62f43d6cdaa": {
         "additionalProperties": false,
         "type": "object",
         "required": ["baselineBatchId", "columns", "rows"],
@@ -14491,10 +14569,10 @@
             "items": {
               "anyOf": [
                 {
-                  "$ref": "#/components/schemas/Schema_8f4a1453b4481662"
+                  "$ref": "#/components/schemas/Schema_6ed375b6d97205c4"
                 },
                 {
-                  "$ref": "#/components/schemas/Schema_4c260061ad6b791d"
+                  "$ref": "#/components/schemas/Schema_3cec9581bc58968c"
                 }
               ]
             }
@@ -14714,7 +14792,7 @@
           }
         }
       },
-      "Schema_4af1b3abb8685a9e": {
+      "Schema_70b66c90c930d3cf": {
         "additionalProperties": false,
         "type": "object",
         "required": ["inputText", "assertions", "attachments", "explanations"],
@@ -14728,6 +14806,17 @@
           },
           "judgement": {
             "$ref": "#/components/schemas/Schema_1931dff19e05474d"
+          },
+          "goal": {
+            "minLength": 1,
+            "maxLength": 65536,
+            "pattern": "^(?![\\s\\S]*\\u0000)[\\s\\S]*\\S[\\s\\S]*$",
+            "type": "string"
+          },
+          "maxTurns": {
+            "minimum": 1,
+            "maximum": 20,
+            "type": "integer"
           },
           "inputText": {
             "maxLength": 65536,
@@ -14824,6 +14913,37 @@
               "$ref": "#/components/schemas/Schema_952f428c3cef41ec"
             }
           },
+          "turns": {
+            "maxItems": 20,
+            "type": "array",
+            "items": {
+              "additionalProperties": false,
+              "type": "object",
+              "required": ["input", "simulated", "actualToolCalls"],
+              "properties": {
+                "input": {
+                  "type": "string"
+                },
+                "simulated": {
+                  "type": "boolean"
+                },
+                "finalReply": {
+                  "type": "string"
+                },
+                "actualToolCalls": {
+                  "maxItems": 128,
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Schema_952f428c3cef41ec"
+                  }
+                }
+              }
+            }
+          },
+          "stopExplanation": {
+            "maxLength": 2000,
+            "type": "string"
+          },
           "actualArtifacts": {
             "maxItems": 128,
             "type": "array",
@@ -14881,7 +15001,7 @@
           }
         }
       },
-      "Schema_27fafb5a646befc4": {
+      "Schema_e13c133f9c37b304": {
         "additionalProperties": false,
         "type": "object",
         "required": [
@@ -14911,6 +15031,39 @@
           },
           "imported": {
             "type": "boolean"
+          },
+          "turnCount": {
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "stopReason": {
+            "anyOf": [
+              {
+                "const": "completed",
+                "type": "string"
+              },
+              {
+                "const": "blocked",
+                "type": "string"
+              },
+              {
+                "const": "max_turns",
+                "type": "string"
+              },
+              {
+                "const": "simulation_error",
+                "type": "string"
+              },
+              {
+                "const": "run_failed",
+                "type": "string"
+              },
+              {
+                "const": "cancelled",
+                "type": "string"
+              }
+            ]
           },
           "batchId": {
             "minLength": 3,
@@ -15003,11 +15156,11 @@
             "type": "boolean"
           },
           "content": {
-            "$ref": "#/components/schemas/Schema_4af1b3abb8685a9e"
+            "$ref": "#/components/schemas/Schema_70b66c90c930d3cf"
           }
         }
       },
-      "Schema_d7c1de6e2292ea61": {
+      "Schema_c33daab37effd4ed": {
         "additionalProperties": false,
         "type": "object",
         "required": [
@@ -15023,6 +15176,39 @@
           "imported"
         ],
         "properties": {
+          "turnCount": {
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "stopReason": {
+            "anyOf": [
+              {
+                "const": "completed",
+                "type": "string"
+              },
+              {
+                "const": "blocked",
+                "type": "string"
+              },
+              {
+                "const": "max_turns",
+                "type": "string"
+              },
+              {
+                "const": "simulation_error",
+                "type": "string"
+              },
+              {
+                "const": "run_failed",
+                "type": "string"
+              },
+              {
+                "const": "cancelled",
+                "type": "string"
+              }
+            ]
+          },
           "batchId": {
             "minLength": 3,
             "maxLength": 128,
@@ -15130,7 +15316,7 @@
           }
         }
       },
-      "Schema_194a66f404eaec7a": {
+      "Schema_017e7d38fffbddcd": {
         "additionalProperties": false,
         "type": "object",
         "required": [
@@ -15146,6 +15332,39 @@
           "name"
         ],
         "properties": {
+          "turnCount": {
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "stopReason": {
+            "anyOf": [
+              {
+                "const": "completed",
+                "type": "string"
+              },
+              {
+                "const": "blocked",
+                "type": "string"
+              },
+              {
+                "const": "max_turns",
+                "type": "string"
+              },
+              {
+                "const": "simulation_error",
+                "type": "string"
+              },
+              {
+                "const": "run_failed",
+                "type": "string"
+              },
+              {
+                "const": "cancelled",
+                "type": "string"
+              }
+            ]
+          },
           "batchId": {
             "minLength": 3,
             "maxLength": 128,
@@ -15252,7 +15471,7 @@
           }
         }
       },
-      "Schema_9078ae89c66e5c75": {
+      "Schema_bd3d8aa5c10c0881": {
         "additionalProperties": false,
         "type": "object",
         "required": ["version", "requestId", "data"],
@@ -15270,15 +15489,15 @@
           "data": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/Schema_27fafb5a646befc4"
+                "$ref": "#/components/schemas/Schema_e13c133f9c37b304"
               },
               {
                 "anyOf": [
                   {
-                    "$ref": "#/components/schemas/Schema_d7c1de6e2292ea61"
+                    "$ref": "#/components/schemas/Schema_c33daab37effd4ed"
                   },
                   {
-                    "$ref": "#/components/schemas/Schema_194a66f404eaec7a"
+                    "$ref": "#/components/schemas/Schema_017e7d38fffbddcd"
                   }
                 ]
               }
@@ -15397,10 +15616,10 @@
           }
         }
       },
-      "Schema_976a1fb877edcf64": {
+      "Schema_b00ccb64c1d2ae87": {
         "additionalProperties": false,
         "type": "object",
-        "required": ["name", "input", "finalReply", "toolCalls"],
+        "required": ["name", "input", "finalReply", "turns", "toolCalls"],
         "properties": {
           "name": {
             "type": "string"
@@ -15410,6 +15629,24 @@
           },
           "finalReply": {
             "type": "string"
+          },
+          "turns": {
+            "minItems": 1,
+            "maxItems": 20,
+            "type": "array",
+            "items": {
+              "additionalProperties": false,
+              "type": "object",
+              "required": ["input", "finalReply"],
+              "properties": {
+                "input": {
+                  "type": "string"
+                },
+                "finalReply": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "toolCalls": {
             "type": "array",

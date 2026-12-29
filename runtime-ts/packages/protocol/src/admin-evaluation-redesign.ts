@@ -71,7 +71,17 @@ const EvaluationToolResponsesSchema = Type.Array(ToolResponse, { maxItems: 64 })
 export function isEvaluationToolResponses(value: unknown): value is EvaluationToolResponse[] {
   return Value.Check(EvaluationToolResponsesSchema, value);
 }
+const Goal = Type.String({
+  minLength: 1,
+  maxLength: 65536,
+  pattern: "^(?![\\s\\S]*\\u0000)[\\s\\S]*\\S[\\s\\S]*$",
+});
+const dialogue = {
+  goal: Type.Optional(Goal),
+  maxTurns: Type.Optional(Type.Integer({ minimum: 1, maximum: 20 })),
+};
 const caseInput = {
+  ...dialogue,
   name: EvaluationCaseSchema.properties.name,
   inputText: EvaluationCaseSchema.properties.inputText,
   assertions: Assertions,
@@ -120,6 +130,7 @@ const CaseContent = Type.Object(
   {
     priorTurns: Type.Optional(PriorTurns),
     judgement: Type.Optional(EvaluationCaseJudgementSchema),
+    ...dialogue,
     inputText: caseInput.inputText,
     assertions: Assertions,
     toolResponses: caseInput.toolResponses,
@@ -150,7 +161,7 @@ const UpdateAttachments = Type.Array(
 );
 const NewCase = Type.Object({ ...caseInput, attachments: NewAttachments }, strict);
 const CaseChanges = Type.Partial(
-  Type.Object({ ...caseInput, attachments: UpdateAttachments }, strict),
+  Type.Object({ ...caseInput, goal: nullable(Goal), attachments: UpdateAttachments }, strict),
   { ...strict, minProperties: 1 },
 );
 export const EvaluationCasesUpdateSchema = Type.Object(
@@ -692,6 +703,7 @@ const BatchPreview = Type.Object(
     suiteVersion: Version,
     totalCases: Count,
     totalRuns: Count,
+    maxSimulatedReplies: Type.Optional(Count),
     missingTools: Type.Array(MissingTool),
     estimate: nullable(Metrics),
   },
@@ -768,8 +780,15 @@ const MatrixQuery = Type.Object(
   },
   strict,
 );
+const dialogueSummary = {
+  turnCount: Type.Optional(Count),
+  stopReason: Type.Optional(
+    literals("completed", "blocked", "max_turns", "simulation_error", "run_failed", "cancelled"),
+  ),
+};
 const MatrixCell = Type.Object(
   {
+    ...dialogueSummary,
     batchId: IdSchema,
     outcome: CellOutcome,
     score: Type.Optional(Rate),
@@ -859,6 +878,7 @@ const AssertionSummary = Type.Object(
   strict,
 );
 const CaseDetailSummary = {
+  ...dialogueSummary,
   batchId: IdSchema,
   suiteId: IdSchema,
   outcome: CaseOutcome,
@@ -882,24 +902,38 @@ const EvidenceGaps = Type.Object(
   { missingEvents: Count, incompleteArguments: Type.Boolean() },
   strict,
 );
+const ActualToolCalls = Type.Array(
+  Type.Object(
+    {
+      toolName: Type.String({ minLength: 1, maxLength: 128 }),
+      status: Type.Optional(literals("succeeded", "failed", "unknown")),
+      arguments: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
+    },
+    strict,
+  ),
+  { maxItems: 128 },
+);
 const CaseDetailContent = Type.Object(
   {
     ...CaseContent.properties,
     evidenceGaps: Type.Optional(EvidenceGaps),
     finalReply: Type.Optional(Type.String()),
-    actualToolCalls: Type.Optional(
+    actualToolCalls: Type.Optional(ActualToolCalls),
+    turns: Type.Optional(
       Type.Array(
         Type.Object(
           {
-            toolName: Type.String({ minLength: 1, maxLength: 128 }),
-            status: Type.Optional(literals("succeeded", "failed", "unknown")),
-            arguments: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
+            input: Type.String(),
+            simulated: Type.Boolean(),
+            finalReply: Type.Optional(Type.String()),
+            actualToolCalls: ActualToolCalls,
           },
           strict,
         ),
-        { maxItems: 128 },
+        { maxItems: 20 },
       ),
     ),
+    stopExplanation: Type.Optional(Type.String({ maxLength: 2000 })),
     actualArtifacts: Type.Optional(
       Type.Array(
         Type.Object(
@@ -1091,6 +1125,10 @@ const LocalGraderEvidence = Type.Object(
     name: Type.String(),
     input: Type.String(),
     finalReply: Type.String(),
+    turns: Type.Array(Type.Object({ input: Type.String(), finalReply: Type.String() }, strict), {
+      minItems: 1,
+      maxItems: 20,
+    }),
     toolCalls: Type.Array(
       Type.Union([
         LocalGraderToolCall,

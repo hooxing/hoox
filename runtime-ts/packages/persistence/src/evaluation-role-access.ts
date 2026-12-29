@@ -126,7 +126,14 @@ export async function grantEvaluationAccess(
         [context.schema],
       )
     ).rows[0]?.present === true;
+  const hasTurns = (
+    await client.query(
+      `SELECT to_regclass(format('%I.evaluation_turn_command',$1::text)) AS present`,
+      [context.schema],
+    )
+  ).rows[0]?.present;
   const schemaReads = [
+    ...(hasTurns ? ["evaluation_turn_command"] : []),
     ...reads,
     ...(hasLegacyAvailability ? ["agent_definition_tenants"] : []),
     ...(hasSkillGate ? ["user_app_skill_center_write_gate"] : []),

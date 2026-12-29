@@ -28,6 +28,7 @@ describe("评测改版接口契约", () => {
         name: "检查订单",
         input: "提交订单",
         finalReply: "已提交",
+        turns: [{ input: "提交订单", finalReply: "已提交" }],
         toolCalls: [
           {
             tool: "http__order",

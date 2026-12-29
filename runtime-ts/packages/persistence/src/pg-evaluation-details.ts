@@ -47,6 +47,16 @@ type Case = {
   status: Detail["outcome"] | "starting" | "completed";
   assertion_kinds: string[];
 };
+type DialogueTurn = {
+  input: string;
+  run_id: string;
+  turn_number: number;
+  attempt_id: string | null;
+  goal: string;
+  max_turns: number;
+  explanation: string | null;
+  stop_reason: Detail["stopReason"] | null;
+};
 type Attempt = {
   attempt_id: string;
   has_events: boolean;
@@ -96,7 +106,7 @@ async function bindCell(
   await client.query(
     `SELECT set_config('app.evaluation_cell_suite',$1,true),
     set_config('app.evaluation_cell_batch',$2,true),set_config('app.evaluation_cell_case',$3,true),
-    set_config('app.evaluation_cell_audit','',true),set_config('app.evaluation_cell_attempt','',true)`,
+    set_config('app.evaluation_turn_run','',true),set_config('app.evaluation_cell_audit','',true),set_config('app.evaluation_cell_attempt','',true)`,
     [p.suiteId, p.batchId, p.caseId],
   );
   const row = (await client.query<Case>("SELECT * FROM admin_evaluation_cell")).rows[0];
@@ -362,6 +372,77 @@ async function actualArtifacts(client: PoolClient) {
   return artifacts;
 }
 
+async function dialogueTurns(client: PoolClient, cell: Case, p: Path) {
+  const { rows } = await client.query<DialogueTurn>(
+    `SELECT * FROM admin_evaluation_turns
+    WHERE evaluation_run_id=$1 AND case_id=$2 AND tenant_id=$3 ORDER BY turn_number`,
+    [p.batchId, p.caseId, cell.tenant_id],
+  );
+  return rows.slice(0, rows.findIndex((row) => row.run_id === cell.run_id) + 1);
+}
+
+// 每轮按实际 Run 和评分 Attempt 重新绑定审计；读完后恢复末轮绑定，供最终权限复核。
+async function readEarlierTurns<T>(
+  client: PoolClient,
+  actor: string,
+  p: Path,
+  cell: Case,
+  turns: DialogueTurn[],
+  read: (attempt: Attempt | undefined, turn: DialogueTurn) => Promise<T>,
+  category?: "local_grader",
+) {
+  const results: T[] = [];
+  if (turns.length < 2) return results;
+  const [saved] = (
+    await client.query(
+      `SELECT current_setting('app.evaluation_cell_audit') AS audit,current_setting('app.evaluation_cell_attempt') AS attempt`,
+    )
+  ).rows as [{ audit: string; attempt: string }];
+  for (const turn of turns.slice(0, -1)) {
+    await client.query("SELECT set_config('app.evaluation_turn_run',$1,true)", [turn.run_id]);
+    const {
+      rows: [attempt],
+    } = await client.query<Attempt>(
+      "SELECT * FROM admin_evaluation_cell_attempts WHERE attempt_id=$1",
+      [turn.attempt_id],
+    );
+    const result = await readAuditedAttempt(
+      client,
+      actor,
+      p,
+      { ...cell, run_id: turn.run_id },
+      attempt,
+      async () => {
+        const {
+          rows: [audited],
+        } = await client.query<DialogueTurn>(
+          "SELECT * FROM admin_evaluation_turns WHERE run_id=$1 AND input IS NOT NULL",
+          [turn.run_id],
+        );
+        if (!audited) throw new EvaluationRedesignError("FORBIDDEN");
+        return read(attempt, audited);
+      },
+      category,
+    );
+    if (!result.allowed) throw new EvaluationRedesignError("FORBIDDEN");
+    results.push(result.data);
+  }
+  await client.query(
+    "SELECT set_config('app.evaluation_turn_run','',true),set_config('app.evaluation_cell_audit',$1,true),set_config('app.evaluation_cell_attempt',$2,true)",
+    [saved.audit, saved.attempt],
+  );
+  return results;
+}
+
+function presentedTurn(turn: DialogueTurn, events: Awaited<ReturnType<typeof attemptEvents>>) {
+  return {
+    input: turn.input,
+    simulated: turn.turn_number > 1,
+    ...(events.finalReply === undefined ? {} : { finalReply: events.finalReply }),
+    actualToolCalls: events.actualToolCalls ?? [],
+  };
+}
+
 export class PgEvaluationDetails {
   constructor(private readonly pool: Pool) {}
 
@@ -373,6 +454,16 @@ export class PgEvaluationDetails {
   ): Promise<Detail> {
     return withTransaction(this.pool, async (client) => {
       const cell = await bindCell(client, actor, p, cli);
+      const {
+        rows: [dialogue],
+      } = await client.query<{
+        attempt_id: string | null;
+        turn_count: number;
+        stop_reason: Detail["stopReason"] | null;
+      }>(
+        "SELECT turn_count,stop_reason,attempt_id FROM admin_evaluation_turn_summary WHERE evaluation_run_id=$1 AND case_id=$2",
+        [p.batchId, p.caseId],
+      );
       const { rows: attempts } = await client.query<Attempt>(
         "SELECT * FROM admin_evaluation_cell_attempts ORDER BY created_at DESC,attempt_id DESC",
       );
@@ -381,8 +472,14 @@ export class PgEvaluationDetails {
         JOIN admin_evaluation_cell c ON (c.suite_id,c.evaluation_run_id,c.case_id,c.tenant_id,c.run_id)=
           (r.suite_id,r.evaluation_run_id,r.case_id,r.tenant_id,r.run_id)`)
       ).rows[0];
-      // 评分记录的 Attempt ID 是唯一事实来源，规则见 evidenceAttemptFor。
-      const attempt = evidenceAttemptFor(attempts, result);
+      // 取消和扮演失败不开放脚本评分。详情仍可读取已经完成的轮次。
+      const completedAttempt =
+        dialogue?.stop_reason === "simulation_error" || dialogue?.stop_reason === "cancelled"
+          ? dialogue.attempt_id
+          : undefined;
+      const attempt = completedAttempt
+        ? attempts.find((a) => a.attempt_id === completedAttempt)
+        : evidenceAttemptFor(attempts, result);
       const basis = evidenceBasisOf(result);
       const { data, allowed: liveAccess } = await readAuditedAttempt(
         client,
@@ -416,7 +513,7 @@ export class PgEvaluationDetails {
                 await client.query<{ assertionIndex: number; reason: string }>(
                   `SELECT f.assertion_index AS "assertionIndex",left(f.reason,2000) AS reason
            FROM agent_evaluation_model_review_results f JOIN admin_evaluation_cell c
-             ON (c.evaluation_run_id,c.suite_id,c.case_id,c.tenant_id,c.run_id,c.generation)=
+             ON (c.evaluation_run_id,c.suite_id,c.case_id,c.tenant_id,c.planned_run_id,c.generation)=
                 (f.evaluation_run_id,f.suite_id,f.case_id,f.tenant_id,f.run_id,f.generation)
            WHERE c.body_access ORDER BY f.assertion_index`,
                 )
@@ -437,22 +534,60 @@ export class PgEvaluationDetails {
             explanations.push(...verdicts);
             explanations.sort((a, b) => a.assertionIndex - b.assertionIndex);
           }
+          const records = snapshot && dialogue ? await dialogueTurns(client, cell, p) : [];
+          const last = records.at(-1);
           const evidence = snapshot && attempt ? await attemptEvents(client, attempt) : {};
+          const turns = await readEarlierTurns(
+            client,
+            actor,
+            p,
+            cell,
+            records,
+            async (item, turn) =>
+              presentedTurn(turn, item ? await attemptEvents(client, item) : {}),
+          );
+          if (last) turns.push(presentedTurn(last, evidence));
+          const calls = turns.flatMap((t) => t.actualToolCalls);
+          const conversation = last
+            ? {
+                goal: last.goal,
+                maxTurns: last.max_turns,
+                turns,
+                ...(last.explanation ? { stopExplanation: last.explanation } : {}),
+                ...(calls.length <= 128 ? { actualToolCalls: calls } : {}),
+              }
+            : {};
           const artifacts =
             snapshot && attempt && result ? await actualArtifacts(client) : undefined;
           const metric = await metrics(client);
           const modelGenerationMs = cell.run_id
             ? (
                 await client.query<{ duration_ms: string | null }>(
-                  "SELECT model_generation_ms AS duration_ms FROM admin_evaluation_selected_run_usage WHERE evaluation_run_id=$1 AND case_id=$2",
+                  "SELECT sum(model_generation_ms) AS duration_ms FROM admin_evaluation_selected_run_usage WHERE evaluation_run_id=$1 AND case_id=$2",
                   [p.batchId, p.caseId],
                 )
               ).rows[0]?.duration_ms
             : null;
-          return { snapshot, explanations, evidence, artifacts, metric, modelGenerationMs };
+          return {
+            snapshot,
+            explanations,
+            evidence,
+            artifacts,
+            metric,
+            modelGenerationMs,
+            conversation,
+          };
         },
       );
-      const { snapshot, explanations, evidence, artifacts, metric, modelGenerationMs } = data;
+      const {
+        snapshot,
+        explanations,
+        evidence,
+        artifacts,
+        metric,
+        modelGenerationMs,
+        conversation,
+      } = data;
       const allowed = liveAccess && !!snapshot;
       const assertions = cell.assertion_kinds.map((kind, assertionIndex): Assertion => {
         const entry = result?.assertion_results[assertionIndex];
@@ -479,6 +614,12 @@ export class PgEvaluationDetails {
         };
       });
       const summary = {
+        ...(dialogue
+          ? {
+              turnCount: dialogue.turn_count,
+              ...(dialogue.stop_reason ? { stopReason: dialogue.stop_reason } : {}),
+            }
+          : {}),
         caseId: p.caseId,
         batchId: p.batchId,
         suiteId: p.suiteId,
@@ -524,11 +665,12 @@ export class PgEvaluationDetails {
             ...(snapshot.prior_turns ? { priorTurns: snapshot.prior_turns } : {}),
             ...(snapshot.tool_responses ? { toolResponses: snapshot.tool_responses } : {}),
             ...(evidence.finalReply === undefined ? {} : { finalReply: evidence.finalReply }),
-            ...(result && evidence.actualToolCalls !== undefined
+            ...(result && !dialogue && evidence.actualToolCalls !== undefined
               ? { actualToolCalls: evidence.actualToolCalls }
               : {}),
             ...(artifacts === undefined ? {} : { actualArtifacts: artifacts }),
             ...(basis === undefined ? {} : { replyBasis: basis }),
+            ...conversation,
             explanations,
           },
         };
@@ -576,46 +718,69 @@ export class PgEvaluationDetails {
              FROM admin_evaluation_cell_snapshot snapshot LEFT JOIN admin_evaluation_cell_tool_responses responses ON true`,
           );
           if (!snapshot) return undefined;
-          const { finalReply, configuredCalls = [] } = await attemptEvents(client, attempt);
-          if (finalReply === undefined) return undefined;
-          const { rows } = await client.query<{ evidence_json: string | null; consumed_at: Date }>(
-            `SELECT evidence_json,consumed_at FROM admin_evaluation_local_grader_evidence
+          let count = 0;
+          const readMaterial = async (item: Attempt | undefined, input: string) => {
+            if (!item?.has_events) return undefined;
+            const { finalReply, configuredCalls = [] } = await attemptEvents(client, item);
+            if (finalReply === undefined) return undefined;
+            const { rows } = await client.query<{
+              evidence_json: string | null;
+              consumed_at: Date;
+            }>(
+              `SELECT evidence_json,consumed_at FROM admin_evaluation_local_grader_evidence
              ORDER BY consumed_at,permit_id LIMIT 129`,
-          );
-          if (
-            rows.length + configuredCalls.length > 128 ||
-            rows.some((row) => row.evidence_json === null)
-          )
-            return undefined;
-          const calls: Array<{ at: number; call: GraderEvidence["toolCalls"][number] }> = [];
-          for (const row of rows) {
-            if (row.evidence_json === null || row.evidence_json === "null") continue;
-            calls.push({
-              at: row.consumed_at.getTime(),
-              call: JSON.parse(row.evidence_json) as GraderEvidence["toolCalls"][number],
-            });
-          }
-          for (const row of configuredCalls) {
-            const tool = row.payload?.name;
-            const configured = snapshot.tool_responses?.find(
-              (response) => response.toolName === tool,
             );
-            if (!configured || typeof tool !== "string" || !row.occurred_at) return undefined;
-            calls.push({
-              at: row.occurred_at.getTime(),
-              call: {
-                tool,
-                configured: true,
-                ...(row.arguments ? { request: { arguments: row.arguments } } : {}),
-                response: { status: configured.status, body: configured.body },
-              },
-            });
-          }
+            count += rows.length + configuredCalls.length;
+            if (count > 128 || rows.some((row) => row.evidence_json === null)) return undefined;
+            const calls: Array<{ at: number; call: GraderEvidence["toolCalls"][number] }> = [];
+            for (const row of rows) {
+              if (row.evidence_json === null || row.evidence_json === "null") continue;
+              calls.push({
+                at: row.consumed_at.getTime(),
+                call: JSON.parse(row.evidence_json) as GraderEvidence["toolCalls"][number],
+              });
+            }
+            for (const row of configuredCalls) {
+              const tool = row.payload?.name;
+              const configured = snapshot.tool_responses?.find(
+                (response) => response.toolName === tool,
+              );
+              if (!configured || typeof tool !== "string" || !row.occurred_at) return undefined;
+              calls.push({
+                at: row.occurred_at.getTime(),
+                call: {
+                  tool,
+                  configured: true,
+                  ...(row.arguments ? { request: { arguments: row.arguments } } : {}),
+                  response: { status: configured.status, body: configured.body },
+                },
+              });
+            }
+            return {
+              turn: { input, finalReply },
+              toolCalls: calls.sort((left, right) => left.at - right.at).map(({ call }) => call),
+            };
+          };
+          const records = await dialogueTurns(client, cell, p);
+          const last = await readMaterial(attempt, records.at(-1)?.input ?? snapshot.input_text);
+          if (!last) return undefined;
+          const earlier = await readEarlierTurns(
+            client,
+            actor,
+            p,
+            cell,
+            records,
+            (item, turn) => readMaterial(item, turn.input),
+            "local_grader",
+          );
+          if (earlier.some((item) => !item)) return undefined;
+          const all = [...earlier.filter((item) => item !== undefined), last];
           const material = {
             name: snapshot.case_name,
             input: snapshot.input_text,
-            finalReply,
-            toolCalls: calls.sort((left, right) => left.at - right.at).map(({ call }) => call),
+            finalReply: last.turn.finalReply,
+            turns: all.map((item) => item.turn),
+            toolCalls: all.flatMap((item) => item.toolCalls),
           };
           return Buffer.byteLength(JSON.stringify(material)) <= 131072 ? material : undefined;
         },

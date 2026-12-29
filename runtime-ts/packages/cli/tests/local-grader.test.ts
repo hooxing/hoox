@@ -10,7 +10,8 @@ const cases = [
   { id: "case_wrong", name: "12 期", termMonths: 12 },
 ];
 const grader = `
-  const { name, toolCalls } = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+  const { name, toolCalls, turns, input, finalReply } = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+  if (turns.length!==2 || turns[0].input!==input || turns[1].finalReply!==finalReply) process.exit(98);
   if (process.env.HOOX_TOKEN || process.env.HOOX_CREDENTIAL_DIR) process.exit(99);
   if (name === "查询失败" && !process.argv.includes("--fixed")) {
     console.error("测试贷款表暂时不可用");
@@ -77,6 +78,10 @@ describe("eval run 本地脚本评分", () => {
           name: row.name,
           input: "请帮客户申请 8 万元贷款，分 24 期。",
           finalReply: "已提交。",
+          turns: [
+            { input: "请帮客户申请 8 万元贷款，分 24 期。", finalReply: "确认提交吗？" },
+            { input: "确认", finalReply: "已提交。" },
+          ],
           toolCalls: [
             {
               tool: "create_loan",

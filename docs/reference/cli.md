@@ -244,11 +244,21 @@ CLI 使用个人空间凭据和正文读取权限调用 `GET /v1/admin/control/e
 
 批次状态 `completed` 表示所有用例已结算。新结算的用例有任一断言明确失败就判为 `failed`；其余用例有无法判定的断言时记为 `unknown`。用 `eval case` 查看各条原因，已有结算保留其原始结果。`passRate` 等于通过数除以通过数与失败数之和，没有可判定用例时为 `null`。多目标运行应逐个等待回执里的批次，再按同一组批次 ID 比较。
 
-启动前会预览并向标准错误输出计划运行总数。请求的 `repeats` 默认是 1，每题最多运行 5 次，每次请求最多计划 6000 次运行。`maxConcurrency` 应用于每个批次。用 `hoox eval cases <suiteId>` 查用例 ID，把新增题目放进 `caseIds`，再在 `targets` 中指定仍可运行的旧 Revision，即可补跑。省略 `caseIds` 时使用该套件当前版本的全部题目。
+启动前会预览并向标准错误输出 Agent 回复次数上限。请求的 `repeats` 默认是 1，每题最多运行 5 次，多轮题按最多轮数计算，每次请求最多计划 6000 次 Agent 回复。`maxConcurrency` 应用于每个批次。用 `hoox eval cases <suiteId>` 查用例 ID，把新增题目放进 `caseIds`，再在 `targets` 中指定仍可运行的旧 Revision，即可补跑。省略 `caseIds` 时使用该套件当前版本的全部题目。
 
 用 `hoox eval batches <suiteId> --query limit=20 --json` 查历史批次，并用回执中的 `nextCursor` 续页。用 `hoox eval results <suiteId> --query batchIds=batch_first,batch_second` 比较指定的历史批次。各列的 `passRateDelta` 按两边都判为通过或失败的相同用例计算，`comparedCases` 是参与比较的用例数，与分页和筛选无关。没有共同可判定用例时差值为 `null`。题集版本或评审配置不同时，两项均为 `null`。`passedToUnknownCases` 单独记录基线通过、该批次无法判定的用例数。
 
 重复采样可用 `--query sampleGroupId=<id>` 读取同一版本的完整采样组。每题的 `sampleRates` 返回通过、失败、无法判定、取消和等待的次数，通过率以可判定次数为分母。
+
+### 多轮评测
+
+先给评测集配置评审模型和评分标准。把下面一行保存到 `cases.jsonl`，运行 `hoox eval add-cases SUITE --input cases.jsonl`，再用 `eval start` 发起、`eval results` 查看结果。
+
+```json
+{"name":"改约时间","inputText":"我想把预约改到周五。","goal":"预约号是 1234，想改到周五下午三点。收到改约确认就办完了。","maxTurns":5,"assertions":[{"kind":"text_contains","value":"周五"}]}
+```
+
+`goal` 只交给扮演用户的评审模型。`maxTurns` 含第一轮，默认 10，可填 1–20。模型认为办完、办不下去或达到上限时，按整段对话检查工具，按最后一条回复检查文字。`eval preview` 的 `maxSimulatedReplies` 给出扮演次数上限，不含格式错误重试。JSONL 可导入导出多轮题，CSV 不支持。更新时用 `"goal": null` 改回单轮。
 
 ### 用本地脚本评分
 
@@ -272,7 +282,7 @@ hoox eval run SUITE --agent AGENT --json -- node ./evals/check-loan.mjs
 
 `SUITE` 取创建回执的 `suiteId`。命令预检并发起一个批次，默认选当前发布的 Revision，评草稿时在 `--` 前加 `--revision REV`。拿到批次号后最多等十分钟。若发起请求的回执丢失，可用 `--idempotency-key KEY` 携原键在套件版本和目标不变时重试。
 
-每题启动一个本地进程，通过标准输入传一份 UTF-8 JSON，到 EOF 结束。字段为 `name`、`input`、`finalReply` 和 `toolCalls`。实际发出的调用含 `tool`、`idempotencyKey`、`request` 和 `response`。HTTP 请求含 `method`、`path`、`body`，MCP 请求含 `arguments`。响应有 `status` 和正文 `body`，未收到回应时为 `null`。调用编号可用于查测试记录。`configured: true` 的调用没有实际发出，也没有 `idempotencyKey`；除工具名和标记外，只有可取证的请求参数 `request.arguments` 和指定的返回 `response`。材料缺失或不可读时跳过本地评分。
+每题启动一个本地进程，通过标准输入传一份 UTF-8 JSON，到 EOF 结束。字段为题名 `name`、第一句 `input`、最后一条回复 `finalReply`、各轮的 `turns: [{input, finalReply}]` 和按轮次排列的 `toolCalls`。实际发出的调用含 `tool`、`idempotencyKey`、`request` 和 `response`。HTTP 请求含 `method`、`path`、`body`，MCP 请求含 `arguments`。响应有 `status` 和正文 `body`，未收到回应时为 `null`。调用编号可用于查测试记录。`configured: true` 的调用没有实际发出，也没有 `idempotencyKey`；除工具名和标记外，只有可取证的请求参数 `request.arguments` 和指定的返回 `response`。材料缺失或不可读时跳过本地评分。
 
 在项目里创建 `evals/check-loan.mjs`，把 `create_loan` 替换成 Revision 实际绑定的工具名。`findLoanByKey` 使用项目现有的测试库客户端按调用编号查询。确认无记录时返回空，查询失败或结果尚未确定时抛错。
 

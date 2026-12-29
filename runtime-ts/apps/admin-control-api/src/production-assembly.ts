@@ -389,17 +389,7 @@ async function assembleRealService(
           leaseMs: 30000,
           onArgumentRetentionIssue: (issue) => console.warn("评测参数留存清理未完成", { issue }),
         },
-        async ({
-          userId,
-          model,
-          rubric,
-          assertionIndex,
-          caseInput,
-          priorTurns,
-          evidence,
-          signal,
-          deadline,
-        }) => {
+        async ({ userId, model, deadline, ...request }) => {
           const resolved = await repository.resolveEvaluationReviewerProvider(
             userId,
             model,
@@ -407,15 +397,10 @@ async function assembleRealService(
           );
           if (!resolved) throw new Error("reviewer_revision_or_credential_unavailable");
           return prepareEvaluationReviewer({
+            ...request,
             model,
             configuration: resolved.configuration,
             apiKey: resolved.apiKey,
-            rubric,
-            assertionIndex,
-            caseInput,
-            ...(priorTurns === undefined ? {} : { priorTurns }),
-            evidence,
-            signal,
           });
         },
         () => evaluations.cleanupReleasedAttachments(),

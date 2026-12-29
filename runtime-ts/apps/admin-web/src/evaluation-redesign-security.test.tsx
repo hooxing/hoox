@@ -203,7 +203,7 @@ describe("评测改版前端安全行为（迁移 D5 与 #129 不变量）", () 
     expect(page.textContent).not.toContain("请退款，测试订单 123");
     expect(page.textContent).not.toContain("从真实对话导入");
     expect(page.textContent).not.toContain("导出 JSONL");
-    expect(page.textContent).not.toContain("新增用例");
+    expect(page.textContent).not.toContain("新增题目");
   });
 
   it("导入权限探测中或失败保持导入禁用，权限收回时立即关闭向导并隔离不同会话缓存", async () => {
@@ -277,9 +277,9 @@ describe("评测改版前端安全行为（迁移 D5 与 #129 不变量）", () 
       await settle();
       expect(document.body.textContent).toContain(secretText);
       const importName = document.body.querySelector<HTMLInputElement>(
-        '[aria-label="导入用例名称"]',
+        '[aria-label="导入题目名称"]',
       );
-      expect(importName?.value).toBe("真实对话导入用例");
+      expect(importName?.value).toBe("真实对话导入题目");
       expect(importName?.value).not.toContain("机密");
       expect(importName?.value).not.toContain("run_secret");
 
@@ -559,9 +559,9 @@ describe("评测改版前端安全行为（迁移 D5 与 #129 不变量）", () 
       await flush(10);
 
       const nameInputBefore = page.querySelector<HTMLTextAreaElement>(
-        '[aria-label="用例名称 测试退款请求"]',
+        '[aria-label="题目名称 测试退款请求"]',
       );
-      if (!nameInputBefore) throw new Error("未挂载用例输入框");
+      if (!nameInputBefore) throw new Error("未挂载题目输入框");
       expect(button(page, "从真实对话导入").disabled).toBe(false);
 
       // 推进 2000ms 触发全部 reauthorize 查询进入后台重拉且挂起
@@ -572,7 +572,7 @@ describe("评测改版前端安全行为（迁移 D5 与 #129 不变量）", () 
       expect(getImportSourceAccess).toHaveBeenCalledTimes(2);
 
       // 后台重拉在途期间，DOM 节点保持同一实例，绝不闪烁卸载
-      expect(page.querySelector<HTMLTextAreaElement>('[aria-label="用例名称 测试退款请求"]')).toBe(
+      expect(page.querySelector<HTMLTextAreaElement>('[aria-label="题目名称 测试退款请求"]')).toBe(
         nameInputBefore,
       );
       expect(button(page, "从真实对话导入").disabled).toBe(false);
@@ -584,7 +584,7 @@ describe("评测改版前端安全行为（迁移 D5 与 #129 不变量）", () 
       pendingCases.resolve(evaluationRedesignFixtures.casesVisible.data);
       pendingImportAccess.resolve({ contentAccess: true });
       await flush(10);
-      expect(page.querySelector<HTMLTextAreaElement>('[aria-label="用例名称 测试退款请求"]')).toBe(
+      expect(page.querySelector<HTMLTextAreaElement>('[aria-label="题目名称 测试退款请求"]')).toBe(
         nameInputBefore,
       );
 

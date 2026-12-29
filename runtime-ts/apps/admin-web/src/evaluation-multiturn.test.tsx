@@ -440,7 +440,7 @@ describe("多轮对话评测后台界面", () => {
     });
     act(() => button(root, "保存变更").click());
     await waitForAssertion(() => {
-      expect(root.textContent).toContain("多轮对话用例必须填写「用户想办成什么」");
+      expect(root.textContent).toContain("多轮对话题目必须填写「用户想办成什么」");
     });
     expect(updateCases).not.toHaveBeenCalled();
 

@@ -340,7 +340,7 @@ function createMocks() {
       items: [
         {
           suiteId: "suite_peak_dispatch",
-          name: "早晚高峰调度核心用例",
+          name: "早晚高峰调度核心题目",
           status: "active",
           contentVersion: 3,
           caseCount: 28,
@@ -594,7 +594,7 @@ describe("运行筛查管理后台前端", () => {
       findButton(document.body.querySelector(".ant-drawer") as Element, "加入评测集").click();
     });
     await settle();
-    await chooseSuite("早晚高峰调度核心用例");
+    await chooseSuite("早晚高峰调度核心题目");
     await confirmAdd();
     expect(mocks.evaluationApi.importSourceCases).toHaveBeenCalledWith("suite_peak_dispatch", {
       items: [expect.objectContaining({ runId: "run_xujiahui_peak" })],
@@ -629,7 +629,7 @@ describe("运行筛查管理后台前端", () => {
       reviewerConfigured: true,
     });
     expect(findButton(suiteModal(), "加入").disabled).toBe(true);
-    await chooseSuite("早晚高峰调度核心用例");
+    await chooseSuite("早晚高峰调度核心题目");
     vi.mocked(mocks.evaluationApi.importSourceCases).mockResolvedValue({
       suiteId: "suite_peak_dispatch",
       contentVersion: 4,
@@ -669,7 +669,7 @@ describe("运行筛查管理后台前端", () => {
     await selectAllRuns(root);
     await act(async () => findButton(root, "加入评测集").click());
     await settle();
-    await chooseSuite("早晚高峰调度核心用例");
+    await chooseSuite("早晚高峰调度核心题目");
     vi.mocked(mocks.evaluationApi.importSourceCases).mockResolvedValueOnce({
       suiteId: "suite_peak_dispatch",
       contentVersion: 4,
@@ -731,7 +731,7 @@ describe("运行筛查管理后台前端", () => {
     await settle();
     await act(async () => findButton(root, "加入评测集").click());
     await settle();
-    await chooseSuite("早晚高峰调度核心用例");
+    await chooseSuite("早晚高峰调度核心题目");
     await confirmAdd();
     expect(mocks.evaluationApi.importSourceCases).toHaveBeenCalledWith("suite_peak_dispatch", {
       items: [expect.objectContaining(runKey(runFlagged))],
@@ -752,7 +752,7 @@ describe("运行筛查管理后台前端", () => {
     await selectAllRuns(root);
     await act(async () => findButton(root, "加入评测集").click());
     await settle();
-    await chooseSuite("早晚高峰调度核心用例");
+    await chooseSuite("早晚高峰调度核心题目");
     await confirmAdd();
     expect(
       vi

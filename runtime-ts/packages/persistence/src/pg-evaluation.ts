@@ -1418,21 +1418,27 @@ export class PgEvaluationRepository {
       const { rows } = await client.query<
         HistoryBatchRow & { batch_count: string; display_name: string }
       >(
-        `WITH ranked AS (
-           SELECT b.*,count(*) OVER (PARTITION BY b.definition_id)::text AS batch_count,
-             row_number() OVER (PARTITION BY b.definition_id ORDER BY
-               (${evaluationBatchStatusSql("b")}='completed') DESC,
-               CASE WHEN ${evaluationBatchStatusSql("b")}='completed' THEN b.finished_at END DESC NULLS LAST,
-               b.created_at DESC,b.id DESC) AS preference
-           FROM agent_evaluation_runs b
-           WHERE b.suite_id=$1 AND ($2::text IS NULL OR b.definition_id>$2)
-         ), page AS (
-           SELECT * FROM ranked WHERE preference=1 ORDER BY definition_id LIMIT $3
+        `WITH page AS MATERIALIZED (
+           SELECT DISTINCT definition_id FROM agent_evaluation_runs
+           WHERE suite_id=$1 AND definition_id>$2
+           ORDER BY definition_id LIMIT $3
          )
-         SELECT ${historyBatchColumns},b.batch_count,r.content->>'displayName' AS display_name
-         FROM page b ${historyBatchJoins}
-         ORDER BY b.definition_id`,
-        [suiteId, page.after, limit + 1],
+         SELECT ${historyBatchColumns},counts.batch_count,r.content->>'displayName' AS display_name
+         FROM page
+         CROSS JOIN LATERAL (
+           SELECT b.* FROM agent_evaluation_runs b
+           WHERE b.suite_id=$1 AND b.definition_id=page.definition_id
+           ORDER BY (${evaluationBatchStatusSql("b")}='completed') DESC,
+             CASE WHEN ${evaluationBatchStatusSql("b")}='completed' THEN b.finished_at END DESC NULLS LAST,
+             b.created_at DESC,b.id DESC LIMIT 1
+         ) b
+         CROSS JOIN LATERAL (
+           SELECT count(*)::text AS batch_count FROM agent_evaluation_runs history
+           WHERE history.suite_id=$1 AND history.definition_id=page.definition_id
+         ) counts
+         ${historyBatchJoins}
+         ORDER BY page.definition_id`,
+        [suiteId, page.after ?? "", limit + 1],
       );
       const nextCursor = page.next(
         rows.map((row) => ({ id: row.definition_id })),

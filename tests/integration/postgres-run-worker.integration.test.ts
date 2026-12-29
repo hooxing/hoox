@@ -5919,6 +5919,7 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
     const definitionId = `m4-agent-${label}`;
     const draftId = `m4-draft-${label}`;
     const nextDraftId = `m4-next-draft-${label}`;
+    const revokedRevisionId = `m4-revoked-${label}`;
     let otherPlaygroundThreadId: ReturnType<typeof threadId> | undefined;
     if (origin === "playground") {
       const otherPlaygroundThread = createThread({
@@ -5958,8 +5959,20 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
       });
       await admin.query(
         `INSERT INTO "${schema}".agent_revisions(id,definition_id,revision,status,content,content_digest,created_by)
-         VALUES($1,$2,1,'draft',$3,$4,$5),($6,$2,2,'draft',$3,$4,$5)`,
-        [draftId, definitionId, draft.content, draft.revisionDigest, userA.id, nextDraftId],
+         VALUES($1,$2,1,'draft',$3,$4,$5),($6,$2,2,'draft',$3,$4,$5),($7,$2,3,'published',$3,$4,$5)`,
+        [
+          draftId,
+          definitionId,
+          draft.content,
+          draft.revisionDigest,
+          userA.id,
+          nextDraftId,
+          revokedRevisionId,
+        ],
+      );
+      await admin.query(
+        `INSERT INTO "${schema}".agent_revision_revocations(revision_id) VALUES ($1)`,
+        [revokedRevisionId],
       );
     }
     let readinessAvailable = true;
@@ -6067,8 +6080,45 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
         const replay = await request("/v1/playground/runs", requestInit);
         expect(replay.status).toBe(200);
         expect((await responseJson(replay)).data).toEqual(receipt);
-        const activeConflict = await followUp(generatedThreadId);
-        expect(activeConflict.status).toBe(409);
+        let continuation: Promise<Response> | undefined;
+        let activeConflict: Response | undefined;
+        try {
+          await withTenantTransaction(runtime, { tenantId: tenantA.tenant.id }, async (worker) => {
+            const {
+              rows: [head],
+            } = await worker.query<{ pid: number }>(
+              `SELECT pg_backend_pid() AS pid FROM thread_execution_heads
+               WHERE tenant_id=$1 AND thread_id=$2 FOR UPDATE`,
+              [tenantA.tenant.id, generatedThreadId],
+            );
+            if (!head) throw new Error("缺少试跑执行队首");
+            continuation = followUp(generatedThreadId).then((response) => {
+              activeConflict = response;
+              return response;
+            });
+            await expect
+              .poll(async () => {
+                if (activeConflict) return true;
+                const {
+                  rows: [lock],
+                } = await admin.query<{ blocked: boolean }>(
+                  `SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE $1=ANY(pg_blocking_pids(pid))) AS blocked`,
+                  [head.pid],
+                );
+                return lock?.blocked;
+              })
+              .toBe(true);
+            // 模拟 Worker 写入上下文时的外键检查。旧受理路径等待队首时阻塞该锁。
+            await worker.query(
+              "SELECT 1 FROM threads WHERE tenant_id=$1 AND id=$2 FOR KEY SHARE NOWAIT",
+              [tenantA.tenant.id, generatedThreadId],
+            );
+            expect(activeConflict?.status).toBe(409);
+          });
+        } finally {
+          await continuation;
+        }
+        if (!activeConflict) throw new Error("缺少续聊冲突响应");
         expect((await responseJson(activeConflict)).error?.code).toBe("CONFLICT");
         const otherRevision = await followUp(generatedThreadId, "agent_default_revision_1");
         expect(otherRevision.status).toBe(404);
@@ -6496,6 +6546,30 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
           [tenantA.tenant.id, generatedRunId],
         );
         expect(clientTools.rowCount).toBe(0);
+        const revokedStart = await request("/v1/playground/runs", {
+          method: "POST",
+          headers: {
+            authorization: requestAuthorization,
+            "content-type": "application/json",
+            "idempotency-key": `m4-playground-revoked-${label}`,
+          },
+          body: JSON.stringify({ definitionId, revisionId: revokedRevisionId, message: "撤销版" }),
+        });
+        for (const rejected of [
+          revokedStart,
+          await followUp(generatedThreadId, revokedRevisionId),
+        ]) {
+          expect(rejected.status).toBe(409);
+          expect((await responseJson(rejected)).error?.code).toBe("AGENT_REVISION_UNAVAILABLE");
+        }
+        expect(
+          (
+            await admin.query(
+              `SELECT 1 FROM "${schema}".run_agent_snapshots WHERE tenant_id=$1 AND revision_id=$2`,
+              [tenantA.tenant.id, revokedRevisionId],
+            )
+          ).rowCount,
+        ).toBe(0);
         const continued = await followUp(generatedThreadId);
         expect(continued.status).toBe(200);
         const next = (await responseJson(continued)).data;

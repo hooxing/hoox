@@ -103,7 +103,7 @@ export class PgPlaygroundRepository {
           JOIN agent_revisions r ON r.definition_id=t.agent_definition_id AND r.id=$5
           WHERE t.tenant_id=$1 AND t.id=$2 AND t.created_by_user_id=$3
             AND t.agent_definition_id=$4 AND t.is_playground AND t.status='active'
-          FOR UPDATE OF t`,
+          FOR NO KEY UPDATE OF t`,
         [tenantId, existingThreadId, userId, definitionId, revisionId],
       );
       if (!target.rowCount) return null;
@@ -125,8 +125,16 @@ export class PgPlaygroundRepository {
       return { tenantId, threadId: receipt.thread_id, runId: receipt.run_id };
     }
     if (existingThreadId !== undefined) {
-      const head = await lockThreadExecutionHead(client, tenantId, existingThreadId);
-      if (head?.active_run_id != null) {
+      // 取得 Thread 锁后用新快照读队首。上一轮活跃时不等待 Worker 持有的队首锁。
+      const active = await client.query(
+        `SELECT 1 FROM thread_execution_heads
+           WHERE tenant_id=$1 AND thread_id=$2 AND active_run_id IS NOT NULL`,
+        [tenantId, existingThreadId],
+      );
+      if (
+        active.rowCount ||
+        (await lockThreadExecutionHead(client, tenantId, existingThreadId))?.active_run_id != null
+      ) {
         throw new PersistenceError("CONFLICT", "上一轮 Playground 试跑尚未结束");
       }
     }

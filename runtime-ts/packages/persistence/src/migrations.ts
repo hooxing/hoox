@@ -158,7 +158,7 @@ const verifyOnlyMigrations = new Map<number, string>([
   // 轮次表及新视图的授权在迁移内完成，替换的取证视图沿用原授权。
   [127, "evaluation_turns"],
   [128, "evaluation_turn_evidence"],
-  // 只新增查询索引并扩展现有筛查组视图，视图保留原授权。
+  // 筛查组筛选视图在迁移内授权。
   [129, "agent_history_queries"],
 ]);
 

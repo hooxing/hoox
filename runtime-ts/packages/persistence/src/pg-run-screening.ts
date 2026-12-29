@@ -1256,8 +1256,9 @@ export class PgRunScreeningRepository {
       const page = (
         await client.query<{ group_id: string }>(
           `WITH grouped AS (
-             SELECT group_id,min(created_at) AS created_at FROM admin_run_screening_groups GROUP BY group_id
-             ${query.agentDefinitionId === undefined ? "" : "HAVING bool_or($3=ANY(agent_definition_ids))"}
+             SELECT group_id,min(created_at) AS created_at FROM admin_run_screening_groups
+             ${query.agentDefinitionId === undefined ? "" : "WHERE group_id IN (SELECT group_id FROM admin_run_screening_group_agents WHERE agent_definition_id=$3)"}
+             GROUP BY group_id
            ) SELECT group_id FROM grouped
              WHERE $1::text IS NULL OR (created_at,group_id)<(SELECT created_at,group_id FROM grouped WHERE group_id=$1)
              ORDER BY created_at DESC,group_id DESC LIMIT $2`,

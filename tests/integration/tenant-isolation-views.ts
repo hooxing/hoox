@@ -79,6 +79,7 @@ const readers = {
     "admin_run_model_call_failures",
     "admin_run_screening_auto",
     "admin_run_screening_context",
+    "admin_run_screening_group_agents",
     "admin_run_screening_groups",
     "admin_run_screening_inputs",
     "admin_run_screening_list",

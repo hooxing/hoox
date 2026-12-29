@@ -1,6 +1,6 @@
 import type { ExternalToolVersion } from "@hoox/domain";
 import type { ExternalToolTransportResponse } from "@hoox/run-contracts";
-import { externalFailure } from "./external-tool-failure.js";
+import { externalFailure, responseFailureCode } from "./external-tool-failure.js";
 
 export function projectExternalToolResult(
   tool: ExternalToolVersion,
@@ -13,7 +13,7 @@ export function projectExternalToolResult(
   const rejection =
     response.rejectedStatus === undefined
       ? undefined
-      : externalFailure("EXTERNAL_TOOL_REJECTED", response.rejectedStatus);
+      : externalFailure(responseFailureCode(response.rejectedStatus), response.rejectedStatus);
   const withheld = () => ({
     content: content(
       rejection?.message ?? "外部工具调用已成功，但响应疑似包含凭据，正文已扣留，请勿重试。",
@@ -34,7 +34,7 @@ export function projectExternalToolResult(
       details: { truncated },
     };
   };
-  // 旧版本从未公开拒绝正文。格式不合法也只省略正文，不能把已知 4xx 变成未知写入。
+  // 旧版本和格式不合法的错误响应只显示状态。
   if (rejection && (!contentPolicy || response.body.byteLength === 0))
     return bounded(rejection.message);
   if (response.body.byteLength === 0) return bounded("外部工具调用已成功，未返回内容。");

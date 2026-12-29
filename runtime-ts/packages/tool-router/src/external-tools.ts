@@ -29,6 +29,7 @@ import {
   ExternalDeliveryUnknown,
   externalFailure,
   knownExternalFailure,
+  responseFailureCode,
 } from "./external-tool-failure.js";
 import { projectExternalToolResult } from "./external-tool-result.js";
 import { createHttpExternalToolTransport } from "./http-external-tool.js";
@@ -448,7 +449,7 @@ export function createExternalToolAgentTool(
             ...result,
             details: {
               ...result.details,
-              error: "EXTERNAL_TOOL_REJECTED",
+              error: responseFailureCode(response.rejectedStatus),
               httpStatus: response.rejectedStatus,
             },
           };
@@ -546,7 +547,10 @@ export async function runHttpToolTrial(
     if (response.rejectedStatus !== undefined) {
       return {
         status: "rejected",
-        failure: { code: "EXTERNAL_TOOL_REJECTED", httpStatus: response.rejectedStatus },
+        failure: {
+          code: responseFailureCode(response.rejectedStatus),
+          httpStatus: response.rejectedStatus,
+        },
         ...("withheld" in result.details
           ? {}
           : { content: result.content[0]?.text ?? "", truncated: result.details.truncated }),
@@ -568,15 +572,7 @@ export async function runHttpToolTrial(
           ...(reason.httpStatus === undefined ? {} : { httpStatus: reason.httpStatus }),
         },
       };
-    return {
-      status: "unknown",
-      failure: {
-        code: "EXTERNAL_TOOL_RESULT_UNKNOWN",
-        ...(error instanceof ExternalDeliveryUnknown && error.httpStatus !== undefined
-          ? { httpStatus: error.httpStatus }
-          : {}),
-      },
-    };
+    return { status: "unknown", failure: { code: "EXTERNAL_TOOL_RESULT_UNKNOWN" } };
   }
 }
 export function checkHttpToolTarget(

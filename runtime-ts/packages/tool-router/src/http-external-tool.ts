@@ -18,8 +18,9 @@ import {
 } from "@hoox/run-contracts";
 import {
   ExternalDeliveryUnknown,
+  respondedFailure,
+  responseHeadFailure,
   responseReadFailure,
-  responseStatusFailure,
 } from "./external-tool-failure.js";
 
 export interface HttpToolDefinition {
@@ -138,8 +139,6 @@ export interface HttpExternalToolTransportOptions {
 const notSent = (
   code: "EXTERNAL_TOOL_REJECTED" | "EXTERNAL_TOOL_UNAVAILABLE" | "EXTERNAL_TOOL_TIMEOUT",
 ) => new ExternalToolTransportError("not_sent", code);
-const respondedFailure = (status?: number) =>
-  new ExternalToolTransportError("responded_failure", "EXTERNAL_TOOL_REJECTED", status);
 // 未分类异常由 Router 统一按 UNKNOWN 转入恢复；消息不得包含对端内容。
 const resultUnknown = () => new Error("EXTERNAL_TOOL_RESULT_UNKNOWN");
 
@@ -408,7 +407,7 @@ function send(input: {
       response.on("close", () => {
         if (!response.complete) settle({ error: interrupted() });
       });
-      statusFailure = responseStatusFailure(status, input.readRejection);
+      statusFailure = responseHeadFailure(status, input.readRejection);
       if (statusFailure && input.captureResponse === undefined) {
         settle({ error: statusFailure });
         return;
@@ -436,10 +435,10 @@ function send(input: {
           settle({ error: statusFailure });
           return;
         }
-        if (status >= 400 && status < 500) {
+        if (status >= 400) {
           const contentType = mediaType(response.headers["content-type"]);
           settle(
-            interpretableMediaType(contentType)
+            input.readRejection && interpretableMediaType(contentType)
               ? { ok: { body, contentType, rejectedStatus: status } }
               : { error: respondedFailure(status) },
           );

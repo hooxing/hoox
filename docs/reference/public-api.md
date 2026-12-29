@@ -222,7 +222,7 @@ for (const item of page.items) {
 | 代码 | 含义 |
 | --- | --- |
 | `EXTERNAL_TOOL_REJECTED` | 收到 4xx、未跟随重定向或 MCP 明确拒绝。收到 HTTP 错误状态时，事件的 `message` 只含 `HTTP <状态码>`。 |
-| `EXTERNAL_TOOL_SERVER_ERROR` | 只读调用收到 5xx。 |
+| `EXTERNAL_TOOL_SERVER_ERROR` | HTTP 或 MCP 工具收到完整 5xx 响应。事件的 `message` 只含 `HTTP <状态码>`。 |
 | `EXTERNAL_TOOL_TIMEOUT` | 等待超过配置时限，包括建立连接前的等待。 |
 | `EXTERNAL_TOOL_UNAVAILABLE` | 连接失败或出站规则拦截。 |
 | `EXTERNAL_TOOL_INVALID_ARGUMENTS` | 参数不符合工具约束。 |
@@ -230,7 +230,7 @@ for (const item of page.items) {
 | `EXTERNAL_TOOL_CHECK_PREVIOUS_RESULT` | 上次写入结果不明，已拦截重复写入。请先用只读接口核实。 |
 | `TOOL_CANCELLED` | 用户已停止任务，工具未完成。 |
 
-写入可能已送达且结果不明时，系统进入恢复流程，不能据此重发。请先到接收端核实结果。
+HTTP 和 MCP 工具收到 4xx 或读完 5xx 时，Agent 收到失败结果，可在同一次执行中继续回答。写入可能已送达且响应不完整时，结果不明的调用进入恢复，系统不会自动重发。
 
 其余辅助生命周期事件（`agent.started`、`agent.settled`、`finalization.started`、`finalization.cancelled`、`final_answer.committed`、`todo.updated`、`queue.updated`、`compaction.forbidden`）及未来新增的未知 `type`，消费方均可按前向兼容原则安全忽略。
 

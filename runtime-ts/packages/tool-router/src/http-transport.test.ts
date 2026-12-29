@@ -618,7 +618,7 @@ describe("HTTP Transport（真实 HTTPS）", () => {
     expect(fixture.requests[0]?.body.toString()).toBe('{"q":"hello world"}');
   });
 
-  it("无法解释的 2xx、5xx 与超限正文按 UNKNOWN 结算", async () => {
+  it("完整 5xx 可取证，无法解释的 2xx 与未收全的 5xx 按 UNKNOWN 结算", async () => {
     const binary = await startServer((_req, res) => {
       res.writeHead(200, { "content-type": "application/octet-stream" });
       res.end("raw");
@@ -626,19 +626,32 @@ describe("HTTP Transport（真实 HTTPS）", () => {
     expectUnknown(await failureOf(transport().invoke(invocation(binary.port))));
     const failing = await startServer(json(503, { error: "busy" }));
     const captureEvidence = vi.fn();
-    expectUnknown(
-      await failureOf(transport().invoke(invocation(failing.port, { captureEvidence }))),
-    );
+    await expect(
+      transport().invoke(invocation(failing.port, { captureEvidence })),
+    ).rejects.toMatchObject({
+      disposition: "responded_failure",
+      safeCode: "EXTERNAL_TOOL_SERVER_ERROR",
+      httpStatus: 503,
+    });
     expect(captureEvidence).toHaveBeenLastCalledWith(
       expect.objectContaining({
         response: { status: 503, body: '{"error":"busy"}' },
       }),
     );
     const large = await startServer((_req, res) => {
-      res.writeHead(200, { "content-type": "text/plain" });
+      res.writeHead(503, { "content-type": "text/plain" });
       res.end("x".repeat(500));
     });
-    expectUnknown(await failureOf(transport().invoke(invocation(large.port, { captureEvidence }))));
+    expectUnknown(
+      await failureOf(
+        transport().invoke(
+          invocation(large.port, {
+            captureEvidence,
+            tool: { ...tool, resultPolicy: "content" },
+          }),
+        ),
+      ),
+    );
     expect(captureEvidence).toHaveBeenLastCalledWith("incomplete");
   });
 

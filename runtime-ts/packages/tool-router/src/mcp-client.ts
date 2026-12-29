@@ -12,8 +12,9 @@ import {
 } from "@hoox/run-contracts";
 import {
   ExternalDeliveryUnknown,
+  respondedFailure,
+  responseHeadFailure,
   responseReadFailure,
-  responseStatusFailure,
 } from "./external-tool-failure.js";
 
 import { hasMcpCredentialEcho } from "./external-tool-result.js";
@@ -30,8 +31,6 @@ type RpcEnvelope = {
 const notSent = (
   code: "EXTERNAL_TOOL_UNAVAILABLE" | "EXTERNAL_TOOL_REJECTED" | "EXTERNAL_TOOL_TIMEOUT",
 ) => new ExternalToolTransportError("not_sent", code);
-const respondedFailure = (status?: number) =>
-  new ExternalToolTransportError("responded_failure", "EXTERNAL_TOOL_REJECTED", status);
 const resultUnknown = () => new Error("EXTERNAL_TOOL_RESULT_UNKNOWN");
 
 export interface McpExchangeInput {
@@ -149,7 +148,7 @@ export const exchangeMcpHttp: McpExchange = (input) =>
         if (!response.complete) settle({ error: interrupted() });
       });
       const status = response.statusCode ?? 0;
-      statusFailure = responseStatusFailure(status, input.readRejection);
+      statusFailure = responseHeadFailure(status, input.readRejection);
       if (statusFailure && input.observeEvidence === undefined) {
         settle({ error: statusFailure });
         return;
@@ -500,11 +499,17 @@ export class McpExternalToolTransport implements ExternalToolTransport {
         capture("incomplete");
       }
     }
-    if (response.status >= 300 && response.status < 500) {
+    if (response.status < 200 || response.status >= 600) throw resultUnknown();
+    if (response.status >= 300 && response.status < 400) throw respondedFailure(response.status);
+    if (response.body.byteLength > input.maxResponseBytes) {
+      throw responseReadFailure(
+        new ExternalDeliveryUnknown("EXTERNAL_TOOL_RESPONSE_LIMIT"),
+        response.status,
+      );
+    }
+    if (response.status >= 400) {
       if (
-        response.status >= 400 &&
         input.tool.resultPolicy === "content" &&
-        response.body.byteLength <= input.maxResponseBytes &&
         (contentType.startsWith("text/") ||
           contentType === "application/json" ||
           contentType.endsWith("+json"))
@@ -517,11 +522,6 @@ export class McpExternalToolTransport implements ExternalToolTransport {
         };
       throw respondedFailure(response.status);
     }
-    if (response.status >= 500 && response.status < 600)
-      throw new ExternalDeliveryUnknown("EXTERNAL_TOOL_SERVER_ERROR", response.status);
-    if (response.status < 200 || response.status >= 500) throw resultUnknown();
-    if (response.body.byteLength > input.maxResponseBytes)
-      throw new ExternalDeliveryUnknown("EXTERNAL_TOOL_RESPONSE_LIMIT");
     if (contentType !== "application/json" && contentType !== "text/event-stream")
       throw resultUnknown();
     let envelope: RpcEnvelope;

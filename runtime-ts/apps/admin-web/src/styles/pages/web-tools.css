@@ -28,7 +28,7 @@
 
 .wt-master-identity {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: 13px;
   min-width: 0;
   flex: 1 1 auto;

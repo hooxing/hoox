@@ -30,6 +30,7 @@ export class EvaluationRedesignApiError extends AdminApiError {
 
 export interface EvaluationActualToolCall {
   readonly toolName: string;
+  readonly configured?: true;
   readonly status?: "succeeded" | "failed" | "unknown" | undefined;
   readonly arguments?: Readonly<Record<string, unknown>> | undefined;
 }
@@ -228,6 +229,11 @@ function safeStatusMessage(status: number, details?: EvaluationRedesignErrorDeta
     if (details.kind === "invalid_case_file") {
       return legacy("importFileErrors");
     }
+    if (details.kind === "invalid_tool_response_target") {
+      return details.bodyByteLimit === undefined
+        ? legacy("configuredToolMissing", details.toolName)
+        : legacy("configuredToolBodyTooLarge", details.toolName, details.bodyByteLimit);
+    }
   }
   if (status === 400) return legacy("requestParamsInvalid");
   if (status === 401) return legacy("sessionExpiredSignIn");
@@ -357,7 +363,7 @@ export class EvaluationRedesignApi implements EvaluationRedesignApiContract {
         field?.message ??
         (response.status === 400 &&
         failure?.error?.message !== undefined &&
-        !(details && "kind" in details && details.kind === "invalid_case_file")
+        !(details && "kind" in details)
           ? failure.error.message
           : safeStatusMessage(response.status, details));
       throw new EvaluationRedesignApiError(

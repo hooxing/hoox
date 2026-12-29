@@ -372,6 +372,113 @@ describe("外部工具经 Worker Session 调用本地 TLS 服务", () => {
     expect(JSON.stringify(completed)).not.toContain("服务暂时不可用");
   });
   it.each(["native", "ptc"] as const)(
+    "%s 指定 HTTP 503 与真实响应一致，只有已配置评测发出来源标记",
+    async (mode) => {
+      rejectionStatus = 503;
+      const snapshot = version("http", origin);
+      const published: ExternalToolRuntimeSnapshot = {
+        ...snapshot,
+        tool: {
+          ...snapshot.tool,
+          endpoint: origin,
+          resultPolicy: "content",
+          httpMethod: "PUT",
+          sideEffect: "write",
+          httpSpec: {
+            format: 1,
+            method: "PUT",
+            description: snapshot.tool.description,
+            pathTemplate: "/items",
+            parameters: [
+              { name: "runId", type: "string", source: "model", required: true, location: "body" },
+            ],
+            auth: { kind: "bearer" },
+            resultPaths: ["answer"],
+          },
+        },
+      };
+      const name = published.tool.modelToolName;
+      const evaluationToolResponses = [{ toolName: name, status: 503, body: serverErrorBody }];
+      const observed = new Map<string, unknown>();
+      const origins =
+        mode === "native"
+          ? (["evaluation", "normal", "api", "playground"] as const)
+          : (["evaluation", "normal"] as const);
+      for (const runOrigin of origins) {
+        requests.length = 0;
+        const checkConfiguredEvaluationTool = vi.fn(async () => ({ outcome: "active" as const }));
+        const persistence = Object.assign(new FakeExecutionPersistence(), {
+          checkConfiguredEvaluationTool,
+        });
+        const scope = persistence.addSeed({
+          ...seed(`configured-${runOrigin}-${mode}`, [published], [], undefined, mode),
+          origin: runOrigin,
+          evaluationToolResponses,
+          playgroundMocks: { [name]: "原有试跑返回" },
+        });
+        const { faux, sessions, receipts } = await pi(reader([published]), mode);
+        faux.setResponses([
+          mode === "ptc"
+            ? toolCall(
+                "run_code",
+                { code: `return await tools.${name}({runId:"ask"});` },
+                "program",
+              )
+            : toolCall(name, { runId: "ask" }, "single"),
+          (ctx) => {
+            const result = ctx.messages.findLast((message) => message.role === "toolResult");
+            observed.set(runOrigin, result?.role === "toolResult" ? result.content : undefined);
+            return fauxAssistantMessage("稍后再试");
+          },
+        ]);
+        expect(await worker(persistence, sessions).execute(scope)).toEqual({
+          outcome: "succeeded",
+        });
+        const completed = persistence
+          .record(scope)
+          .events.find(
+            (event) =>
+              event.kind === "agent_event" &&
+              event.payload.type === "tool.completed" &&
+              event.payload.name === name,
+          );
+        const issued = persistence.permits.filter(({ permit }) => permit.toolName === name);
+        if (runOrigin === "playground") {
+          expect(JSON.stringify(observed.get(runOrigin))).toContain("原有试跑返回");
+          expect(completed).toMatchObject({ payload: { executionMode: "playground_mock" } });
+        } else {
+          expect(JSON.stringify(observed.get(runOrigin))).toContain("服务暂时不可用");
+          expect(
+            receipts.some(({ receipt }) => receipt === encodeControlledToolReceipt(name, "failed")),
+          ).toBe(true);
+        }
+        if (runOrigin === "evaluation") {
+          expect(requests).toHaveLength(0);
+          expect(issued).toHaveLength(0);
+          expect(checkConfiguredEvaluationTool).toHaveBeenCalledExactlyOnceWith(
+            expect.objectContaining({
+              call: expect.objectContaining({
+                toolName: name,
+                evaluationArguments: { runId: "ask" },
+              }),
+            }),
+          );
+          expect(completed).toMatchObject({
+            payload: { configured: true, isError: true, failure: { httpStatus: 503 } },
+          });
+          expect(JSON.stringify(completed)).not.toContain("服务暂时不可用");
+        } else {
+          expect(checkConfiguredEvaluationTool).not.toHaveBeenCalled();
+          expect(completed?.payload).not.toHaveProperty("configured");
+          expect(requests).toHaveLength(runOrigin === "playground" ? 0 : 1);
+        }
+      }
+      expect(observed.get("evaluation")).toEqual(observed.get("normal"));
+      if (mode === "native") expect(observed.get("evaluation")).toEqual(observed.get("api"));
+      expect(JSON.stringify(observed.get("evaluation"))).not.toContain('"configured"');
+    },
+  );
+  it.each(["native", "ptc"] as const)(
     "%s 参数错误时仍记录失败回执，不发包也不向模型回显原参",
     async (mode) => {
       const snapshot = version("http", origin);

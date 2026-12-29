@@ -892,9 +892,12 @@ export class PgEvaluationRepository {
          ) SELECT $1,$2,id,'queued',$3,
                   jsonb_build_object('id',id,'name',e.name,'inputText',e.input_text,'attachments',e.attachments,'assertions',e.assertions)
                     || CASE WHEN ${evaluationReplayColumn("e", "prior_turns")} IS NULL THEN '{}'::jsonb
-                      ELSE jsonb_build_object('priorTurns',to_jsonb(e)->'prior_turns') END,
+                      ELSE jsonb_build_object('priorTurns',to_jsonb(e)->'prior_turns') END
+                    || CASE WHEN responses.tool_responses IS NULL THEN '{}'::jsonb
+                      ELSE jsonb_build_object('toolResponses',responses.tool_responses) END,
                   e.name,e.assertions,is_imported,source,$4::jsonb,$5::text
              FROM admin_evaluation_execution_case e JOIN agent_evaluation_cases c USING(suite_id,id)
+             LEFT JOIN admin_evaluation_case_tool_responses responses USING(suite_id,id)
             WHERE suite_id=$2 AND c.removed_at IS NULL AND ($6::text[] IS NULL OR c.id=ANY($6))`,
       [
         input.id,
@@ -1104,6 +1107,9 @@ export class PgEvaluationRepository {
     if (config) await approvedReviewerModel(client, config.reviewer_model);
     const unique = new Set<string>();
     const configured: Array<{ target: Target; enabled: Set<string> }> = [];
+    const externalByTarget: Array<
+      Extract<AgentRevisionContentDto["tools"], { mode: "configured" }>["externalTools"]
+    > = [];
     for (const target of input.targets) {
       if (unique.has(target.revisionId)) throw new EvaluationRedesignError("INVALID_REQUEST");
       unique.add(target.revisionId);
@@ -1118,6 +1124,7 @@ export class PgEvaluationRepository {
       ).rows[0];
       if (!row) throw new EvaluationRedesignError("NOT_FOUND");
       const tools = row.content.tools;
+      externalByTarget.push(tools.mode === "configured" ? tools.externalTools : []);
       if (
         tools.mode === "configured" &&
         tools.externalTools.length === 0 &&
@@ -1154,10 +1161,13 @@ export class PgEvaluationRepository {
       readable: string;
       needs_reviewer: boolean;
       names: Array<{ toolName: string; cases: number }>;
+      responses: Array<{ toolName: string; bytes: number }>;
     }>(
       `
-      WITH selected AS MATERIALIZED (SELECT p.* FROM admin_evaluation_case_projection p
-        JOIN agent_evaluation_cases c USING(suite_id,id) WHERE suite_id=$1 AND c.removed_at IS NULL
+      WITH selected AS MATERIALIZED (SELECT p.*,responses.tool_responses FROM admin_evaluation_case_projection p
+        JOIN agent_evaluation_cases c USING(suite_id,id)
+        LEFT JOIN admin_evaluation_case_tool_responses responses USING(suite_id,id)
+        WHERE suite_id=$1 AND c.removed_at IS NULL
           AND ($5::text[] IS NULL OR c.id=ANY($5))),
       audited AS (INSERT INTO admin_run_content_access_audits(audit_id,actor_user_id,tenant_id,run_id,query_summary,returned_run_count)
         SELECT 'eval_audit_' || gen_random_uuid()::text,$2,source_tenant_id,source_run_id,
@@ -1167,9 +1177,13 @@ export class PgEvaluationRepository {
         SELECT 1 FROM audited a WHERE a.tenant_id=p.source_tenant_id AND a.run_id=p.source_run_id
           AND a.query_summary->>'caseId'=p.id AND a.query_summary->>'suiteId'=p.suite_id
           AND a.query_summary->>'threadId'=p.source_thread_id AND a.query_summary->>'importAuditId'=p.import_audit_id)))
-      SELECT (SELECT COALESCE(sum(octet_length(jsonb_build_object('id',id,'name',name,'inputText',input_text,'attachments',attachments,'assertions',assertions)::text)+octet_length(assertions::text)+octet_length(name)+$4::int+1024),0) FROM allowed)::text AS bytes,
+      SELECT (SELECT COALESCE(sum(octet_length(jsonb_build_object('id',id,'name',name,'inputText',input_text,'attachments',attachments,'assertions',assertions)::text)+octet_length(assertions::text)+octet_length(name)+COALESCE(octet_length(tool_responses::text),0)+$4::int+1024),0) FROM allowed)::text AS bytes,
         (SELECT count(*) FROM allowed)::text AS readable,
         EXISTS(SELECT 1 FROM allowed WHERE assertions @> '[{"kind":"model_score"}]'::jsonb) AS needs_reviewer,
+        COALESCE((SELECT jsonb_agg(jsonb_build_object('toolName',t.name,'bytes',t.bytes) ORDER BY t.name) FROM (
+          SELECT response->>'toolName' AS name,max(octet_length(response->>'body')) AS bytes
+          FROM allowed CROSS JOIN LATERAL jsonb_array_elements(tool_responses) response
+          GROUP BY response->>'toolName') t),'[]'::jsonb) AS responses,
         COALESCE((SELECT jsonb_agg(jsonb_build_object('toolName',t.name,'cases',t.cases) ORDER BY t.name) FROM (
           SELECT a->>'toolName' AS name,count(DISTINCT p.id)::int AS cases FROM allowed p CROSS JOIN LATERAL jsonb_array_elements(p.assertions) a
           WHERE $3::boolean AND a->>'kind' IN ('tool_called','tool_called_args') AND COALESCE(a->>'negate','false')='false'
@@ -1197,6 +1211,54 @@ export class PgEvaluationRepository {
       );
     if (Number(row.bytes) * input.targets.length * repeats > 32 * 1024 * 1024)
       throw new EvaluationRedesignError("PAYLOAD_TOO_LARGE");
+    if (row.responses.length) {
+      const versions = await client.query<{
+        tool_version_id: string;
+        source: string;
+        model_tool_name: string;
+        max_response_bytes: number;
+      }>(
+        `SELECT selectable.tool_version_id,selectable.source,selectable.model_tool_name,version.max_response_bytes
+         FROM external_tool_selectable_versions selectable JOIN external_tool_versions version USING(tool_version_id)
+         WHERE selectable.tool_version_id=ANY($1::text[])`,
+        [externalByTarget.flatMap((tools) => tools.map((tool) => tool.versionId))],
+      );
+      const byVersion = new Map(versions.rows.map((version) => [version.tool_version_id, version]));
+      for (const [index, tools] of externalByTarget.entries()) {
+        const enabled = new Map(
+          tools.flatMap(({ versionId, kind }) => {
+            const version = byVersion.get(versionId);
+            return version?.source === kind
+              ? [[version.model_tool_name, version.max_response_bytes] as const]
+              : [];
+          }),
+        );
+        for (const response of row.responses) {
+          const limit = enabled.get(response.toolName);
+          if (limit === undefined || response.bytes > limit) {
+            const { toolName } = response;
+            throw new EvaluationRedesignError(
+              "INVALID_REQUEST",
+              {
+                kind: "invalid_tool_response_target",
+                toolName,
+                ...(limit === undefined ? {} : { bodyByteLimit: limit }),
+              },
+              [
+                {
+                  path: `/targets/${index}`,
+                  code: "INVALID_VALUE",
+                  message:
+                    limit === undefined
+                      ? `目标 Agent 版本未启用 HTTP 或 MCP 工具「${toolName}」`
+                      : `工具「${toolName}」的指定正文超出该版本的 ${limit} 字节上限`,
+                },
+              ],
+            );
+          }
+        }
+      }
+    }
     const missingTools = configured.flatMap(({ target, enabled }) =>
       row.names
         .filter((name) => !enabled.has(name.toolName))

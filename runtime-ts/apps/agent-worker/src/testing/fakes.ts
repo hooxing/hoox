@@ -98,6 +98,7 @@ interface FakeRecord {
   readonly skills?: RunSkillSnapshot;
   readonly origin: "normal" | "playground" | "evaluation" | "api";
   readonly playgroundMocks: Readonly<Record<string, unknown>>;
+  readonly evaluationToolResponses?: ClaimedExecutionSnapshot["evaluationToolResponses"];
   projectionVersion: number;
   contextNextSequence: number;
   attempt: ExecutionAttemptSnapshot | undefined;
@@ -209,6 +210,9 @@ export class FakeExecutionPersistence implements ExecutionPersistencePort {
       ...(seed.skills === undefined ? {} : { skills: seed.skills }),
       origin: seed.origin ?? "normal",
       playgroundMocks: seed.playgroundMocks ?? {},
+      ...(seed.evaluationToolResponses === undefined
+        ? {}
+        : { evaluationToolResponses: seed.evaluationToolResponses }),
       projectionVersion: 0,
       contextNextSequence: 1,
       attempt: undefined,
@@ -275,6 +279,9 @@ export class FakeExecutionPersistence implements ExecutionPersistencePort {
         run: record.run,
         origin: record.origin,
         playgroundMocks: record.origin === "playground" ? record.playgroundMocks : {},
+        ...(record.evaluationToolResponses === undefined
+          ? {}
+          : { evaluationToolResponses: record.evaluationToolResponses }),
         tenantKind: record.tenantKind,
         memorySubjectUserId: record.memorySubjectUserId,
         requestedByUserId: record.requestedByUserId,
@@ -478,6 +485,8 @@ export class FakeExecutionPersistence implements ExecutionPersistencePort {
 
   readonly recordEvaluationToolEvidence: ExecutionPersistencePort["recordEvaluationToolEvidence"] =
     async () => {};
+  readonly checkConfiguredEvaluationTool: ExecutionPersistencePort["checkConfiguredEvaluationTool"] =
+    async () => ({ outcome: "unavailable" });
 
   async consumeExternalEffectPermit(
     input: Parameters<ExecutionPersistencePort["consumeExternalEffectPermit"]>[0],
@@ -1490,6 +1499,7 @@ export interface FakeSeed {
   readonly skills?: RunSkillSnapshot;
   readonly origin?: "normal" | "playground" | "evaluation" | "api";
   readonly playgroundMocks?: Readonly<Record<string, unknown>>;
+  readonly evaluationToolResponses?: ClaimedExecutionSnapshot["evaluationToolResponses"];
 }
 
 export function fakeSeed(prefix = "worker", id = runId(`run-${prefix}`)): FakeSeed {

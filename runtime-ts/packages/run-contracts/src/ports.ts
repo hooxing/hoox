@@ -300,6 +300,11 @@ export interface ClaimedExecutionSnapshot {
   readonly run: Run;
   readonly origin: "normal" | "playground" | "evaluation" | "api";
   readonly playgroundMocks: Readonly<Record<string, unknown>>;
+  readonly evaluationToolResponses?: readonly {
+    readonly toolName: string;
+    readonly status: number;
+    readonly body: string;
+  }[];
   /** 由领取事务从可信 Tenant 事实投影；旧快照缺失时必须按未启用历史目录处理。 */
   readonly tenantKind?: "personal" | "team";
   /** 个人 Tenant 为 owner；团队 Tenant 仅作为审计主体，外部共享 scope 不使用该值。 */
@@ -430,6 +435,18 @@ export interface ExternalEffectCall {
   readonly toolName: string;
   readonly toolVersionId?: string;
   readonly argsDigest: Sha256Digest;
+}
+
+export interface ConfiguredEvaluationToolCall {
+  readonly callId: string;
+  readonly toolName: string;
+  readonly toolVersionId: string;
+  readonly evaluationArguments: unknown;
+}
+
+export interface ConfiguredEvaluationTools {
+  readonly responses: NonNullable<ClaimedExecutionSnapshot["evaluationToolResponses"]>;
+  readonly check: (call: ConfiguredEvaluationToolCall) => Promise<void>;
 }
 
 /**
@@ -813,6 +830,21 @@ export interface ExecutionPersistencePort {
       | "fence_lost"
       | "cancelled"
       | "scope_mismatch"
+      | "unavailable";
+  }>;
+  checkConfiguredEvaluationTool(input: {
+    readonly fence: ExecutionFence;
+    readonly call: ConfiguredEvaluationToolCall;
+  }): Promise<{
+    readonly outcome:
+      | "active"
+      | "feature_disabled"
+      | "fence_lost"
+      | "cancelled"
+      | "scope_mismatch"
+      | "agent_revision_revoked"
+      | "external_tool_revoked"
+      | "external_tool_snapshot_invalid"
       | "unavailable";
   }>;
   /** 策略和执行栅栏覆盖同步启动；不持事务等待远端结果，也不重放启动回调。 */
@@ -1265,6 +1297,7 @@ export interface AgentSessionFactoryPort {
     /** 仅由已持久化领取快照提供；子工具适配器不得从请求正文推导来源。 */
     readonly origin: ClaimedExecutionSnapshot["origin"];
     readonly playgroundMocks: ClaimedExecutionSnapshot["playgroundMocks"];
+    readonly configuredEvaluationTools?: ConfiguredEvaluationTools;
     /** Worker 在领取 Run 后读取一次；Root 与所有子 Agent 共用该不可变快照。 */
     readonly personalizationSnapshot?: RunPersonalizationSnapshot;
     readonly withPersonalizationInvocation?: <T>(invoke: () => T) => Promise<T>;

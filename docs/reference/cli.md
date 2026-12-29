@@ -145,6 +145,14 @@ hoox user-screening results <tenantId> <batchId> --json
 
 `eval update` 只改评测集的名称、说明和评审设置；改用例用 `eval save-cases`。
 
+评测可为 HTTP 或 MCP 工具指定固定返回。在 `save-cases` 的 `value` 或 `changes` 中填写，例如：
+
+```json
+{"toolResponses":[{"toolName":"http__submit_loan","status":500,"body":"{\"error\":\"系统繁忙\"}"}]}
+```
+
+工具名与断言中的 `toolName` 一致。每题可指定多个工具，每个工具只写一条；每次调用都返回相同状态码和正文，不实际发送请求。HTTP 正文是合法 JSON 就按 JSON 处理，否则按文字处理。MCP 的正文直接写文本，2xx 表示成功。未指定的工具照常调用；更新时省略该字段会保留设置，传 `[]` 清空。照常用 `eval start` 发起；所有目标版本都必须启用这些工具。脚本评分材料用 `configured: true` 标记这类调用。
+
 `eval preview` 和 `eval start` 的输入必填 `expectedContentVersion`、`targets`（每项含 `definitionId`、`revisionId`）和 `maxConcurrency`，可选 `repeats`、`caseIds`。缺少必填字段时 CLI 不发请求，一次列出全部缺项。
 
 `eval preview` 的 `estimate` 按历史批次推算：每个目标版本都要在当前用例集版本上有一次跑完全部用例的批次，且 `repeats` 为 1、不带 `caseIds`，否则为 `null`。
@@ -264,7 +272,7 @@ hoox eval run SUITE --agent AGENT --json -- node ./evals/check-loan.mjs
 
 `SUITE` 取创建回执的 `suiteId`。命令预检并发起一个批次，默认选当前发布的 Revision，评草稿时在 `--` 前加 `--revision REV`。拿到批次号后最多等十分钟。若发起请求的回执丢失，可用 `--idempotency-key KEY` 携原键在套件版本和目标不变时重试。
 
-每题启动一个本地进程，通过标准输入传一份 UTF-8 JSON，到 EOF 结束。字段为 `name`、`input`、`finalReply` 和 `toolCalls`。每条调用含 `tool`、`idempotencyKey`、`request` 和 `response`。HTTP 请求含 `method`、`path`、`body`，MCP 请求含 `arguments`。响应有 `status` 和正文 `body`，未收到回应时为 `null`。调用编号可用于查测试记录。材料缺失或不可读时跳过本地评分。
+每题启动一个本地进程，通过标准输入传一份 UTF-8 JSON，到 EOF 结束。字段为 `name`、`input`、`finalReply` 和 `toolCalls`。实际发出的调用含 `tool`、`idempotencyKey`、`request` 和 `response`。HTTP 请求含 `method`、`path`、`body`，MCP 请求含 `arguments`。响应有 `status` 和正文 `body`，未收到回应时为 `null`。调用编号可用于查测试记录。`configured: true` 的调用没有实际发出，也没有 `idempotencyKey`；除工具名和标记外，只有可取证的请求参数 `request.arguments` 和指定的返回 `response`。材料缺失或不可读时跳过本地评分。
 
 在项目里创建 `evals/check-loan.mjs`，把 `create_loan` 替换成 Revision 实际绑定的工具名。`findLoanByKey` 使用项目现有的测试库客户端按调用编号查询。确认无记录时返回空，查询失败或结果尚未确定时抛错。
 

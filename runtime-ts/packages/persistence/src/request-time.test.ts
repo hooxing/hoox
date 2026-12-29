@@ -554,6 +554,9 @@ function createClaimMockPool(options: {
         if (sql.includes("SELECT user_id FROM run_skill_snapshots")) {
           return { rows: [{ user_id: "user_1" }], rowCount: 1 };
         }
+        if (sql.includes("FROM runtime_evaluation_tool_responses")) {
+          return { rows: [], rowCount: 0 };
+        }
         if (sql.includes("SELECT body_inline->'requestTime' AS request_time")) {
           return {
             rows:

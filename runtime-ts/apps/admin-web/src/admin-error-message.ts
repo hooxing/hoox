@@ -1,4 +1,5 @@
 import { AdminApiError, isWriteDiscarded } from "./api.js";
+import { EvaluationRedesignApiError } from "./evaluation-redesign-api.js";
 import { type AdminTranslate, legacy, type AdminMessageKey, zh } from "./i18n/copy.js";
 
 export const ADMIN_OPERATION_FAILED_MESSAGE = legacy("actionIncompleteRefresh");
@@ -45,6 +46,15 @@ export function adminErrorMessage(
 ): string {
   if (isWriteDiscarded(reason)) return "";
   if (!(reason instanceof AdminApiError)) return fallback;
+  if (
+    reason instanceof EvaluationRedesignApiError &&
+    reason.details?.kind === "invalid_tool_response_target"
+  ) {
+    const { toolName, bodyByteLimit } = reason.details;
+    return bodyByteLimit === undefined
+      ? t("configuredToolMissing", toolName)
+      : t("configuredToolBodyTooLarge", toolName, bodyByteLimit);
+  }
   if (t === zh) return reason.message;
   const key =
     reason.code && Object.hasOwn(errorLabels, reason.code) ? errorLabels[reason.code] : undefined;

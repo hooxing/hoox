@@ -3026,6 +3026,7 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
         direct_assertions: false,
         direct_snapshot: false,
       });
+      await migrateUp(migrator, migrationOptions());
     };
     await updateAssertions(incompatible);
     await assertBlocked();
@@ -5092,9 +5093,9 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
         await rm(directory, { recursive: true, force: true });
       }
     });
-    await down();
     const f = await evaluationFixture("cutover");
     const suite = await f.suite("退款处理评测集");
+    await down();
     await seedLegacyGate(f, suite.suiteId);
     for (const migration of migrations.filter((row) => row.version <= removal.version)) {
       const name = `${String(migration.version).padStart(4, "0")}_${migration.name}`;
@@ -5455,7 +5456,6 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
   });
 
   it("下线旧门槛绑定后可归档，保留批次、结果和审计，仍校验权限与内容版本", async () => {
-    await useLegacyGateSchema();
     const f = await evaluationFixture("retirement");
     const suite = await f.suite("迁移前已绑定的套件");
     const batch = await f.launch(suite, "history");
@@ -5466,6 +5466,7 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
     );
     const path = { suiteId: suite.suiteId, batchId: batch.batchId, caseId };
     const { suiteId, contentVersion } = suite;
+    await useLegacyGateSchema();
     const rule = await seedLegacyGate(f, suiteId);
     const readBatch = () => f.evaluations.getBatch(operatorUserId, suiteId, batch.batchId);
     const readCase = () => f.evaluations.getBatchCase(operatorUserId, path);

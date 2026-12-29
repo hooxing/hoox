@@ -78,8 +78,8 @@ import {
 } from "./api.js";
 import { HOOX_APP_ICON_PATH } from "./brand.js";
 import {
-  type AdminControlActor,
   type AdminControlAccess,
+  type AdminControlActor,
   AdminControlApi,
   type AdminControlApiContract,
   type AgentDefinitionApiContract,
@@ -93,8 +93,8 @@ import {
 } from "./evaluation-redesign-api.js";
 import { EvaluationSuiteDetailPage } from "./evaluation-suite-detail-page.js";
 import { EvaluationSuitesPage } from "./evaluation-suites-page.js";
-import { HttpToolsPage } from "./http-tools.js";
 import { ExternalToolsPage } from "./external-tools.js";
+import { HttpToolsPage } from "./http-tools.js";
 import { type AdminTranslate, legacy, localeOf, useAdminCopy, zh } from "./i18n/copy.js";
 import { UserName } from "./identifier.js";
 import { InstallationProgress } from "./installation-progress.js";
@@ -104,11 +104,12 @@ import { IntegrationWebhooksPage } from "./integration-webhooks.js";
 import { buildPinnedModelCatalog } from "./model-config-helpers.js";
 import { PlatformBuildInfo } from "./platform-build-info.js";
 import { PlaygroundPage } from "./playground.js";
-import { RunExplorerDetail, RunExplorerList } from "./run-explorer.js";
+import { RunExplorerList } from "./run-explorer.js";
 import { RunExplorerApi, type RunExplorerApiContract } from "./run-explorer-api.js";
 import { writeRunFilterParams } from "./run-explorer-url.js";
 import { defaultRunScreeningApi, type RunScreeningApiContract } from "./run-screening-api.js";
 import { RunScreeningDetailPage, RunScreeningListPage } from "./run-screening-pages.js";
+import { RunTrace } from "./run-trace.js";
 import { RuntimeConfigTransfer } from "./runtime-config-transfer.js";
 import { SandboxConfigurationPanel } from "./sandbox-configuration-panel.js";
 import { adminBasePath, adminSignInPath } from "./site-route.js";
@@ -1635,7 +1636,7 @@ function RunExplorerDetailRoute({
   const { tenantId, runId } = useParams();
   if (tenantId === undefined || runId === undefined) return <Navigate to="/runs" replace />;
   return (
-    <RunExplorerDetail
+    <RunTrace
       key={`${tenantId}/${runId}`}
       api={api}
       agentApi={agentApi}

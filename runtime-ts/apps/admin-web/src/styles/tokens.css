@@ -202,6 +202,22 @@
   --admin-select-bg: var(--surface-nav-active);
   --admin-select-text: var(--ink-sidebar-active);
   --admin-control-height: var(--control-h);
+
+  /* 8. 轨迹的步骤类型：颜色只用来分类型和指问题；时间轨的条比文字亮一档。 */
+  --trace-user: #1d5fbf;
+  --trace-user-soft: #eaf1fb;
+  --trace-user-bar: #3f82e6;
+  --trace-model: #6b46b8;
+  --trace-model-soft: #f1edf9;
+  --trace-model-bar: #8f6bdc;
+  --trace-tool: #a04e00;
+  --trace-tool-soft: #fdf0df;
+  --trace-tool-bar: #e08a1e;
+  --trace-error: #b42323;
+  --trace-error-soft: #fbeceb;
+  --trace-error-bar: #dc3a3a;
+  --trace-ok: #146c36;
+  --trace-string: #9c3f24;
 }
 
 /* ==========================================================================
@@ -266,4 +282,19 @@
   --shadow-popover: 0 16px 40px rgba(0, 0, 0, 0.56);
   --shadow-tab-active: 0 2px 10px rgba(0, 0, 0, 0.28);
   --overlay-scrim: rgba(0, 0, 0, 0.64);
+
+  --trace-user: #8fb6f5;
+  --trace-user-soft: rgba(143, 182, 245, 0.13);
+  --trace-user-bar: #6a9ef2;
+  --trace-model: #bda6ee;
+  --trace-model-soft: rgba(189, 166, 238, 0.13);
+  --trace-model-bar: #9d80dc;
+  --trace-tool: #e0b36a;
+  --trace-tool-soft: rgba(224, 179, 106, 0.13);
+  --trace-tool-bar: #dd8f35;
+  --trace-error: #f59a94;
+  --trace-error-soft: rgba(245, 154, 148, 0.13);
+  --trace-error-bar: #ef5d5d;
+  --trace-ok: #6fce91;
+  --trace-string: #f0a58c;
 }

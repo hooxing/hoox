@@ -280,8 +280,8 @@ test("后台已停止运行用中性提示代替红色错误卡片", async ({ pa
   await mockAdminRoutes(page, true);
   await page.goto("/admin/runs/tenant_hint/run_cancelled");
 
-  await expect(page.locator(".run-error-summary-card")).toHaveCount(0);
-  await expect(page.getByRole("status").filter({ hasText: "这次运行已停止" })).toBeVisible();
+  await expect(page.locator(".trace-note.trace-bad")).toHaveCount(0);
+  await expect(page.locator(".run-trace").getByText("这次运行已停止")).toBeVisible();
 });
 
 test("HTTP 工具免鉴权可直接试用和发布，试用失败按事实显示状态码与正文或原因", async ({ page }) => {

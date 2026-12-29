@@ -36,7 +36,8 @@
 }
 
 .eval-redesign-panel {
-  overflow: hidden;
+  /* clip 不产生滚动容器，保存栏才能固定在视口底部。 */
+  overflow: clip;
   border: 1px solid var(--border-hairline);
   border-radius: var(--radius-card);
   background: var(--surface-card);

@@ -718,7 +718,11 @@
 }
 
 .screening-trend-table {
-  min-width: 1040px;
+  min-width: 900px;
+}
+
+.screening-trend-table th {
+  white-space: normal;
 }
 
 .screening-trend-table tr[data-selected="true"] {

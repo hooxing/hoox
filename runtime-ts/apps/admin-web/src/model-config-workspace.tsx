@@ -2081,8 +2081,14 @@ export function ModelConfigWorkspace({
             aria-expanded={expanded}
             onClick={toggleExpanded}
           >
-            <span className="mc-model-row-id">{displayId}</span>
-            {displayName !== "" && <span className="mc-model-row-name">{displayName}</span>}
+            <span className="mc-model-row-id" title={displayId}>
+              {displayId}
+            </span>
+            {displayName !== "" && (
+              <span className="mc-model-row-name" title={displayName}>
+                {displayName}
+              </span>
+            )}
             {hasProtocolOverride && model.protocol !== undefined && (
               <span className="mc-tag mc-tag-muted mc-model-row-protocol">
                 {modelProtocolOption(model.protocol, t).shortLabel}
@@ -3204,7 +3210,7 @@ export function ModelConfigWorkspace({
           )}
         </div>
 
-        <div className="mc-editor-foot">
+        <div className="mc-editor-foot admin-sticky-actions">
           <div className="mc-editor-foot-left">
             {testNeedsSave ? (
               <span id={`${scope}-test-hint`}>{t("testNeedsSave")}</span>

@@ -793,11 +793,11 @@ function SessionAgentDefinitionsPage({
           <div className="agent-table-wrap">
             <table className="agent-table admin-table">
               <colgroup>
-                <col style={{ width: "29%" }} />
-                <col style={{ width: "8%" }} />
+                <col style={{ width: "26%" }} />
+                <col style={{ width: 104 }} />
                 <col style={{ width: "17%" }} />
                 <col style={{ width: "12%" }} />
-                <col style={{ width: "15%" }} />
+                <col style={{ width: "18%" }} />
                 <col />
               </colgroup>
               <thead>

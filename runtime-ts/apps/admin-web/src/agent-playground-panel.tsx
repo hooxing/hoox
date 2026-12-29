@@ -73,20 +73,6 @@ function isRunActiveStatus(status: string | undefined): boolean {
   return status === "queued" || status === "running" || status === "waiting";
 }
 
-function canonicalizeJsonValue(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(canonicalizeJsonValue);
-  if (value !== null && typeof value === "object") {
-    const sorted: Record<string, unknown> = {};
-    for (const [key, entry] of Object.entries(value as Record<string, unknown>).sort(([a], [b]) =>
-      a < b ? -1 : a > b ? 1 : 0,
-    )) {
-      sorted[key] = canonicalizeJsonValue(entry);
-    }
-    return sorted;
-  }
-  return value;
-}
-
 function extractRecordText(record: RunTimelineRecordDto): string {
   const detail = record.detail;
   if (detail && typeof detail === "object") {
@@ -538,7 +524,7 @@ export function AgentPlaygroundPanel({
         resolved.revisionId,
         threadId ?? "",
         text,
-        canonicalizeJsonValue(parsedMocks),
+        parsedMocks,
       ]);
       if (pendingKeyRef.current?.signature !== signature) {
         pendingKeyRef.current = { signature, key: crypto.randomUUID() };

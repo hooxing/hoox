@@ -19,6 +19,10 @@ export interface EvaluationView {
   readonly compare?: readonly [string, string] | undefined;
   readonly launch?: boolean | undefined;
   readonly highlight?: readonly string[] | undefined;
+  /** 进子页面前记录列表的筛选，返回时恢复。 */
+  readonly list?:
+    | { readonly suiteId?: string | undefined; readonly revisionId?: string | undefined }
+    | undefined;
 }
 
 const params = {
@@ -42,6 +46,14 @@ export function readEvaluationView(search: URLSearchParams): EvaluationView {
     ...(base && other ? { compare: [base, other] as const } : {}),
     ...(search.get("launch") ? { launch: true } : {}),
     ...(highlight?.length ? { highlight } : {}),
+    ...(search.has("listSuite") || search.has("listVersion")
+      ? {
+          list: {
+            suiteId: search.get("listSuite") ?? undefined,
+            revisionId: search.get("listVersion") ?? undefined,
+          },
+        }
+      : {}),
   };
 }
 
@@ -54,6 +66,8 @@ export function writeEvaluationView(view: EvaluationView): URLSearchParams {
   if (view.compare) search.set("compare", view.compare.join(","));
   if (view.launch) search.set("launch", "1");
   if (view.highlight?.length) search.set("highlight", view.highlight.join(","));
+  if (view.list?.suiteId) search.set("listSuite", view.list.suiteId);
+  if (view.list?.revisionId) search.set("listVersion", view.list.revisionId);
   return search;
 }
 
@@ -69,8 +83,9 @@ export function AgentEvaluationTab({
   onlineRevisionId,
   viewingRevisionId,
   view,
-  onView,
+  onView: navigateView,
   onOpenSuite,
+  onOpenSuiteRecords,
   onOpenAgent,
   onPublish,
   onOpenRun,
@@ -86,6 +101,8 @@ export function AgentEvaluationTab({
   readonly view: EvaluationView;
   readonly onView: (view: EvaluationView, options?: { readonly replace?: boolean }) => void;
   readonly onOpenSuite: (suiteId: string) => void;
+  /** 发起后落到评测集记录，替换掉发起页。 */
+  readonly onOpenSuiteRecords: (suiteId: string) => void;
   readonly onOpenAgent: (definitionId: string, view: EvaluationView) => void;
   readonly onPublish?: ((revisionId: string) => void) | undefined;
   readonly onOpenRun?: ((tenantId: string, runId: string) => void) | undefined;
@@ -94,6 +111,13 @@ export function AgentEvaluationTab({
     ...(view.suiteId ? { suiteId: view.suiteId } : {}),
     ...(view.revisionId ? { revisionId: view.revisionId } : {}),
   };
+  const onView = (next: EvaluationView, options?: { readonly replace?: boolean }) =>
+    navigateView(
+      isEvaluationSubview(next)
+        ? { ...next, list: isEvaluationSubview(view) ? view.list : filters }
+        : next,
+      options,
+    );
   if (view.launch) {
     return (
       <EvaluationLaunchPage
@@ -105,9 +129,13 @@ export function AgentEvaluationTab({
           ...(viewingRevisionId ? { revisionId: viewingRevisionId } : {}),
         }}
         onBack={() => onView(filters)}
-        onLaunched={(suiteId, batchIds) =>
-          onView({ suiteId, highlight: batchIds }, { replace: true })
-        }
+        onLaunched={(suiteId, batchIds, definitionIds) => {
+          const [only, ...others] = definitionIds;
+          const landing = { suiteId, highlight: batchIds };
+          if (others.length > 0) onOpenSuiteRecords(suiteId);
+          else if (only !== undefined && only !== definitionId) onOpenAgent(only, landing);
+          else onView(landing, { replace: true });
+        }}
         onOpenSuite={onOpenSuite}
       />
     );

@@ -1744,7 +1744,7 @@ export const en = {
   copied: "Copied",
   copyError: "Couldn’t copy. Try again.",
   copyIdentifier2: "Copy ID",
-  suiteDetailSubtitle: "View test cases and the results matrix.",
+  suiteDetailSubtitle: "View cases and evaluation records.",
   localCacheCleared:
     "Cleared the local content cache and stopped downloads in progress to protect evaluation content and protected attachments.",
   confirmingSuitePermissions: "Checking suite permissions and metadata",

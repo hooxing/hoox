@@ -1,11 +1,9 @@
 import { CheckOutlined, CloseOutlined, MinusOutlined, QuestionOutlined } from "@ant-design/icons";
 import type { EvaluationMatrix } from "@hoox/protocol";
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Alert } from "antd";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { SampleGroupOrder } from "./evaluation-multiturn.js";
-import type { RevisionLabelEntry } from "./evaluation-revision-labels.js";
-import { useAdminCopy } from "./i18n/copy.js";
 import type { EvaluationRedesignApiContract } from "./evaluation-redesign-api.js";
 import {
   evaluationRedesignKey,
@@ -16,10 +14,25 @@ import {
   usePurgeEvaluationSession,
 } from "./evaluation-redesign-session.js";
 import { EvaluationResultDrawer } from "./evaluation-result-drawer.js";
+import type { RevisionLabelEntry } from "./evaluation-revision-labels.js";
+import { useAdminCopy } from "./i18n/copy.js";
 
 export type MatrixRow = EvaluationMatrix["rows"][number];
 export type MatrixCell = MatrixRow["cells"][number];
 export type Outcome = MatrixCell["outcome"];
+
+/** 对比时谁在前：同一 Agent 版本号小的作基线，同版本或跨 Agent 按时间。 */
+export function baselineFirst(left: ComparableBatch, right: ComparableBatch): number {
+  const sameAgent = left.target.definitionId === right.target.definitionId;
+  const byRevision = sameAgent ? (left.revision ?? 0) - (right.revision ?? 0) : 0;
+  return byRevision || left.createdAt.localeCompare(right.createdAt);
+}
+
+interface ComparableBatch {
+  readonly createdAt: string;
+  readonly revision?: number | undefined;
+  readonly target: { readonly definitionId: string };
+}
 
 /** 通过、未通过和其余（无法判定、取消、未跑完）三段。 */
 export function ScoreBar({

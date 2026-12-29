@@ -717,7 +717,10 @@ test("运行记录与筛查全流程（Agent 页签过滤、证据抽屉、筛�
 
   async function pickOption(label: string, option: string) {
     await page.getByRole("combobox", { name: label }).click();
-    await page.locator(".admin-dropdown-popover:visible").getByRole("option", { name: option }).click();
+    await page
+      .locator(".admin-dropdown-popover:visible")
+      .getByRole("option", { name: option })
+      .click();
   }
 
   // 1. 中文·日间：Agent 的运行记录页签（各宽度下行尾按钮都不被截断）。
@@ -1405,7 +1408,10 @@ test("跨空间筛查界面在 1440 与 390 宽度下用长名称可读", async 
 
   await chooseLanguage(page, "English");
   await page.goto("/admin/agent-definitions/agent_long?tab=runs&screen=1");
-  await page.getByRole("button", { name: /^Show or hide batch/u }).first().click();
+  await page
+    .getByRole("button", { name: /^Show or hide batch/u })
+    .first()
+    .click();
   await expect(page.getByRole("button", { name: "View results" })).toBeVisible();
   await assertNoPageOverflow();
   await saveScreenshot(page, info, "one-key-list-en-390.png", true);

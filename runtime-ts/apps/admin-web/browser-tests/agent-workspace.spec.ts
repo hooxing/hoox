@@ -1,4 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
+import { playgroundRunFixture } from "../src/testing/playground-run.js";
 import { chooseLanguage, chooseTheme } from "./header-controls.js";
 
 const SESSION_KEY = "hoox.admin-session.v1";
@@ -367,6 +368,7 @@ async function setupWorkspaceMocks(page: Page) {
       const found = revisions.find((r) => r.id === revId) ?? revisions[0]!;
       return ok(found);
     }
+    if (pathname.endsWith("/trajectory")) return ok(playgroundRunFixture("", now).trajectory);
     if (pathname.startsWith("/v1/admin/control/runs/tenant_ops/run_pg_")) {
       const runId = pathname.split("/").pop()!;
       const turn = runId.endsWith("2") ? 2 : 1;
@@ -402,54 +404,7 @@ async function setupWorkspaceMocks(page: Page) {
           },
           attempts: [],
         },
-        timeline: {
-          records: [
-            {
-              id: `rec_${turn}_think`,
-              sequence: 1,
-              endSequence: 1,
-              kind: "reasoning",
-              event: "reasoning",
-              summary: "先核对公文格式与值班要点",
-              status: "completed",
-              startedAt: now,
-            },
-            {
-              id: `rec_${turn}_tool`,
-              sequence: 2,
-              endSequence: 2,
-              kind: "tool",
-              event: "tool",
-              summary: "http__policy_search",
-              status: "completed",
-              startedAt: now,
-              detail: {
-                toolName: "http__policy_search",
-                arguments: { q: "元旦值班" },
-                result: "命中 3 条现行规范",
-              },
-            },
-            {
-              id: `rec_${turn}_reply`,
-              sequence: 3,
-              endSequence: 3,
-              kind: "assistant",
-              event: "assistant",
-              summary: reply,
-              status: "completed",
-              startedAt: now,
-              detail: { text: reply },
-            },
-          ],
-          stats: {
-            eventCount: 3,
-            recordCount: 3,
-            modelSteps: 1,
-            toolCalls: 1,
-            failedToolCalls: 0,
-            errors: 0,
-          },
-        },
+        timeline: playgroundRunFixture(reply, now).timeline,
       });
     }
     if (pathname === "/v1/admin/control/evaluation-suites") {
@@ -533,6 +488,9 @@ test("Agent 卡片列表、共用顶栏、左配置右试跑自动存草稿续�
   await expect(
     page.locator(".agent-step-desc", { hasText: "元旦值班 → 命中 3 条现行规范" }),
   ).toBeVisible();
+  await expect(page.locator(".agent-chat-msgs")).not.toContainText(
+    /attempt_state_changed|agent\.(started|settled)/,
+  );
   expect(state.savedPayloads).toHaveLength(1);
   expect(state.playgroundRequests).toHaveLength(1);
 

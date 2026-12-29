@@ -555,7 +555,6 @@ export function EvaluationResultDrawer({
           <Button
             size="small"
             onClick={() => {
-              onClose();
               onOpenRun(runTenantId, detail.run?.runId ?? "");
             }}
           >

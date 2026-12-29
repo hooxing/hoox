@@ -3069,6 +3069,12 @@ html[lang="en"] .agent-cap-label {
   transform: rotate(180deg);
 }
 
+.agent-step > strong {
+  display: block;
+  margin: 4px 10px 0 24px;
+  font-size: 12px;
+}
+
 .agent-step pre {
   margin: 4px 10px 8px 24px;
   padding: 8px 12px;

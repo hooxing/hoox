@@ -1393,7 +1393,7 @@ for (const locale of ["zh-CN", "en"] as const) {
       const zh = locale === "zh-CN";
       await page.addInitScript((value) => localStorage.setItem("hoox.ui-locale", value), locale);
       const [fixture] = evaluationRedesignFixtures.casesVisible.data.items;
-      if (!fixture || !("content" in fixture)) throw new Error("缺少用例夹具");
+      if (!fixture || !("content" in fixture)) throw new Error("缺少题目夹具");
       const names = zh
         ? [
             "真实对话 · 华东区门店运营与调度复盘助理 · 12/11 03:30",

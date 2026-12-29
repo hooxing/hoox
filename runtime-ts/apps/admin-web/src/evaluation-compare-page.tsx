@@ -240,7 +240,8 @@ function SessionEvaluationComparePage({
                 <th scope="row">{item.row.name}</th>
                 {item.cells.map((cell, index) => (
                   <td key={batchIds[index]}>
-                    {cell && (
+                    {cell && !cell.canOpenDetail && <OutcomeTag outcome={cell.outcome} />}
+                    {cell?.canOpenDetail && (
                       <button
                         type="button"
                         onClick={() => setOpen({ batchId: cell.batchId, caseId: item.row.caseId })}
@@ -281,7 +282,9 @@ function SessionEvaluationComparePage({
           sessionToken={view.sessionToken}
           suiteId={suiteId}
           batchId={open.batchId}
-          caseIds={shown.map((item) => item.row.caseId)}
+          caseIds={shown
+            .filter((item) => item.cells[batchIds.indexOf(open.batchId)]?.canOpenDetail)
+            .map((item) => item.row.caseId)}
           caseId={open.caseId}
           column={drawerColumn}
           agentName={agentName(drawerColumn.target.definitionId)}

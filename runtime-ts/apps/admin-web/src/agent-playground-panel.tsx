@@ -29,18 +29,25 @@ import { displayError } from "./admin-error-message.js";
 import { AgentAvatar, VersionBadge, type VersionBadgeKind } from "./agent-ui.js";
 import { AdminApiError, isWriteDiscarded } from "./api.js";
 import { localeOf, useAdminCopy } from "./i18n/copy.js";
-import { PlaygroundArtifacts } from "./playground-artifacts.js";
 import {
   type PlaygroundInput,
   type PlaygroundReceipt,
   startPlaygroundRun,
 } from "./playground-api.js";
+import { PlaygroundArtifacts } from "./playground-artifacts.js";
 import { computeRunUsageMetrics, formatDuration } from "./run-explorer.js";
 import type {
   RunDetailDto,
   RunExplorerApiContract,
   RunTimelineRecordDto,
 } from "./run-explorer-api.js";
+import {
+  contentText,
+  loadTraceEvents,
+  projectTrace,
+  stepsFromTrajectory,
+  type TraceEvents,
+} from "./run-trace-data.js";
 
 export interface PlaygroundMockToolSpec {
   readonly key: string;
@@ -104,19 +111,6 @@ function formatRecordDetailBody(record: RunTimelineRecordDto): string | undefine
   }
 }
 
-function resolveToolLabel(record: RunTimelineRecordDto, fallback: string): string {
-  const detail = record.detail;
-  if (detail && typeof detail === "object") {
-    for (const key of ["toolName", "name", "tool"] as const) {
-      const candidate = detail[key];
-      if (typeof candidate === "string" && candidate.trim()) return candidate.trim();
-    }
-  }
-  return record.event && record.event !== "tool" && record.event !== "subtool"
-    ? record.event
-    : fallback;
-}
-
 function compactInlineValue(value: unknown): string {
   if (value === undefined || value === null) return "";
   if (typeof value === "string") return value.replace(/\s+/gu, " ").trim();
@@ -144,21 +138,75 @@ function compactInlineValue(value: unknown): string {
   return "";
 }
 
-function formatToolStepSummary(record: RunTimelineRecordDto, toolName: string): string {
-  const detail = record.detail && typeof record.detail === "object" ? record.detail : undefined;
-  const rawArgs = detail?.arguments ?? detail?.args ?? detail?.input ?? detail?.params ?? undefined;
-  const rawResult =
-    detail?.result ?? detail?.output ?? detail?.response ?? detail?.error ?? undefined;
-  const argsText = compactInlineValue(rawArgs);
-  let resultText = compactInlineValue(rawResult);
-  if (!resultText) {
-    const summaryText = record.summary.replace(/\s+/gu, " ").trim();
-    if (summaryText && summaryText !== toolName && summaryText !== record.event) {
-      resultText = summaryText;
-    }
+/** 时间线里还有状态流转、Agent 启停等内部记录，对话里只留用户看得懂的部分。 */
+function isChatRecord(record: RunTimelineRecordDto): boolean {
+  return ["reasoning", "assistant", "tool", "waiting"].includes(record.kind) || isRunError(record);
+}
+
+function isRunError(record: RunTimelineRecordDto): boolean {
+  return record.event === "error" || record.event === "runtime.notice";
+}
+
+/** 时间线的工具记录不带参数和结果，两者只在运行轨迹里，按调用号对应。 */
+interface ToolCallContent {
+  readonly args: unknown;
+  readonly result: string;
+}
+
+function toolCallContents(events: TraceEvents, active: boolean): Map<string, ToolCallContent> {
+  const calls = new Map<string, ToolCallContent>();
+  for (const step of stepsFromTrajectory(projectTrace(events.events).records, active)) {
+    if (step.kind !== "tool" || !step.callId) continue;
+    calls.set(step.callId, {
+      args: step.args,
+      result: contentText(step.result) || compactInlineValue(step.result),
+    });
   }
-  if (argsText && resultText) return `${argsText} → ${resultText}`;
-  return argsText || resultText;
+  return calls;
+}
+
+function ToolStep({
+  record,
+  content,
+}: {
+  readonly record: RunTimelineRecordDto;
+  readonly content: ToolCallContent | undefined;
+}) {
+  const { t } = useAdminCopy();
+  const failure = record.detail?.failure as { readonly message?: string } | undefined;
+  const argsText = compactInlineValue(content?.args);
+  const resultText = failure?.message ?? compactInlineValue(content?.result);
+  const summary = [argsText, resultText].filter(Boolean).join(" → ");
+  const failed = record.status === "failed";
+  return (
+    <details className="agent-step">
+      <summary>
+        <span className={`agent-step-badge ${failed ? "is-err" : "is-tool"}`}>
+          <ToolOutlined aria-hidden="true" />
+          {record.event}
+        </span>
+        {failed && <span className="agent-step-badge is-err">{t("stepError")}</span>}
+        {summary && (
+          <span className="agent-step-desc" title={summary}>
+            {summary}
+          </span>
+        )}
+        <DownOutlined className="agent-step-chev" aria-hidden="true" />
+      </summary>
+      {content?.args !== undefined && (
+        <>
+          <strong>{t("traceArgs")}</strong>
+          <pre className="mono">{JSON.stringify(content.args, null, 2)}</pre>
+        </>
+      )}
+      {(content?.result || failure?.message) && (
+        <>
+          <strong>{t("traceResult")}</strong>
+          <pre className="mono">{content?.result || failure?.message}</pre>
+        </>
+      )}
+    </details>
+  );
 }
 
 function TurnSteps({
@@ -177,6 +225,7 @@ function TurnSteps({
   const { t } = useAdminCopy();
   const [detail, setDetail] = useState<RunDetailDto | undefined>(turn.detail);
   const [pollError, setPollError] = useState<string | undefined>(turn.pollError);
+  const [calls, setCalls] = useState<ReadonlyMap<string, ToolCallContent>>(new Map());
 
   useEffect(() => {
     const receipt = turn.receipt;
@@ -188,6 +237,33 @@ function TurnSteps({
     let timer: ReturnType<typeof setTimeout> | undefined;
     onActiveChange(turn.id, true);
 
+    let trace: TraceEvents | undefined;
+    let traceKey = "";
+
+    // 每次读轨迹都是一次正文读取审计，只在工具调用有进展或运行结束时读。
+    async function readCalls(next: RunDetailDto, active: boolean) {
+      const tools = next.timeline.records.filter((item) => item.kind === "tool");
+      const attemptId = next.attemptId;
+      if (!receipt || !runApi.readTrajectory || !next.contentAccess || !attemptId) return;
+      if (tools.length === 0) return;
+      const done = tools.filter((item) => item.status !== "running").length;
+      const key = `${attemptId}:${tools.length}:${done}:${active}`;
+      if (key === traceKey) return;
+      try {
+        trace = await loadTraceEvents(
+          runApi.readTrajectory.bind(runApi),
+          receipt.tenantId,
+          receipt.runId,
+          attemptId,
+          { previous: trace, stopped: () => cancelled },
+        );
+        traceKey = key;
+        if (!cancelled) setCalls(toolCallContents(trace, active));
+      } catch {
+        // 读不到轨迹时仍显示工具名和出错信息，参数与结果到运行详情里看。
+      }
+    }
+
     async function poll() {
       if (!receipt) return;
       try {
@@ -195,7 +271,10 @@ function TurnSteps({
         if (cancelled) return;
         setDetail(next);
         setPollError(undefined);
-        if (isRunActiveStatus(next.run.status)) {
+        const active = isRunActiveStatus(next.run.status);
+        await readCalls(next, active);
+        if (cancelled) return;
+        if (active) {
           timer = setTimeout(() => void poll(), 2000);
         } else {
           onActiveChange(turn.id, false);
@@ -222,7 +301,7 @@ function TurnSteps({
   const isFailed =
     Boolean(turn.startError) || Boolean(pollError) || status === "failed" || status === "cancelled";
 
-  const errorRecord = [...records].reverse().find((item) => item.kind === "error");
+  const errorRecord = records.findLast(isRunError);
   const failureMessage =
     turn.startError ??
     pollError ??
@@ -235,7 +314,7 @@ function TurnSteps({
 
   return (
     <div className="agent-chat-turn-steps">
-      {records.map((record) => {
+      {records.filter(isChatRecord).map((record) => {
         if (record.kind === "assistant") {
           const replyText = extractRecordText(record);
           return (
@@ -248,8 +327,20 @@ function TurnSteps({
             </div>
           );
         }
-        if (record.kind === "error") {
-          return null;
+        if (isRunError(record)) {
+          // 运行整体失败时下面的出错框已经说明。
+          if (isFailed) return null;
+          return (
+            <div key={record.id} className="agent-step is-static">
+              <div className="agent-step-line">
+                <span className="agent-step-badge is-err">
+                  <ExclamationCircleOutlined aria-hidden="true" />
+                  {t("stepError")}
+                </span>
+                <span className="agent-step-desc">{extractRecordText(record)}</span>
+              </div>
+            </div>
+          );
         }
         if (record.kind === "reasoning") {
           const body = formatRecordDetailBody(record);
@@ -280,25 +371,12 @@ function TurnSteps({
             </div>
           );
         }
-        const toolName = resolveToolLabel(record, t("tools"));
-        const toolSummary = formatToolStepSummary(record, toolName);
-        const body = formatRecordDetailBody(record);
         return (
-          <details key={record.id} className="agent-step">
-            <summary>
-              <span className="agent-step-badge is-tool">
-                <ToolOutlined aria-hidden="true" />
-                {toolName}
-              </span>
-              {toolSummary && (
-                <span className="agent-step-desc" title={toolSummary}>
-                  {toolSummary}
-                </span>
-              )}
-              <DownOutlined className="agent-step-chev" aria-hidden="true" />
-            </summary>
-            {body && <pre className="mono">{body}</pre>}
-          </details>
+          <ToolStep
+            key={record.id}
+            record={record}
+            content={calls.get(String(record.detail?.callId))}
+          />
         );
       })}
 

@@ -1,13 +1,16 @@
 import { RightOutlined } from "@ant-design/icons";
-import { useInfiniteQuery } from "@tanstack/react-query";
+import type { EvaluationRedesignResponse } from "@hoox/protocol";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { Alert, Button, Checkbox, Spin } from "antd";
 import { useState } from "react";
 import { displayError } from "./admin-error-message.js";
 import { AgentAvatar, formatRelativeAgentTime, VersionBadge, versionKindFor } from "./agent-ui.js";
-import type { EvaluationRedesignResponse } from "@hoox/protocol";
-import type { EvaluationRedesignApiContract } from "./evaluation-redesign-api.js";
+import type {
+  EvaluationRedesignAgentApiContract,
+  EvaluationRedesignApiContract,
+} from "./evaluation-redesign-api.js";
 import { evaluationRedesignKey } from "./evaluation-redesign-session.js";
-import { Score, ScoreBar, useRevokeOnDenied } from "./evaluation-view-shared.js";
+import { baselineFirst, Score, ScoreBar, useRevokeOnDenied } from "./evaluation-view-shared.js";
 import { useAdminCopy } from "./i18n/copy.js";
 
 type SuiteAgent = EvaluationRedesignResponse<"listSuiteAgents">["data"]["items"][number];
@@ -15,6 +18,7 @@ type SuiteAgent = EvaluationRedesignResponse<"listSuiteAgents">["data"]["items"]
 /** 评测集的评测记录：每个跑过它的 Agent 一行。 */
 export function EvaluationSuiteRecords({
   api,
+  agents,
   session,
   suiteId,
   onAccessRevoked,
@@ -22,6 +26,7 @@ export function EvaluationSuiteRecords({
   onCompare,
 }: {
   readonly api: EvaluationRedesignApiContract;
+  readonly agents: EvaluationRedesignAgentApiContract;
   readonly session: string;
   readonly suiteId: string;
   readonly onAccessRevoked: () => void;
@@ -30,6 +35,12 @@ export function EvaluationSuiteRecords({
 }) {
   const { t } = useAdminCopy();
   const [picked, setPicked] = useState<readonly SuiteAgent[]>([]);
+  const definitions = useQuery({
+    queryKey: evaluationRedesignKey(session, "records-agents", suiteId),
+    queryFn: () => agents.listAgentDefinitions(),
+    gcTime: 0,
+    retry: false,
+  });
   const records = useInfiniteQuery({
     queryKey: evaluationRedesignKey(session, "suite-agents", suiteId, "records"),
     queryFn: ({ pageParam }) =>
@@ -46,7 +57,7 @@ export function EvaluationSuiteRecords({
   function compare() {
     const [first, second] = picked
       .flatMap((item) => (item.latestCompletedBatch ? [item.latestCompletedBatch] : []))
-      .sort((left, right) => left.createdAt.localeCompare(right.createdAt));
+      .sort(baselineFirst);
     if (first && second) {
       onCompare(second.target.definitionId, [first.batchId, second.batchId]);
     }
@@ -112,7 +123,9 @@ export function EvaluationSuiteRecords({
                             id: latest.target.revisionId,
                             status: latest.target.revisionStatus,
                           },
-                          undefined,
+                          definitions.data?.items.find(
+                            (agent) => agent.definition.id === item.definitionId,
+                          )?.definition.currentRevisionId,
                         )}
                       />
                     )}

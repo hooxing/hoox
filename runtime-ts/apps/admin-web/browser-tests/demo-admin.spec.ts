@@ -71,14 +71,23 @@ for (const runOrigin of ["playground", "evaluation"] as const) {
     );
 
     await page.getByRole("row", { name: /还车后/u }).click();
-    await expect(page.locator(".run-detail")).toBeVisible();
+    await expect(page.locator(".run-trace")).toBeVisible();
     await expect.poll(() => replies.jsonValue()).toContain(200);
     await expect(page.locator(".playground-artifacts")).toHaveCount(0);
-    await expect(page.locator(".run-detail")).not.toContainText("产物读取失败");
+    await expect(page.locator(".run-trace")).not.toContainText("产物读取失败");
     await expectIsolated(page);
     expect(observed).toEqual({ requests: [], errors: [] });
   });
 }
+
+test("运行详情的问题标记打开筛查原因与证据", async ({ page }) => {
+  const observed = await watch(page);
+  await page.goto(`${base}/${run}`);
+  await page.locator(".trace-head button.trace-chip").click();
+  await expect(page.getByRole("dialog")).toContainText("缺少依据");
+  await expectIsolated(page);
+  expect(observed).toEqual({ requests: [], errors: [] });
+});
 
 // 打开下拉框并选第一项。
 async function pick(page: Page, label: string) {
@@ -104,7 +113,7 @@ const pages: ReadonlyArray<readonly [path: string, zh: string, en: string]> = [
   ["evaluations/screening", "城市运营部", "City operations"],
   ["evaluations/screening/city-operations/screening-week-49", "问题分类分布", "Category breakdown"],
   ["runs", "还车", "returning a bike"],
-  [run, "缺少依据", "without evidence"],
+  [run, "订单显示只扣费一次", "The trip was charged once"],
   ["user-app", "绑定 Agent", "Connected agent"],
   ["user-app?tab=auth", "邮箱密码", "Email and password"],
   ["user-app?tab=features", "定时任务", "Scheduled tasks"],

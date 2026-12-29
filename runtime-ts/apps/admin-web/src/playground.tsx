@@ -1,17 +1,17 @@
-import { displayError } from "./admin-error-message.js";
-import { adminNotice, errorNotice, useAdminNotice } from "./i18n/notice.js";
-import { zh, useAdminCopy } from "./i18n/copy.js";
-import { WorkspacePageHead } from "./workspace-page-head.js";
 import type { AdminAgentDefinitionList, AgentRevisionDto } from "@hoox/protocol";
 import { useQuery } from "@tanstack/react-query";
 import { Alert, Button, Empty, Input, Spin } from "antd";
 import { type FormEvent, type ReactNode, useId, useRef, useState } from "react";
+import { displayError } from "./admin-error-message.js";
 import { agentSessionKey, useAgentSessionIdentity } from "./agent-harness.js";
 import { agentOptionLabel, selectableAgentOptions, toAgentOption } from "./agent-options.js";
 import type { AgentDefinitionApiContract } from "./control-api.js";
-import { startPlaygroundRun, type PlaygroundReceipt } from "./playground-api.js";
-import { RunExplorerDetail } from "./run-explorer.js";
+import { useAdminCopy, zh } from "./i18n/copy.js";
+import { adminNotice, errorNotice, useAdminNotice } from "./i18n/notice.js";
+import { type PlaygroundReceipt, startPlaygroundRun } from "./playground-api.js";
 import type { RunExplorerApiContract } from "./run-explorer-api.js";
+import { RunTrace } from "./run-trace.js";
+import { WorkspacePageHead } from "./workspace-page-head.js";
 
 type PlaygroundProps = {
   readonly agentApi: AgentDefinitionApiContract;
@@ -299,12 +299,12 @@ export function PlaygroundWorkspace({
             <p className="playground-trace-caption" role="status">
               {accepted.version}
             </p>
-            <RunExplorerDetail
+            <RunTrace
               key={`${accepted.receipt.tenantId}/${accepted.receipt.runId}`}
               api={runApi}
               tenantId={accepted.receipt.tenantId}
               runId={accepted.receipt.runId}
-              live
+              embedded
             />
           </>
         ) : null}

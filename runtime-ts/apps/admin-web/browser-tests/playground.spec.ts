@@ -77,24 +77,27 @@ for (const outcome of ["succeeded", "failed"] as const) {
           },
         });
       }
-      if (path.endsWith("/trajectory"))
+      if (path.endsWith("/trajectory")) {
+        const replies = stages.slice(0, stage + 1).map(([, summary]) => ({
+          type: "message_end",
+          message: { role: "assistant", content: [{ type: "text", text: summary }] },
+        }));
         return send({
           bytes: 100,
           hasMore: false,
-          events: [
-            {
-              schemaVersion: 1,
-              sequence: 1,
-              occurredAt: now,
-              monotonicOffsetMs: 0,
-              source: "runtime",
-              type: "prompt",
-              event: { type: "prompt", text: question },
-              agentThreadId: "",
-              agentTurnId: "",
-            },
-          ],
+          events: [{ type: "prompt", text: question }, ...replies].map((event, i) => ({
+            schemaVersion: 1,
+            sequence: i + 1,
+            occurredAt: now,
+            monotonicOffsetMs: i,
+            source: "pi",
+            type: event.type,
+            event,
+            agentThreadId: "",
+            agentTurnId: "",
+          })),
         });
+      }
       return route.fulfill({ status: 404, json: {} });
     });
     await page.goto("/admin/playground");

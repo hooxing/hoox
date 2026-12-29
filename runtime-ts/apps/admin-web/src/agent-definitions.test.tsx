@@ -3715,8 +3715,25 @@ describe("已撤销 Agent 的独立恢复", () => {
     );
     await settle();
 
-    expect(view.textContent).toContain("已撤销");
-    act(() => button(view, "恢复").click());
+    // 默认未停用列表不包含已撤销 Agent，切到「已撤销」筛选可见
+    expect(view.querySelectorAll(".agent-card")).toHaveLength(0);
+    const revokedPill = [...view.querySelectorAll<HTMLButtonElement>(".agent-filter-pill")].find(
+      (item) => item.textContent?.includes("已撤销"),
+    );
+    if (!revokedPill) throw new Error("缺少已撤销筛选胶囊");
+    act(() => revokedPill.click());
+
+    const card = view.querySelector<HTMLElement>(".agent-card");
+    expect(card).not.toBeNull();
+    // 卡片里「已撤销」只出现一次（不重复显示标签）
+    expect(card?.textContent?.match(/已撤销/gu)).toHaveLength(1);
+    const actions = view.querySelector<HTMLButtonElement>('button[aria-label="管理 新版助手"]');
+    if (!actions) throw new Error("缺少已撤销卡片菜单按钮");
+    act(() => actions.click());
+    await waitForAssertion(() => {
+      expect(document.querySelector('[role="menuitem"]')).not.toBeNull();
+    });
+    clickMenuItem("恢复");
     expect(onOpen).toHaveBeenCalledExactlyOnceWith(revokedDef.id, {
       tab: "delivery",
       action: "restore",
@@ -3732,10 +3749,22 @@ describe("已撤销 Agent 的独立恢复", () => {
       />,
     );
     await settle();
-    const restoreButtons = [...viewerView.querySelectorAll<HTMLButtonElement>("button")].filter(
-      (el) => el.textContent?.replace(/\s+/gu, "") === "恢复",
+    const viewerRevokedPill = [
+      ...viewerView.querySelectorAll<HTMLButtonElement>(".agent-filter-pill"),
+    ].find((item) => item.textContent?.includes("已撤销"));
+    if (viewerRevokedPill) act(() => viewerRevokedPill.click());
+    const viewerActions = viewerView.querySelector<HTMLButtonElement>(
+      'button[aria-label="管理 新版助手"]',
     );
-    expect(restoreButtons).toHaveLength(0);
+    if (viewerActions) act(() => viewerActions.click());
+    await settle();
+    const visibleDropdown = [
+      ...document.querySelectorAll<HTMLElement>(".ant-dropdown:not(.ant-dropdown-hidden)"),
+    ].at(-1);
+    const restoreMenuItems = [
+      ...(visibleDropdown?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? []),
+    ].filter((el) => el.textContent?.trim() === "恢复");
+    expect(restoreMenuItems).toHaveLength(0);
   });
 
   it("已撤销详情页显示提示条与「恢复 Agent」主按钮，隐藏页头/概览发布入口并禁用版本历史普通发布按钮", async () => {

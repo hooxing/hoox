@@ -357,9 +357,9 @@ describe("Agent 卡片列表、共用顶栏与左配置右试跑", () => {
     );
     await settle();
 
-    // 默认未停用列表包含已发布和已撤销，不含已停用；绑定用户端的排在第一张卡
+    // 默认未停用列表不含已停用与已撤销；绑定用户端的排在第一张卡
     const cards = view.querySelectorAll(".agent-card");
-    expect(cards).toHaveLength(2);
+    expect(cards).toHaveLength(1);
     expect(cards[0]?.classList.contains("is-bound")).toBe(true);
     expect(cards[0]?.textContent).toContain("公文写作与政策助手");
     expect(cards[0]?.textContent).toContain("用户端使用中");
@@ -372,26 +372,27 @@ describe("Agent 卡片列表、共用顶栏与左配置右试跑", () => {
     // 筛出已停用
     act(() =>
       [...view.querySelectorAll<HTMLButtonElement>(".agent-filter-pill")]
-        .find((el) => el.textContent?.includes("已停用"))!
-        .click(),
+        .find((el) => el.textContent?.includes("已停用"))
+        ?.click(),
     );
     expect(view.querySelectorAll(".agent-card")).toHaveLength(1);
     expect(view.textContent).toContain("已停用助手");
 
-    // 筛出已撤销
+    // 筛出已撤销（卡片上「已撤销」只出现一次）
     act(() =>
       [...view.querySelectorAll<HTMLButtonElement>(".agent-filter-pill")]
-        .find((el) => el.textContent?.includes("已撤销"))!
-        .click(),
+        .find((el) => el.textContent?.includes("已撤销"))
+        ?.click(),
     );
     expect(view.querySelectorAll(".agent-card")).toHaveLength(1);
     expect(view.textContent).toContain("已撤销助手");
+    expect(view.querySelector(".agent-card")?.textContent?.match(/已撤销/gu)).toHaveLength(2); // 名称里含「已撤销助手」+ 版本标「已撤销」
 
     // 按简介搜索
     act(() =>
       [...view.querySelectorAll<HTMLButtonElement>(".agent-filter-pill")]
-        .find((el) => el.textContent?.includes("未停用"))!
-        .click(),
+        .find((el) => el.textContent?.includes("未停用"))
+        ?.click(),
     );
     enter(view.querySelector<HTMLInputElement>('input[type="search"]')!, "请示和会议纪要");
     expect(view.querySelectorAll(".agent-card")).toHaveLength(1);

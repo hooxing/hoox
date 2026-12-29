@@ -11,6 +11,7 @@ import {
   LeftOutlined,
   StopOutlined,
 } from "@ant-design/icons";
+import { Tooltip } from "antd";
 import {
   type ReactNode,
   useCallback,
@@ -100,7 +101,9 @@ export function AgentWorkspaceTopbar({
   const [verMenuOpen, setVerMenuOpen] = useState(false);
   const [noteMenuOpen, setNoteMenuOpen] = useState(false);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const [nameTruncated, setNameTruncated] = useState(false);
   const [expandedGroups, setExpandedGroups] = useState<ReadonlySet<string>>(() => new Set());
+  const nameRef = useRef<HTMLSpanElement>(null);
   const verAnchorRef = useRef<HTMLDivElement>(null);
   const verPopRef = useRef<HTMLDivElement>(null);
   const noteAnchorRef = useRef<HTMLButtonElement>(null);
@@ -294,6 +297,16 @@ export function AgentWorkspaceTopbar({
     );
   };
 
+  useLayoutEffect(() => {
+    const check = () => {
+      const el = nameRef.current;
+      setNameTruncated(Boolean(displayTitle && el && el.scrollWidth > el.clientWidth + 1));
+    };
+    check();
+    window.addEventListener("resize", check);
+    return () => window.removeEventListener("resize", check);
+  }, [displayTitle]);
+
   const bar = (
     <header className="agent-workspace-bar">
       <button
@@ -308,9 +321,15 @@ export function AgentWorkspaceTopbar({
       </button>
 
       <AgentAvatar name={displayTitle} size="md" />
-      <span className="agent-ebar-name" title={displayTitle}>
-        {displayTitle}
-      </span>
+      <Tooltip title={nameTruncated ? displayTitle : undefined} mouseEnterDelay={0.15}>
+        <span
+          ref={nameRef}
+          className="agent-ebar-name"
+          title={nameTruncated ? undefined : displayTitle}
+        >
+          {displayTitle}
+        </span>
+      </Tooltip>
 
       {!creating && items.length > 0 && (
         <div ref={verAnchorRef} className="agent-ebar-versions">

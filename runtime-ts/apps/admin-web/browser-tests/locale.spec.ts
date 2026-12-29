@@ -1557,10 +1557,10 @@ test.describe("Admin trim batch 4", () => {
         await expect(card.getByRole("heading")).toContainText(name);
         await expect(card).toContainText(zh ? "已完成 3 / 4 步" : "3 of 4 steps done");
         const cardGrid = page.locator(".agent-card-grid");
-        const longNameHeading = cardGrid.locator(".agent-card-hd h3", { hasText: longAgentName });
-        await longNameHeading.hover();
-        await expect(longNameHeading).toHaveAttribute("title", longAgentName);
-        const nameLayout = await longNameHeading.evaluate((element) => ({
+        const longNameBtn = cardGrid.locator(".agent-card-title-btn", { hasText: longAgentName });
+        await longNameBtn.hover();
+        await expect(longNameBtn).toHaveAttribute("title", longAgentName);
+        const nameLayout = await longNameBtn.locator("span").evaluate((element) => ({
           displayed: element.clientHeight,
           full: element.scrollHeight,
           clamp: getComputedStyle(element).webkitLineClamp,

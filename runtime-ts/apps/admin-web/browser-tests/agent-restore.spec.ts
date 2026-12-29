@@ -314,11 +314,11 @@ test("已撤销 Agent 列表展示、恢复弹窗选版、冲突重试与恢复�
     return data({ items: [] });
   });
 
-  // 1. Agent 列表页（已撤销态 + 恢复快捷按钮）
+  // 1. Agent 列表页（未停用不含已撤销；切到已撤销筛选可见）
   await page.goto("/admin/agent-definitions");
   await expect(page.getByRole("heading", { name: "Agent", exact: true })).toBeVisible();
-  await expect(page.getByText("客服工单助手")).toBeVisible();
   await expect(page.locator(".agent-card.is-bound")).toContainText("Hoox 默认助手");
+  await expect(page.getByText("客服工单助手")).toHaveCount(0);
   const boundCard = page.locator(".agent-card.is-bound");
   await expect(boundCard.getByRole("link", { name: "打开用户端" })).toHaveCount(0);
   const gridRight = await page
@@ -343,6 +343,8 @@ test("已撤销 Agent 列表展示、恢复弹窗选版、冲突重试与恢复�
   await chooseTheme(page, "light");
   await page.emulateMedia({ colorScheme: "dark" });
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+  await page.locator(".agent-filter-pill", { hasText: "已撤销" }).click();
+  await expect(page.getByText("客服工单助手")).toBeVisible();
   await saveScreenshot(page, info, "01-list-revoked.png");
 
   // 2. 点击卡片进入详情并切到「发布与交付」，验证禁用发布按钮与提示条

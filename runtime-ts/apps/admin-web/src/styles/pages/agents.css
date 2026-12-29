@@ -2467,11 +2467,23 @@
 .agent-delivery-channels {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--space-4);
+  align-items: start;
+  gap: var(--space-5);
 }
 
 .agent-delivery-channels > * {
   min-width: 0;
+}
+
+.agent-delivery-channels .user-app-delivery-row {
+  padding-block: 0;
+  border-bottom: 0;
+  align-content: start;
+}
+
+.agent-delivery-channels .ant-btn-link,
+.agent-delivery-channels .ant-btn-link.ant-btn-sm {
+  padding-inline: 0;
 }
 
 .agent-delivery-address {
@@ -2695,15 +2707,11 @@
   font-weight: var(--weight-bold);
   color: var(--ink-primary);
   line-height: 1.35;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-  overflow-wrap: anywhere;
 }
 
 .agent-card-title-btn {
-  display: inline;
+  display: block;
+  width: 100%;
   padding: 0;
   border: 0;
   background: transparent;
@@ -2711,6 +2719,14 @@
   font: inherit;
   text-align: left;
   cursor: pointer;
+}
+
+.agent-card-title-btn > span {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
 }
 
 .agent-card-title-btn:focus-visible {
@@ -3622,6 +3638,25 @@ html[lang="en"] .agent-cap-label {
   margin-inline: auto;
 }
 
+.agent-tab-page .ant-card .ant-card-head {
+  min-height: 0;
+  padding: 14px 20px 8px;
+  border-bottom: 0;
+}
+
+.agent-tab-page .ant-card .ant-card-head-title {
+  padding: 0;
+  font-size: 15px;
+}
+
+.agent-tab-page .ant-card .ant-card-body {
+  padding: 4px 20px 18px;
+}
+
+.agent-tab-page .agent-rev-item:first-child {
+  padding-top: 8px;
+}
+
 /* ── 6. 右侧滑出配置面板 ── */
 .agent-scrim {
   position: fixed;
@@ -3679,11 +3714,17 @@ html[lang="en"] .agent-cap-label {
 .agent-drawer-stack {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
+}
+
+.agent-drawer-stack > div > .agent-drawer-opt + .agent-drawer-opt,
+.agent-drawer-stack > div > .agent-drawer-heading + .agent-drawer-opt,
+.agent-drawer-stack > div > .agent-drawer-banner + .agent-drawer-opt {
+  margin-top: 8px;
 }
 
 .agent-drawer-heading {
-  margin: 10px 0 4px;
+  margin: 8px 0 4px;
   font-size: 12px;
   font-weight: var(--weight-semibold);
   color: var(--ink-subtle);

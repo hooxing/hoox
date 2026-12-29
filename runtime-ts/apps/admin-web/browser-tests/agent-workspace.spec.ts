@@ -423,7 +423,11 @@ async function setupWorkspaceMocks(page: Page) {
               summary: "http__policy_search",
               status: "completed",
               startedAt: now,
-              detail: { toolName: "http__policy_search", arguments: { q: "元旦值班" } },
+              detail: {
+                toolName: "http__policy_search",
+                arguments: { q: "元旦值班" },
+                result: "命中 3 条现行规范",
+              },
             },
             {
               id: `rec_${turn}_reply`,
@@ -468,9 +472,9 @@ test("Agent 卡片列表、共用顶栏、左配置右试跑自动存草稿续�
 }) => {
   const state = await setupWorkspaceMocks(page);
 
-  // 1. 卡片列表：含简介、待发布草稿、用户端标记；不含建议问题；可筛已停用与已撤销
+  // 1. 卡片列表：含简介、待发布草稿、用户端标记；不含建议问题；未停用不含已停用与已撤销
   await page.goto("/admin/agent-definitions");
-  await expect(page.locator(".agent-card")).toHaveCount(2);
+  await expect(page.locator(".agent-card")).toHaveCount(1);
   const gwCard = page.locator(".agent-card", { hasText: "公文写作与政策合规审查助手" });
   await expect(gwCard).toContainText("用户端使用中");
   await expect(gwCard).toContainText("第 7 版");
@@ -480,7 +484,9 @@ test("Agent 卡片列表、共用顶栏、左配置右试跑自动存草稿续�
   await page.locator(".agent-filter-pill", { hasText: "已停用" }).click();
   await expect(page.locator(".agent-card", { hasText: "旧版值班播报助手" })).toBeVisible();
   await page.locator(".agent-filter-pill", { hasText: "已撤销" }).click();
-  await expect(page.locator(".agent-card", { hasText: "大额退款审核助手" })).toBeVisible();
+  const revokedCard = page.locator(".agent-card", { hasText: "大额退款审核助手" });
+  await expect(revokedCard).toBeVisible();
+  await expect(revokedCard.getByRole("button", { name: "恢复" })).toHaveCount(0);
   await page.locator(".agent-filter-pill", { hasText: "未停用" }).click();
 
   // 2. 进入详情：1280×800 下关键按钮和输入框都在首屏，整页无横向滚动条
@@ -524,6 +530,9 @@ test("Agent 卡片列表、共用顶栏、左配置右试跑自动存草稿续�
   await expect(page.locator(".agent-chat-msgs")).toContainText(
     "已起草《元旦值班与应急联络通知》初稿",
   );
+  await expect(
+    page.locator(".agent-step-desc", { hasText: "元旦值班 → 命中 3 条现行规范" }),
+  ).toBeVisible();
   expect(state.savedPayloads).toHaveLength(1);
   expect(state.playgroundRequests).toHaveLength(1);
 

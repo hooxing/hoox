@@ -647,7 +647,9 @@ function SessionAgentDefinitionsPage({
   const rebindTargetItem = typedItems.find((item) => item.definition.id === rebindTargetId);
 
   const counts = {
-    active: typedItems.filter((item) => item.definition.status !== "disabled").length,
+    active: typedItems.filter(
+      (item) => item.definition.status !== "disabled" && item.definition.status !== "revoked",
+    ).length,
     published: typedItems.filter((item) => item.definition.status === "published").length,
     draft: typedItems.filter((item) => item.definition.status === "draft").length,
     disabled: typedItems.filter((item) => item.definition.status === "disabled").length,
@@ -659,7 +661,7 @@ function SessionAgentDefinitionsPage({
       const { definition, revision } = item;
       if (
         statusFilter === "active"
-          ? definition.status === "disabled"
+          ? definition.status === "disabled" || definition.status === "revoked"
           : definition.status !== statusFilter
       ) {
         return false;
@@ -879,11 +881,7 @@ function SessionAgentDefinitionsPage({
                     className={`admin-card agent-card${isLiveInUserApp ? " is-bound" : ""}`}
                     aria-label={name}
                     onClick={(event) => {
-                      if (
-                        (event.target as HTMLElement).closest(
-                          ".agent-card-menu, .agent-card-restore-btn",
-                        )
-                      ) {
+                      if ((event.target as HTMLElement).closest(".agent-card-menu")) {
                         return;
                       }
                       onOpen(definition.id);
@@ -905,12 +903,13 @@ function SessionAgentDefinitionsPage({
                           <button
                             type="button"
                             className="agent-card-title-btn"
+                            title={name}
                             onClick={(event) => {
                               event.stopPropagation();
                               onOpen(definition.id);
                             }}
                           >
-                            {name}
+                            <span>{name}</span>
                           </button>
                         </h3>
                         <div className="agent-card-badges">
@@ -981,25 +980,12 @@ function SessionAgentDefinitionsPage({
                           {revision && <VersionBadge revision={revision.revision} kind="plain" />}
                         </>
                       )}
-                      {isRevoked && (
-                        <>
+                      {isRevoked &&
+                        (revision ? (
+                          <VersionBadge revision={revision.revision} kind="revoked" />
+                        ) : (
                           <span className="agent-tag is-warn">{t("revoked")}</span>
-                          {revision && <VersionBadge revision={revision.revision} kind="revoked" />}
-                          {canManage && (
-                            <button
-                              type="button"
-                              className="admin-btn admin-btn-outline admin-btn-sm agent-card-restore-btn"
-                              disabled={writeLocked}
-                              onClick={(event) => {
-                                event.stopPropagation();
-                                onOpen(definition.id, { tab: "delivery", action: "restore" });
-                              }}
-                            >
-                              {t("restore")}
-                            </button>
-                          )}
-                        </>
-                      )}
+                        ))}
                       {showPendingDraft && pendingDraft.revision !== null && (
                         <VersionBadge revision={pendingDraft.revision} kind="draft" />
                       )}
@@ -2879,10 +2865,7 @@ function AgentHistory({
                   }`}
                 >
                   <div className="user-app-delivery-head">
-                    <strong>
-                      {isLiveInUserApp && <span className="user-app-live-dot" />}
-                      {t("agentDeliverUserApp")}
-                    </strong>
+                    <strong>{t("agentDeliverUserApp")}</strong>
                     {definition.status === "published" && !deliverySettings ? (
                       <Tag>{t("statusUnknown")}</Tag>
                     ) : isLiveInUserApp ? (

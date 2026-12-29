@@ -117,6 +117,50 @@ function resolveToolLabel(record: RunTimelineRecordDto, fallback: string): strin
     : fallback;
 }
 
+function compactInlineValue(value: unknown): string {
+  if (value === undefined || value === null) return "";
+  if (typeof value === "string") return value.replace(/\s+/gu, " ").trim();
+  if (typeof value === "number" || typeof value === "boolean") return String(value);
+  if (Array.isArray(value)) {
+    return value
+      .map((item) => compactInlineValue(item))
+      .filter(Boolean)
+      .join(", ");
+  }
+  if (typeof value === "object") {
+    const entries = Object.entries(value as Record<string, unknown>)
+      .map(([key, val]) => {
+        const rendered = compactInlineValue(val);
+        return rendered ? `${key}: ${rendered}` : "";
+      })
+      .filter(Boolean);
+    if (entries.length === 1) {
+      const onlyVal = Object.values(value as Record<string, unknown>)[0];
+      if (typeof onlyVal === "string" && onlyVal.trim())
+        return onlyVal.replace(/\s+/gu, " ").trim();
+    }
+    return entries.join(" · ");
+  }
+  return "";
+}
+
+function formatToolStepSummary(record: RunTimelineRecordDto, toolName: string): string {
+  const detail = record.detail && typeof record.detail === "object" ? record.detail : undefined;
+  const rawArgs = detail?.arguments ?? detail?.args ?? detail?.input ?? detail?.params ?? undefined;
+  const rawResult =
+    detail?.result ?? detail?.output ?? detail?.response ?? detail?.error ?? undefined;
+  const argsText = compactInlineValue(rawArgs);
+  let resultText = compactInlineValue(rawResult);
+  if (!resultText) {
+    const summaryText = record.summary.replace(/\s+/gu, " ").trim();
+    if (summaryText && summaryText !== toolName && summaryText !== record.event) {
+      resultText = summaryText;
+    }
+  }
+  if (argsText && resultText) return `${argsText} → ${resultText}`;
+  return argsText || resultText;
+}
+
 function TurnSteps({
   turn,
   runApi,
@@ -237,6 +281,7 @@ function TurnSteps({
           );
         }
         const toolName = resolveToolLabel(record, t("tools"));
+        const toolSummary = formatToolStepSummary(record, toolName);
         const body = formatRecordDetailBody(record);
         return (
           <details key={record.id} className="agent-step">
@@ -245,7 +290,11 @@ function TurnSteps({
                 <ToolOutlined aria-hidden="true" />
                 {toolName}
               </span>
-              <span className="agent-step-desc">{record.summary}</span>
+              {toolSummary && (
+                <span className="agent-step-desc" title={toolSummary}>
+                  {toolSummary}
+                </span>
+              )}
               <DownOutlined className="agent-step-chev" aria-hidden="true" />
             </summary>
             {body && <pre className="mono">{body}</pre>}

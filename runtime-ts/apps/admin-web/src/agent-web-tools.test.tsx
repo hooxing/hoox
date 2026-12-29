@@ -4,7 +4,6 @@ import "./testing/track-query-clients.js";
 import type { AgentDefinitionDto, AgentRevisionDto, WebToolsConfiguration } from "@hoox/protocol";
 import { act } from "react";
 import { describe, expect, it, vi } from "vitest";
-import { AgentDefinitionEditor } from "./agent-definition-editor.js";
 import { AgentDefinitionsPage } from "./agent-definitions.js";
 import type { AgentDefinitionApiContract } from "./control-api.js";
 import type { EvaluationRedesignApiContract } from "./evaluation-redesign-api.js";
@@ -42,7 +41,7 @@ const revision: AgentRevisionDto = {
   },
 };
 
-function agentApiFixture(): AgentDefinitionApiContract {
+function agentApiFixture(customRevision: AgentRevisionDto = revision): AgentDefinitionApiContract {
   return {
     getAgentAccess: vi.fn(async () => ({ canRead: true, canWrite: true, canPublish: true })),
     listAgentDefinitions: vi.fn(async () => ({
@@ -56,12 +55,12 @@ function agentApiFixture(): AgentDefinitionApiContract {
         {
           definition,
           revision: {
-            id: revision.id,
+            id: customRevision.id,
             definitionId: definition.id,
             revision: 1,
             status: "published" as const,
-            digest: revision.digest,
-            displayName: revision.content.displayName,
+            digest: customRevision.digest,
+            displayName: customRevision.content.displayName,
             createdBy: "user_admin",
             createdAt: timestamp,
             changedSections: ["display" as const],
@@ -73,31 +72,36 @@ function agentApiFixture(): AgentDefinitionApiContract {
       definition,
       items: [
         {
-          id: revision.id,
+          id: customRevision.id,
           definitionId: definition.id,
           revision: 1,
           status: "published" as const,
-          digest: revision.digest,
-          displayName: revision.content.displayName,
+          digest: customRevision.digest,
+          displayName: customRevision.content.displayName,
           createdBy: "user_admin",
           createdAt: timestamp,
           changedSections: ["display" as const],
         },
       ],
     })),
-    readAgentRevision: vi.fn(async () => revision),
-    createAgentDefinition: vi.fn(async () => ({ definition, revision })),
-    saveAgentRevision: vi.fn(async () => revision),
+    readAgentRevision: vi.fn(async () => customRevision),
+    createAgentDefinition: vi.fn(async () => ({ definition, revision: customRevision })),
+    saveAgentRevision: vi.fn(async () => ({
+      ...customRevision,
+      id: "rev_2",
+      revision: 2,
+      status: "draft" as const,
+    })),
     restoreAgentDefinition: vi.fn(async () => ({
       ...definition,
       status: "published" as const,
-      currentRevisionId: revision.id,
+      currentRevisionId: customRevision.id,
     })),
     deactivateAgentDefinition: vi.fn(async () => definition),
     revokeAgentRevision: vi.fn(async () => definition),
     exportAgentConfiguration: vi.fn(async () => "schemaVersion: 1\n"),
     validateAgentConfiguration: vi.fn(async () => ({ valid: true })),
-    importAgentConfiguration: vi.fn(async () => ({ definition, revision })),
+    importAgentConfiguration: vi.fn(async () => ({ definition, revision: customRevision })),
   };
 }
 
@@ -108,12 +112,25 @@ function evalFixture(): EvaluationRedesignApiContract {
   } as unknown as EvaluationRedesignApiContract;
 }
 
-function webToolCheckbox(root: ParentNode, toolName: "web_search" | "web_fetch"): HTMLInputElement {
-  const tile = [...root.querySelectorAll<HTMLLabelElement>(".agent-tool-tile")].find((label) =>
+function drawerCheckbox(toolName: string): HTMLInputElement {
+  const drawer = document.querySelector(".agent-drawer");
+  if (!drawer) throw new Error("内置工具面板未打开");
+  const opt = [...drawer.querySelectorAll<HTMLLabelElement>(".agent-drawer-opt")].find((label) =>
     label.textContent?.includes(toolName),
   );
-  const input = tile?.querySelector<HTMLInputElement>('input[type="checkbox"]');
-  if (!input) throw new Error(`未找到网页工具勾选框：${toolName}`);
+  const input = opt?.querySelector<HTMLInputElement>('input[type="checkbox"]');
+  if (!input) throw new Error(`未找到勾选框：${toolName}`);
+  return input;
+}
+
+function drawerRadio(labelText: string): HTMLInputElement {
+  const drawer = document.querySelector(".agent-drawer");
+  if (!drawer) throw new Error("内置工具面板未打开");
+  const opt = [...drawer.querySelectorAll<HTMLLabelElement>(".agent-drawer-opt")].find((label) =>
+    label.textContent?.includes(labelText),
+  );
+  const input = opt?.querySelector<HTMLInputElement>('input[type="radio"]');
+  if (!input) throw new Error(`未找到单选框：${labelText}`);
   return input;
 }
 
@@ -150,26 +167,30 @@ describe("Agent 编辑页网页工具配置", () => {
     );
     await settle();
 
-    // 默认 platform_default 模式下即可看到平台未启用警告与去配置入口
-    expect(view.textContent).toContain("平台尚未启用网页工具");
-    act(() => button(view, "前往配置网页工具").click());
+    // 默认打开内置工具面板即可看到平台未启用提示与配置入口
+    const drawer = document.querySelector<HTMLElement>(".agent-drawer")!;
+    expect(drawer.textContent).toContain("平台尚未启用网页工具");
+    act(() => button(drawer, "配置网页工具").click());
     expect(onOpenWebTools).toHaveBeenCalledOnce();
 
-    // 切换显式模式时只默认勾选当前可用工具。
-    act(() => button(view, "编辑为新草稿").click());
-    await settle();
-    const explicitBtn = [...view.querySelectorAll<HTMLButtonElement>(".agent-choice-card")].find(
-      (el) => el.textContent?.includes("显式选择工具"),
-    );
-    if (!explicitBtn) throw new Error("缺少显式选择工具卡片");
-    act(() => explicitBtn.click());
+    // 重新打开面板并切到显式选择模式：只默认勾选当前可用工具
+    const builtinRow = [...view.querySelectorAll(".agent-cap-row")].find((el) =>
+      el.textContent?.includes("内置工具"),
+    )!;
+    act(() => builtinRow.querySelector<HTMLButtonElement>(".agent-cap-act")!.click());
     await settle();
 
-    expect(view.textContent).toContain("平台尚未启用网页工具");
-    expect(view.textContent).toContain("内置工具（已选 2 / 2 平台可用）");
-    expect(view.querySelector(".agent-web-tools-group input")).toBeNull();
+    act(() => drawerRadio("显式选择工具").click());
+    await settle();
 
-    act(() => button(view, "保存新草稿").click());
+    expect(drawerCheckbox("web_search").disabled).toBe(true);
+    expect(drawerCheckbox("web_search").checked).toBe(false);
+    expect(drawerCheckbox("web_fetch").disabled).toBe(true);
+    expect(drawerCheckbox("web_fetch").checked).toBe(false);
+
+    act(() => button(document.body, "完成").click());
+    await settle();
+    act(() => button(view, "保存").click());
     await settle();
 
     const saved = vi.mocked(api.saveAgentRevision).mock.calls[0]?.[1];
@@ -182,141 +203,78 @@ describe("Agent 编辑页网页工具配置", () => {
     });
   });
 
-  it("平台已启用但未选搜索供应商时，提示仅 web_fetch 可用并提供去配置入口", async () => {
-    const onOpenWebTools = vi.fn();
-    const onSave = vi.fn(async () => undefined);
-    const view = render(
-      <AgentDefinitionEditor
-        initial={{
-          ...revision.content,
-          tools: {
-            mode: "configured",
-            builtinTools: ["read", "web_search", "web_fetch"],
-            externalTools: [],
-            clientTools: [],
-            toolCallingMode: "native",
-          },
-        }}
-        builtinToolLimit={["read", "web_search", "web_fetch"]}
-        pinnedModelOptions={[]}
-        webToolsConfiguration={{
-          enabled: true,
-          searchProvider: null,
-          fetchProvider: "tavily",
-          defaultResultCount: 5,
-          configuredProviders: { deepseek: false, baidu: false, tavily: true },
-        }}
-        onOpenWebTools={onOpenWebTools}
-        saving={false}
-        onSave={onSave}
-        onCancel={vi.fn()}
-      />,
-    );
-
-    expect(view.textContent).toContain("平台尚未选择搜索供应商");
-    expect(view.textContent).toContain("内置工具（已选 2 / 2 平台可用，另预选 1 项未生效）");
-    expect(view.textContent).toContain("Tavily");
-    expect(view.querySelector(".agent-inactive-tool")?.textContent).toContain(
-      "搜索网页 · 暂不生效",
-    );
-    expect(view.querySelectorAll(".agent-web-tools-group input")).toHaveLength(1);
-    expect(webToolCheckbox(view, "web_fetch").checked).toBe(true);
-    act(() => button(view, "保存新草稿").click());
-    await settle();
-    expect(onSave).toHaveBeenCalledWith(
-      expect.objectContaining({
-        tools: expect.objectContaining({ builtinTools: ["read", "web_search", "web_fetch"] }),
-      }),
-      "",
-    );
-    act(() => button(view, "前往配置网页工具").click());
-    expect(onOpenWebTools).toHaveBeenCalledOnce();
-  });
-
-  it("平台已启用搜索与抓取供应商时，在编辑与新建页均展示生效供应商并支持独立勾选", async () => {
-    const onSave = vi.fn(async () => {});
-    const onOpenWebTools = vi.fn();
-    const view = render(
-      <AgentDefinitionEditor
-        creating
-        initial={{
-          ...revision.content,
-          tools: {
-            mode: "configured",
-            builtinTools: ["read", "web_search"],
-            externalTools: [],
-            clientTools: [],
-            toolCallingMode: "native",
-          },
-        }}
-        builtinToolLimit={["read", "web_search", "web_fetch"]}
-        pinnedModelOptions={[]}
-        webToolsConfiguration={enabledWebTools}
-        onOpenWebTools={onOpenWebTools}
-        saving={false}
-        onSave={onSave}
-        onCancel={vi.fn()}
-      />,
-    );
-
-    expect(view.textContent).toContain("平台已启用");
-    expect(view.textContent).toContain("搜索：DeepSeek · 抓取：内置抓取");
-    expect(view.textContent).toContain("内置工具（已选 2 / 3 平台可用）");
-    expect(webToolCheckbox(view, "web_search").checked).toBe(true);
-    expect(webToolCheckbox(view, "web_fetch").checked).toBe(false);
-
-    act(() => webToolCheckbox(view, "web_fetch").click());
-    expect(webToolCheckbox(view, "web_fetch").checked).toBe(true);
-
-    act(() => button(view, "配置网页工具 →").click());
-    expect(onOpenWebTools).toHaveBeenCalledOnce();
-  });
-
-  it("Agent 配置摘要只将生效的网页工具计入可用数量，并说明未生效原因", async () => {
-    const api = agentApiFixture();
+  it("平台已启用搜索与抓取供应商时，展示生效供应商并支持独立勾选网页工具", async () => {
     const configuredRevision: AgentRevisionDto = {
       ...revision,
       content: {
         ...revision.content,
         tools: {
           mode: "configured",
-          builtinTools: ["read", "exec_command", "web_search", "web_fetch"],
+          builtinTools: ["read", "web_search"],
           externalTools: [],
           clientTools: [],
           toolCallingMode: "native",
         },
       },
     };
-    vi.mocked(api.readAgentRevision).mockResolvedValue(configuredRevision);
-
-    const offView = render(
+    const api = agentApiFixture(configuredRevision);
+    const onOpenWebTools = vi.fn();
+    render(
       <AgentDefinitionsPage
         api={api}
         evaluationRedesignApi={evalFixture()}
-        destination={{ kind: "detail", id: definition.id, initialTab: "overview" }}
-        loadWebToolsConfiguration={vi.fn(async () => disabledWebTools)}
-        onOpenWebTools={vi.fn()}
+        destination={{ kind: "detail", id: definition.id, initialTab: "tools" }}
+        loadWebToolsConfiguration={vi.fn(async () => enabledWebTools)}
+        onOpenWebTools={onOpenWebTools}
         onOpen={vi.fn()}
         onBack={vi.fn()}
       />,
     );
     await settle();
-    expect(offView.textContent).toContain("2 项可用");
-    expect(offView.textContent).toContain("平台尚未启用网页工具");
-    expect(offView.textContent).toContain("搜索网页 · 暂不生效");
-    expect(offView.textContent).toContain("读取网页 · 暂不生效");
 
-    const fetchOnlyView = render(
+    const drawer = document.querySelector<HTMLElement>(".agent-drawer")!;
+    expect(drawer.textContent).toContain("平台已启用");
+    expect(drawer.textContent).toContain("搜索：DeepSeek · 抓取：内置抓取");
+    expect(drawerCheckbox("web_search").checked).toBe(true);
+    expect(drawerCheckbox("web_fetch").checked).toBe(false);
+
+    act(() => drawerCheckbox("web_fetch").click());
+    expect(drawerCheckbox("web_fetch").checked).toBe(true);
+
+    act(() => button(drawer, "配置网页工具").click());
+    await settle();
+    // 已勾选改动未保存，应先弹出离开确认框，确认放弃后跳转
+    expect(document.body.textContent).toContain("有未保存的改动");
+    act(() => button(document.body, "放弃并离开").click());
+    expect(onOpenWebTools).toHaveBeenCalledOnce();
+  });
+
+  it("平台仅启用抓取且未选搜索供应商时，web_search 标为暂不生效，web_fetch 可用", async () => {
+    const configuredRevision: AgentRevisionDto = {
+      ...revision,
+      content: {
+        ...revision.content,
+        tools: {
+          mode: "configured",
+          builtinTools: ["read", "web_search", "web_fetch"],
+          externalTools: [],
+          clientTools: [],
+          toolCallingMode: "native",
+        },
+      },
+    };
+    const api = agentApiFixture(configuredRevision);
+    const view = render(
       <AgentDefinitionsPage
         api={api}
         evaluationRedesignApi={evalFixture()}
-        destination={{ kind: "detail", id: definition.id, initialTab: "overview" }}
+        destination={{ kind: "detail", id: definition.id, initialTab: "tools" }}
         loadWebToolsConfiguration={vi.fn(async () => ({
           enabled: true,
           searchProvider: null,
-          fetchProvider: null,
+          fetchProvider: "tavily" as const,
           defaultResultCount: 5,
-          configuredProviders: { deepseek: false, baidu: false, tavily: false },
+          configuredProviders: { deepseek: false, baidu: false, tavily: true },
         }))}
         onOpenWebTools={vi.fn()}
         onOpen={vi.fn()}
@@ -324,8 +282,15 @@ describe("Agent 编辑页网页工具配置", () => {
       />,
     );
     await settle();
-    expect(fetchOnlyView.textContent).toContain("3 项可用");
-    expect(fetchOnlyView.textContent).toContain("搜索网页 · 暂不生效");
-    expect(fetchOnlyView.textContent).not.toContain("读取网页 · 暂不生效");
+
+    const drawer = document.querySelector<HTMLElement>(".agent-drawer")!;
+    expect(drawer.textContent).toContain("平台尚未选择搜索供应商");
+    expect(drawer.textContent).toContain("暂不生效");
+    expect(drawer.textContent).toContain("Tavily");
+    expect(drawerCheckbox("web_fetch").checked).toBe(true);
+    // 左栏内置工具行的网页工具标签应带橙色告警态
+    expect(view.querySelector(".agent-cap-row .agent-tag.is-warn")?.textContent).toContain(
+      "网页工具",
+    );
   });
 });

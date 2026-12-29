@@ -1,15 +1,11 @@
-import { adminNotice, errorNotice, useAdminNotice } from "./i18n/notice.js";
-import { CopyIdButton } from "./identifier.js";
-import { AgentCliControls } from "./agent-cli-controls.js";
-import { displayError, operationDetail } from "./admin-error-message.js";
-import { localeOf, type AdminTranslate, zh, useAdminCopy } from "./i18n/copy.js";
-import { createPortal } from "react-dom";
 import {
   CheckOutlined,
   CopyOutlined,
   DownOutlined,
   EllipsisOutlined,
   ExportOutlined,
+  EyeOutlined,
+  GlobalOutlined,
   PlusOutlined,
 } from "@ant-design/icons";
 import type {
@@ -40,8 +36,8 @@ import {
 } from "antd";
 import {
   createContext,
-  useContext,
   useCallback,
+  useContext,
   useEffect,
   useId,
   useLayoutEffect,
@@ -50,14 +46,18 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { displayError, operationDetail } from "./admin-error-message.js";
 import { subscribeAdminSession } from "./admin-session.js";
 import { AgentAccess, AgentReadRecovery, agentWriteLock } from "./agent-access.js";
+import { AgentCliControls, type AgentCliMenuAction } from "./agent-cli-controls.js";
 import {
-  AgentDefinitionEditor,
+  AgentConfigPanel,
   type AgentConfigurationLinks,
+  type ConfigPanelKey,
+  EMPTY_AGENT_CONTENT,
   sandboxBrowserSummary,
-} from "./agent-definition-editor.js";
-import type { PinnedModelCatalogEntry } from "./model-config-helpers.js";
+  validateAgentWorkspaceForSave,
+} from "./agent-config-panel.js";
 import {
   AgentInlineEvaluationPanel,
   AgentPublishModal,
@@ -65,8 +65,6 @@ import {
   findOnlineRevision,
   useAgentRecentEvaluationBatches,
 } from "./agent-evaluations.js";
-import { AgentRestoreModal } from "./agent-restore-modal.js";
-import { AgentNextStep, type AgentOnboardingApi, useAgentModelReady } from "./agent-next-step.js";
 import {
   type AgentDraftWorkspace,
   agentSessionKey,
@@ -79,11 +77,31 @@ import {
   isNotFoundError,
   isSupersededDraft,
   MAX_DIFF_EXPANDED_LINES,
+  type RevisionSummaryItem,
   useAgentSessionIdentity,
   usePurgeAgentSession,
   utf8ByteLength,
 } from "./agent-harness.js";
-import { AdminApiError, type SkillAdminApiContract, isWriteDiscarded } from "./api.js";
+import { AgentNextStep, type AgentOnboardingApi, useAgentModelReady } from "./agent-next-step.js";
+import {
+  AgentPlaygroundPanel,
+  buildPlaygroundMockTools,
+  type PlaygroundSendResolution,
+} from "./agent-playground-panel.js";
+import { AgentRestoreModal } from "./agent-restore-modal.js";
+import {
+  AgentAvatar,
+  type AgentListItemWithSummary,
+  formatRelativeAgentTime,
+  readAgentListDescription,
+  readPendingDraftSummary,
+  RevisionSelect,
+  VersionBadge,
+  versionKindFor,
+} from "./agent-ui.js";
+import { AgentWorkspaceShellContext } from "./agent-workspace-shell.js";
+import { AgentWorkspaceTopbar, type WorkspaceTabKey } from "./agent-workspace-topbar.js";
+import { AdminApiError, isWriteDiscarded, type SkillAdminApiContract } from "./api.js";
 import type { AgentDefinitionApiContract } from "./control-api.js";
 import {
   defaultEvaluationRedesignApi,
@@ -92,12 +110,18 @@ import {
 import { formatPassRate, triggerBlobDownload } from "./evaluation-redesign-session.js";
 import {
   buildRevisionLabelMap,
-  formatRevisionLabel,
   lookupRevisionLabel,
   RevisionLabel,
 } from "./evaluation-revision-labels.js";
 import { formatTimestamp } from "./format-time.js";
-import { formatAgentCreator } from "./skill-version-format.js";
+import { type AdminTranslate, localeOf, useAdminCopy, zh } from "./i18n/copy.js";
+import { adminNotice, errorNotice, useAdminNotice } from "./i18n/notice.js";
+import { CopyIdButton } from "./identifier.js";
+import type { PinnedModelCatalogEntry } from "./model-config-helpers.js";
+import { startPlaygroundRun } from "./playground-api.js";
+import type { RunExplorerApiContract } from "./run-explorer-api.js";
+import { resolvePublicApiOrigin } from "./site-route.js";
+import { formatAgentCreator, type SkillOptionWithOptionalLabels } from "./skill-version-format.js";
 import {
   isBoundToUserAppConflict,
   publicUserAppUrl,
@@ -107,10 +131,6 @@ import {
   userAppHref,
 } from "./user-app-api.js";
 import { RebindUserAppModal } from "./user-app-modals.js";
-import { PlaygroundWorkspace } from "./playground.js";
-import { startPlaygroundRun } from "./playground-api.js";
-import type { RunExplorerApiContract } from "./run-explorer-api.js";
-import { resolvePublicApiOrigin } from "./site-route.js";
 
 type AgentApiExample = { readonly baseUrl: string; readonly title: string };
 
@@ -145,10 +165,14 @@ const revisionKey = (session: string, scope: string, id: string, revisionId?: st
     ? agentSessionKey(session, "revision", scope, id, revisionId)
     : agentSessionKey(session, "revision", scope, id);
 
-type AgentDetailTab = "config" | "verify" | "delivery";
-export type AgentDetailLinkTab = AgentDetailTab | "overview" | "tools" | "versions" | "evaluations";
+export type AgentDetailLinkTab =
+  | WorkspaceTabKey
+  | "overview"
+  | "tools"
+  | "versions"
+  | "evaluations";
 
-function resolveDetailTab(tab: AgentDetailLinkTab | undefined): AgentDetailTab {
+function resolveDetailTab(tab: AgentDetailLinkTab | undefined): WorkspaceTabKey {
   switch (tab) {
     case "evaluations":
     case "verify":
@@ -194,7 +218,7 @@ type AgentOpenSuiteOptions = {
 };
 
 type AgentOpenOptions = {
-  readonly tab?: AgentDetailTab | undefined;
+  readonly tab?: WorkspaceTabKey | undefined;
   readonly action?: "restore" | undefined;
 };
 
@@ -351,7 +375,6 @@ function SessionAgentDefinitionsPage({
       accessState.canManage !== undefined &&
       query.data.canManage !== accessState.canManage
     ) {
-      // 权限变化后只刷新一次列表以切换到服务端允许的投影；常态复核不拉取 Agent 列表。
       void query.refetch();
     }
   }, [accessState.canManage, query.data, query.refetch]);
@@ -359,7 +382,6 @@ function SessionAgentDefinitionsPage({
   const refetchList = permissionQuery.refetch;
   const revalidatePermissions = useCallback(async () => {
     const result = await refetchList({ cancelRefetch: false });
-    // 404 可能合并进已取样、但尚未提交查询结果的复核；旧成功不能吞掉新证据。
     if (
       result.isSuccess &&
       access.isCurrent(permissionScope) &&
@@ -398,7 +420,6 @@ function SessionAgentDefinitionsPage({
     ) {
       setImportOpen(false);
       setImportResult(undefined);
-      // 同一会话降权为只读时，立即取消并清除旧管理世代下的全部历史、草稿正文、对比与门槛缓存，防止草稿正文残留。
       const scopedKeys = [
         agentSessionKey(session, "history", previousScope),
         agentSessionKey(session, "revision", previousScope),
@@ -465,8 +486,6 @@ function SessionAgentDefinitionsPage({
     return <Alert type="error" showIcon title={t("sessionExpiredSignInRefresh")} />;
   }
 
-  // 区分首次加载失败与周期复核的临时失败（超时/网络/5xx）：
-  // 首次无数据时展示整页错误；已有数据时保留页面与草稿，只提示正在重新连接并暂禁写入与导出。
   if (
     (query.isError && !query.data) ||
     (permissionQuery.isError && !accessState.canManage && !query.data)
@@ -511,103 +530,101 @@ function SessionAgentDefinitionsPage({
     externalToolOptions,
     skillOptions,
   } = query.data;
+  const typedItems = items as readonly AgentListItemWithSummary[];
   const pinnedModelCatalog = pinnedModelCatalogQuery.data;
   const webToolsConfiguration = webToolsQuery.data;
 
   if (destination.kind === "create") {
     return canManage ? (
-      <>
-        {reconnectingBanner}
-        <CreateAgent
-          api={api}
-          session={session}
-          access={access}
-          permissionScope={permissionScope}
-          writeLocked={writeLocked}
-          verifyCanManageAfterCreate={async () => {
-            const result = await refetchList({ cancelRefetch: true });
-            return result.isSuccess && result.data.canManage;
-          }}
-          defaultHarnessPrompt={defaultHarnessPrompt}
-          defaultModelSummary={platformDefaultsQuery.data?.modelSummary}
-          platformMemoryEnabled={
-            platformDefaultsQuery.isSuccess ? platformDefaultsQuery.data?.memoryEnabled : undefined
-          }
-          builtinToolLimit={builtinToolLimit}
-          sandboxBrowserStatus={sandboxBrowserStatus}
-          pinnedModelOptions={pinnedModelOptions}
-          pinnedModelCatalog={pinnedModelCatalog}
-          webToolsConfiguration={webToolsConfiguration}
-          onOpenWebTools={onOpenWebTools}
-          externalToolOptions={externalToolOptions}
-          skillOptions={skillOptions}
-          skillApi={skillApi}
-          onSkillPublished={() => {
-            // 可选 Skill 随列表返回，权限复核不会更新它。
-            void query.refetch();
-          }}
-          onOpenSandboxSettings={onOpenSandboxSettings}
-          configurationLinks={configurationLinks}
-          onOpen={onOpen}
-          onBack={onBack}
-        />
-      </>
+      <CreateAgent
+        api={api}
+        session={session}
+        access={access}
+        permissionScope={permissionScope}
+        writeLocked={writeLocked}
+        reconnectingBanner={reconnectingBanner}
+        verifyCanManageAfterCreate={async () => {
+          const result = await refetchList({ cancelRefetch: true });
+          return result.isSuccess && result.data.canManage;
+        }}
+        defaultHarnessPrompt={defaultHarnessPrompt}
+        defaultModelSummary={platformDefaultsQuery.data?.modelSummary}
+        platformMemoryEnabled={
+          platformDefaultsQuery.isSuccess ? platformDefaultsQuery.data?.memoryEnabled : undefined
+        }
+        builtinToolLimit={builtinToolLimit}
+        sandboxBrowserStatus={sandboxBrowserStatus}
+        pinnedModelOptions={pinnedModelOptions}
+        pinnedModelCatalog={pinnedModelCatalog}
+        webToolsConfiguration={webToolsConfiguration}
+        onOpenWebTools={onOpenWebTools}
+        externalToolOptions={externalToolOptions}
+        skillOptions={skillOptions}
+        skillApi={skillApi}
+        onSkillPublished={() => {
+          void query.refetch();
+        }}
+        onOpenSandboxSettings={onOpenSandboxSettings}
+        configurationLinks={configurationLinks}
+        playgroundRunApi={playgroundRunApi}
+        playgroundStartRun={playgroundStartRun}
+        onOpenRun={onOpenRun}
+        onOpen={onOpen}
+        onBack={onBack}
+      />
     ) : (
       <Alert type="warning" showIcon title={t("publishedReadOnlyAccount")} />
     );
   }
   if (destination.kind === "detail") {
     return (
-      <>
-        {reconnectingBanner}
-        <AgentHistory
-          key={`${session}:${destination.id}:${permissionScope}`}
-          api={api}
-          session={session}
-          access={access}
-          permissionScope={permissionScope}
-          id={destination.id}
-          initialTab={destination.initialTab}
-          initialRevisionId={destination.initialRevisionId}
-          initialOpenRestore={destination.initialOpenRestore}
-          cliPublication={destination.cliPublication}
-          canManage={canManage}
-          defaultHarnessPrompt={defaultHarnessPrompt}
-          defaultModelSummary={platformDefaultsQuery.data?.modelSummary}
-          platformMemoryEnabled={
-            platformDefaultsQuery.isSuccess ? platformDefaultsQuery.data?.memoryEnabled : undefined
-          }
-          builtinToolLimit={builtinToolLimit}
-          sandboxBrowserStatus={sandboxBrowserStatus}
-          pinnedModelOptions={pinnedModelOptions}
-          pinnedModelCatalog={pinnedModelCatalog}
-          webToolsConfiguration={webToolsConfiguration}
-          onOpenWebTools={onOpenWebTools}
-          externalToolOptions={externalToolOptions}
-          skillOptions={skillOptions}
-          skillApi={skillApi}
-          onSkillPublished={() => {
-            // 可选 Skill 随列表返回，权限复核不会更新它。
-            void query.refetch();
-          }}
-          evaluationRedesignApi={evaluationRedesignApi}
-          userAppSettings={userAppSettings}
-          onUpdateUserApp={onUpdateUserApp}
-          onOpenUserAppSettings={onOpenUserAppSettings}
-          onOpenSandboxSettings={onOpenSandboxSettings}
-          configurationLinks={configurationLinks}
-          listItems={items}
-          onRevalidatePermissions={revalidatePermissions}
-          onBack={onBack}
-          playgroundRunApi={playgroundRunApi}
-          playgroundStartRun={playgroundStartRun}
-          onOpenApiKeys={onOpenApiKeys}
-          apiExample={apiExample}
-          onOpenSuite={onOpenSuite}
-          onOpenEvaluations={onOpenEvaluations}
-          onOpenRun={onOpenRun}
-        />
-      </>
+      <AgentHistory
+        key={`${session}:${destination.id}:${permissionScope}`}
+        api={api}
+        session={session}
+        access={access}
+        permissionScope={permissionScope}
+        reconnectingBanner={reconnectingBanner}
+        id={destination.id}
+        initialTab={destination.initialTab}
+        initialRevisionId={destination.initialRevisionId}
+        initialOpenRestore={destination.initialOpenRestore}
+        cliPublication={destination.cliPublication}
+        canManage={canManage}
+        defaultHarnessPrompt={defaultHarnessPrompt}
+        defaultModelSummary={platformDefaultsQuery.data?.modelSummary}
+        platformMemoryEnabled={
+          platformDefaultsQuery.isSuccess ? platformDefaultsQuery.data?.memoryEnabled : undefined
+        }
+        builtinToolLimit={builtinToolLimit}
+        sandboxBrowserStatus={sandboxBrowserStatus}
+        pinnedModelOptions={pinnedModelOptions}
+        pinnedModelCatalog={pinnedModelCatalog}
+        webToolsConfiguration={webToolsConfiguration}
+        onOpenWebTools={onOpenWebTools}
+        externalToolOptions={externalToolOptions}
+        skillOptions={skillOptions}
+        skillApi={skillApi}
+        onSkillPublished={() => {
+          void query.refetch();
+        }}
+        evaluationRedesignApi={evaluationRedesignApi}
+        userAppSettings={userAppSettings}
+        onUpdateUserApp={onUpdateUserApp}
+        onOpenUserAppSettings={onOpenUserAppSettings}
+        onOpenSandboxSettings={onOpenSandboxSettings}
+        configurationLinks={configurationLinks}
+        listItems={items}
+        onRevalidatePermissions={revalidatePermissions}
+        onBack={onBack}
+        playgroundRunApi={playgroundRunApi}
+        playgroundStartRun={playgroundStartRun}
+        onOpenApiKeys={onOpenApiKeys}
+        apiExample={apiExample}
+        onOpenSuite={onOpenSuite}
+        onOpenEvaluations={onOpenEvaluations}
+        onOpenRun={onOpenRun}
+      />
     );
   }
 
@@ -616,7 +633,7 @@ function SessionAgentDefinitionsPage({
     boundAgentDefinitionId: USER_APP_FALLBACK_AGENT_ID,
     generation: 0,
   };
-  const boundAgentItem = items.find(
+  const boundAgentItem = typedItems.find(
     (item) => item.definition.id === effectiveUserApp.boundAgentDefinitionId,
   );
   const boundAgentName =
@@ -627,94 +644,120 @@ function SessionAgentDefinitionsPage({
       : t("agentNameUnavailable"));
   const boundAgentRevision =
     effectiveUserApp.agent?.currentRevision ?? boundAgentItem?.revision?.revision;
-  const rebindTargetItem = items.find((item) => item.definition.id === rebindTargetId);
+  const rebindTargetItem = typedItems.find((item) => item.definition.id === rebindTargetId);
 
   const counts = {
-    // 缺省视图不含已停用的 Agent，它们在“已停用”筛选里查看。
-    active: items.filter((item) => item.definition.status !== "disabled").length,
-    published: items.filter((item) => item.definition.status === "published").length,
-    draft: items.filter((item) => item.definition.status === "draft").length,
-    disabled: items.filter((item) => item.definition.status === "disabled").length,
-    revoked: items.filter((item) => item.definition.status === "revoked").length,
+    active: typedItems.filter((item) => item.definition.status !== "disabled").length,
+    published: typedItems.filter((item) => item.definition.status === "published").length,
+    draft: typedItems.filter((item) => item.definition.status === "draft").length,
+    disabled: typedItems.filter((item) => item.definition.status === "disabled").length,
+    revoked: typedItems.filter((item) => item.definition.status === "revoked").length,
   };
   const keyword = search.trim().toLocaleLowerCase();
-  const filteredItems = items.filter(({ definition, revision }) => {
+  const filteredItems = typedItems
+    .filter((item) => {
+      const { definition, revision } = item;
+      if (
+        statusFilter === "active"
+          ? definition.status === "disabled"
+          : definition.status !== statusFilter
+      ) {
+        return false;
+      }
+      if (keyword) {
+        const creatorName = formatAgentCreator(revision, t);
+        const description = readAgentListDescription(item);
+        const haystack =
+          `${revision?.displayName ?? ""} ${description} ${revision?.versionNotes ?? ""} ${creatorName} ${definition.id}`.toLocaleLowerCase();
+        if (!haystack.includes(keyword)) return false;
+      }
+      return true;
+    })
+    .sort((left, right) => {
+      const leftBound =
+        left.definition.id === effectiveUserApp.boundAgentDefinitionId &&
+        left.definition.status === "published";
+      const rightBound =
+        right.definition.id === effectiveUserApp.boundAgentDefinitionId &&
+        right.definition.status === "published";
+      if (leftBound !== rightBound) return leftBound ? -1 : 1;
+      return 0;
+    });
+
+  const filterChips = (
+    [
+      ["active", t("notDisabled")],
+      ["published", t("published")],
+      ["draft", t("draft")],
+      ["disabled", t("disabled")],
+      ["revoked", t("revoked")],
+    ] as const
+  ).filter(([key]) => {
+    if (statusFilter === key) return true;
+    if (counts[key] === 0) return false;
     if (
-      statusFilter === "active"
-        ? definition.status === "disabled"
-        : definition.status !== statusFilter
-    )
+      key === "published" &&
+      counts.published === counts.active &&
+      counts.draft === 0 &&
+      counts.revoked === 0
+    ) {
       return false;
-    if (keyword) {
-      const creatorName = formatAgentCreator(revision, t);
-      const haystack =
-        `${revision?.displayName ?? ""} ${revision?.versionNotes ?? ""} ${creatorName} ${definition.id}`.toLocaleLowerCase();
-      if (!haystack.includes(keyword)) return false;
     }
     return true;
   });
 
+  const showToolbar =
+    typedItems.length > 1 || counts.disabled > 0 || counts.revoked > 0 || Boolean(search);
+
   return (
-    <div className="agent-page agent-page-wide">
+    <div className="agent-page agent-page-wide agent-list-page">
       {reconnectingBanner}
-      <div className="agent-page-heading agent-list-heading">
-        <div>
-          <Typography.Title level={1}>Agent</Typography.Title>
-          {items.length > 0 && (
-            <Typography.Text type="secondary">
-              {effectiveUserApp.enabled
-                ? t("userAppCurrentlyConnected", boundAgentName)
-                : t("userAppOffPreviouslyConnected", boundAgentName)}
-              {effectiveUserApp.enabled && (
-                <>
-                  {" "}
-                  <a className="agent-summary-link" href={userAppHref()}>
-                    {t("openUserApp")}
-                  </a>
-                </>
-              )}
-              {onOpenUserAppSettings && (
-                <>
-                  {" "}
-                  <button
-                    type="button"
-                    className="agent-inline-link agent-summary-link"
-                    onClick={onOpenUserAppSettings}
-                  >
-                    {t("userAppSettings")}
-                  </button>
-                </>
-              )}
-            </Typography.Text>
+      <div className="agent-list-head">
+        <Typography.Title level={1}>Agent</Typography.Title>
+        <div className="agent-list-head-actions">
+          {effectiveUserApp.enabled && (
+            <a className="admin-btn admin-btn-outline" href={userAppHref()}>
+              {t("openUserApp")}
+            </a>
+          )}
+          {onOpenUserAppSettings && (
+            <button
+              type="button"
+              className="admin-btn admin-btn-outline"
+              onClick={onOpenUserAppSettings}
+            >
+              {t("userAppSettings")}
+            </button>
+          )}
+          {canManage && (
+            <Dropdown
+              trigger={["click"]}
+              placement="bottomRight"
+              disabled={writeLocked}
+              menu={{
+                items: [
+                  { key: "create", label: t("createBlankAgent"), disabled: modelReady === false },
+                  { key: "import", label: t("importYaml") },
+                ],
+                onClick: ({ key }) => {
+                  if (key === "import") setImportOpen(true);
+                  else onOpen();
+                },
+              }}
+            >
+              <Button
+                type={modelReady === false ? "default" : "primary"}
+                disabled={writeLocked}
+                icon={<PlusOutlined />}
+                aria-label={t("newAgent")}
+              >
+                {t("newAgent")} <DownOutlined />
+              </Button>
+            </Dropdown>
           )}
         </div>
-        {canManage && (
-          <Dropdown
-            trigger={["click"]}
-            placement="bottomRight"
-            disabled={writeLocked}
-            menu={{
-              items: [
-                { key: "create", label: t("createBlankAgent"), disabled: modelReady === false },
-                { key: "import", label: t("importYaml") },
-              ],
-              onClick: ({ key }) => {
-                if (key === "import") setImportOpen(true);
-                else onOpen();
-              },
-            }}
-          >
-            <Button
-              type={modelReady === false ? "default" : "primary"}
-              disabled={writeLocked}
-              icon={<PlusOutlined />}
-              aria-label={t("newAgent")}
-            >
-              {t("newAgent")} <DownOutlined />
-            </Button>
-          </Dropdown>
-        )}
       </div>
+
       {canManage && onboardingApi && modelReady !== undefined && (
         <AgentNextStep
           agents={items}
@@ -736,43 +779,35 @@ function SessionAgentDefinitionsPage({
           items={items}
           open={importOpen}
           onClose={() => setImportOpen(false)}
-          onImported={async (message) => {
+          onImported={async (msg) => {
             setImportOpen(false);
-            setImportResult(message);
-            // 权限复核不重读列表，新建或更新的 Agent 要单独拉取。
+            setImportResult(msg);
             await Promise.all([revalidatePermissions(), query.refetch()]);
           }}
         />
       )}
-      {items.length === 0 ? (
+
+      {typedItems.length === 0 ? (
         modelReady === false ? (
           <p className="admin-card empty-state large">{t("noAgentsBeforeModel")}</p>
         ) : (
           <Empty description={t("noAgentsToShow")} />
         )
       ) : (
-        <section className="agent-list-panel admin-card">
-          <div className="agent-list-toolbar">
-            <div className="agent-list-toolbar-left">
+        <>
+          {showToolbar && (
+            <div className="agent-list-tools">
               <Input
                 type="search"
                 aria-label={t("searchAgents")}
-                placeholder={t("searchAgentsPlaceholder")}
+                placeholder={t("searchNameOrDesc")}
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
-                className="agent-list-search"
+                className="agent-list-search-pill"
                 allowClear
               />
               <fieldset className="agent-filter-pills" aria-label={t("statusFilter")}>
-                {(
-                  [
-                    ["active", t("notDisabled")],
-                    ["published", t("published")],
-                    ["draft", t("draft")],
-                    ["disabled", t("disabled")],
-                    ["revoked", t("revoked")],
-                  ] as const
-                ).map(([key, label]) => (
+                {filterChips.map(([key, label]) => (
                   <button
                     key={key}
                     type="button"
@@ -786,185 +821,203 @@ function SessionAgentDefinitionsPage({
                 ))}
               </fieldset>
             </div>
-          </div>
-          <div className="agent-table-wrap">
-            <table className="agent-table admin-table">
-              <colgroup>
-                <col style={{ width: "26%" }} />
-                <col style={{ width: 104 }} />
-                <col style={{ width: "17%" }} />
-                <col style={{ width: "12%" }} />
-                <col style={{ width: "18%" }} />
-                <col />
-              </colgroup>
-              <thead>
-                <tr>
-                  <th>Agent</th>
-                  <th>{t("status")}</th>
-                  <th>{t("currentVersionAndNote")}</th>
-                  <th>{t("userAppColumn")}</th>
-                  <th>{t("lastUpdated")}</th>
-                  <th style={{ textAlign: "right" }}>{t("actions")}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {filteredItems.length === 0 ? (
-                  <tr>
-                    <td colSpan={6} className="agent-table-empty">
-                      {t("noMatchingAgents")}
-                    </td>
-                  </tr>
-                ) : (
-                  filteredItems.map(({ definition, revision }) => {
-                    const name = revision?.displayName || t("agentNameUnavailable");
-                    const isBuiltin = definition.id === USER_APP_FALLBACK_AGENT_ID;
-                    const isBound = definition.id === effectiveUserApp.boundAgentDefinitionId;
-                    const isPublished = definition.status === "published";
-                    const isRevoked = definition.status === "revoked";
-                    const isLiveInUserApp = isBound && effectiveUserApp.enabled && isPublished;
-                    const versionLabel = revision
-                      ? formatRevisionLabel(
-                          {
-                            info: {
-                              revisionId: revision.id,
-                              definitionId: definition.id,
-                              sequenceNumber: revision.revision,
-                              status: revision.status,
-                              ...(revision.versionNotes === undefined
-                                ? {}
-                                : { versionNotes: revision.versionNotes }),
-                              displayName: revision.displayName,
-                            },
-                          },
-                          t,
+          )}
+
+          {filteredItems.length === 0 ? (
+            <div className="admin-card agent-table-empty">{t("noMatchingAgents")}</div>
+          ) : (
+            <div className="agent-card-grid">
+              {filteredItems.map((item) => {
+                const { definition, revision } = item;
+                const name = revision?.displayName || t("agentNameUnavailable");
+                const description = readAgentListDescription(item);
+                const pendingDraft = readPendingDraftSummary(item);
+                const isBuiltin = definition.id === USER_APP_FALLBACK_AGENT_ID;
+                const isBound = definition.id === effectiveUserApp.boundAgentDefinitionId;
+                const isPublished = definition.status === "published";
+                const isRevoked = definition.status === "revoked";
+                const isDisabled = definition.status === "disabled";
+                const isLiveInUserApp = isBound && effectiveUserApp.enabled && isPublished;
+                const isBoundButOff = isBound && !effectiveUserApp.enabled && isPublished;
+
+                const showPendingDraft =
+                  canManage &&
+                  !isRevoked &&
+                  pendingDraft.revision !== null &&
+                  pendingDraft.revision !== revision?.revision;
+
+                const menuItems = [
+                  ...(isPublished && !isBound && canManage && onUpdateUserApp
+                    ? [
+                        {
+                          key: "bind",
+                          label: t("setAsUserApp"),
+                          icon: <GlobalOutlined />,
+                          disabled: writeLocked,
+                        },
+                      ]
+                    : []),
+                  ...(isRevoked && canManage
+                    ? [
+                        {
+                          key: "restore",
+                          label: t("restore"),
+                          disabled: writeLocked,
+                        },
+                      ]
+                    : []),
+                  {
+                    key: "copy",
+                    label: t("copyAgentId"),
+                    icon: <CopyOutlined />,
+                  },
+                ];
+
+                return (
+                  <article
+                    key={definition.id}
+                    className={`admin-card agent-card${isLiveInUserApp ? " is-bound" : ""}`}
+                    aria-label={name}
+                    onClick={(event) => {
+                      if (
+                        (event.target as HTMLElement).closest(
+                          ".agent-card-menu, .agent-card-restore-btn",
                         )
-                      : t("noVersionsYet");
-                    return (
-                      <tr
-                        key={definition.id}
-                        className={isLiveInUserApp ? "is-active-row" : undefined}
-                      >
-                        <td>
-                          <div className="agent-list-cell">
-                            <div className="agent-list-identity">
-                              <div className="agent-list-name-row">
-                                <button
-                                  type="button"
-                                  className="agent-name-link"
-                                  title={name}
-                                  onClick={() => onOpen(definition.id)}
-                                >
-                                  <span>{name}</span>
-                                </button>
-                                {isBuiltin && <Tag>{t("builtinDefault")}</Tag>}
-                              </div>
-                            </div>
-                          </div>
-                        </td>
-                        <td>
-                          <RevisionStatus status={definition.status} />
-                        </td>
-                        <td>
-                          <span className="agent-ver-cell" title={versionLabel}>
-                            {revision ? t("versionN", revision.revision) : versionLabel}
-                          </span>
-                          <div
-                            className="agent-list-note"
-                            title={revision?.versionNotes ?? undefined}
+                      ) {
+                        return;
+                      }
+                      onOpen(definition.id);
+                    }}
+                    onKeyDown={(event) => {
+                      if (
+                        event.target === event.currentTarget &&
+                        (event.key === "Enter" || event.key === " ")
+                      ) {
+                        event.preventDefault();
+                        onOpen(definition.id);
+                      }
+                    }}
+                  >
+                    <div className="agent-card-hd">
+                      <AgentAvatar name={name} size="lg" />
+                      <div className="agent-card-title-wrap">
+                        <h3 title={name}>
+                          <button
+                            type="button"
+                            className="agent-card-title-btn"
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              onOpen(definition.id);
+                            }}
                           >
-                            {notesSummary(revision?.versionNotes, t)}
-                          </div>
-                        </td>
-                        <td>
-                          {isLiveInUserApp ? (
-                            <span className="admin-pill admin-pill-lime">
-                              {t("inUseByUserApp")}
+                            {name}
+                          </button>
+                        </h3>
+                        <div className="agent-card-badges">
+                          {isLiveInUserApp && (
+                            <span className="agent-inuse-pill">
+                              <GlobalOutlined aria-hidden="true" />
+                              <span>{t("inUseByUserApp")}</span>
                             </span>
-                          ) : isBound && isPublished ? (
-                            <span className="user-app-usage-closed">{t("connectedButOff")}</span>
-                          ) : isPublished ? (
-                            <span>{t("notConnected")}</span>
-                          ) : isRevoked ? (
-                            <span className="agent-muted-text">{t("connectAfterRestore")}</span>
-                          ) : (
-                            <span className="agent-muted-text">—</span>
                           )}
-                        </td>
-                        <td>
-                          <span
-                            className="agent-update-meta"
-                            title={formatTimestamp(definition.updatedAt, localeOf(t))}
+                          {isBoundButOff && (
+                            <span className="agent-tag">{t("connectedButOff")}</span>
+                          )}
+                          {isBuiltin && <span className="agent-tag">{t("builtinDefault")}</span>}
+                        </div>
+                      </div>
+                      <div className="agent-card-menu">
+                        <Dropdown
+                          trigger={["click"]}
+                          placement="bottomRight"
+                          menu={{
+                            items: menuItems,
+                            onClick: async ({ key, domEvent }) => {
+                              domEvent.stopPropagation();
+                              if (key === "bind") {
+                                setRebindError(undefined);
+                                setRebindTargetId(definition.id);
+                              } else if (key === "restore") {
+                                onOpen(definition.id, { tab: "delivery", action: "restore" });
+                              } else if (key === "copy") {
+                                try {
+                                  await navigator.clipboard.writeText(definition.id);
+                                  void message.success?.(t("agentIdCopied"));
+                                } catch {
+                                  void message.error?.(t("copyError"));
+                                }
+                              }
+                            },
+                          }}
+                        >
+                          <button
+                            type="button"
+                            className="agent-icon-btn"
+                            aria-label={t("agentRowActions", name)}
+                            onClick={(event) => event.stopPropagation()}
                           >
-                            {new Date(definition.updatedAt).toLocaleDateString(localeOf(t))}{" "}
-                            {revision && `· ${formatAgentCreator(revision, t)}`}
-                          </span>
-                        </td>
-                        <td style={{ textAlign: "right" }}>
-                          <Space size={4} wrap style={{ justifyContent: "flex-end" }}>
-                            {isPublished && !isBound && canManage && onUpdateUserApp ? (
-                              <Button
-                                size="small"
-                                type="link"
-                                disabled={writeLocked}
-                                onClick={() => {
-                                  setRebindError(undefined);
-                                  setRebindTargetId(definition.id);
-                                }}
-                              >
-                                {t("setAsUserApp")}
-                              </Button>
-                            ) : (
-                              isRevoked &&
-                              canManage && (
-                                <Button
-                                  size="small"
-                                  type="link"
-                                  disabled={writeLocked}
-                                  onClick={() =>
-                                    onOpen(definition.id, { tab: "delivery", action: "restore" })
-                                  }
-                                >
-                                  {t("restore")}
-                                </Button>
-                              )
-                            )}
-                            <Button size="small" onClick={() => onOpen(definition.id)}>
-                              {t("viewDetails")}
-                            </Button>
-                            <Dropdown
-                              trigger={["click"]}
-                              menu={{
-                                items: [
-                                  { key: "copy", label: t("copyAgentId"), icon: <CopyOutlined /> },
-                                ],
-                                onClick: async () => {
-                                  try {
-                                    await navigator.clipboard.writeText(definition.id);
-                                    void message.success(t("agentIdCopied"));
-                                  } catch {
-                                    void message.error(t("copyError"));
-                                  }
-                                },
+                            <EllipsisOutlined aria-hidden="true" />
+                          </button>
+                        </Dropdown>
+                      </div>
+                    </div>
+
+                    {description && (
+                      <p className="agent-card-desc" title={description}>
+                        {description}
+                      </p>
+                    )}
+
+                    <div className="agent-card-ft">
+                      {isPublished && revision && (
+                        <VersionBadge revision={revision.revision} kind="live" />
+                      )}
+                      {definition.status === "draft" && revision && (
+                        <VersionBadge revision={revision.revision} kind="draft" />
+                      )}
+                      {isDisabled && (
+                        <>
+                          <span className="agent-tag">{t("disabled")}</span>
+                          {revision && <VersionBadge revision={revision.revision} kind="plain" />}
+                        </>
+                      )}
+                      {isRevoked && (
+                        <>
+                          <span className="agent-tag is-warn">{t("revoked")}</span>
+                          {revision && <VersionBadge revision={revision.revision} kind="revoked" />}
+                          {canManage && (
+                            <button
+                              type="button"
+                              className="admin-btn admin-btn-outline admin-btn-sm agent-card-restore-btn"
+                              disabled={writeLocked}
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                onOpen(definition.id, { tab: "delivery", action: "restore" });
                               }}
                             >
-                              <Button
-                                type="text"
-                                size="small"
-                                icon={<EllipsisOutlined />}
-                                aria-label={t("agentRowActions", name)}
-                              />
-                            </Dropdown>
-                          </Space>
-                        </td>
-                      </tr>
-                    );
-                  })
-                )}
-              </tbody>
-            </table>
-          </div>
-        </section>
+                              {t("restore")}
+                            </button>
+                          )}
+                        </>
+                      )}
+                      {showPendingDraft && pendingDraft.revision !== null && (
+                        <VersionBadge revision={pendingDraft.revision} kind="draft" />
+                      )}
+                      <time
+                        dateTime={definition.updatedAt}
+                        title={formatTimestamp(definition.updatedAt, localeOf(t))}
+                      >
+                        {formatRelativeAgentTime(definition.updatedAt, t)}
+                      </time>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          )}
+        </>
       )}
+
       {onUpdateUserApp && (
         <RebindUserAppModal
           open={rebindTargetId !== undefined}
@@ -1018,6 +1071,7 @@ function AgentConfigurationImport({
   permissionScope,
   items,
   writeLocked,
+  defaultDefinitionId = "",
   open,
   onClose,
   onImported,
@@ -1026,23 +1080,26 @@ function AgentConfigurationImport({
   readonly access: AgentAccess;
   readonly permissionScope: string;
   readonly writeLocked: boolean;
-  readonly items: AdminAgentDefinitionList["items"];
+  readonly items: Readonly<AdminAgentDefinitionList["items"]>;
+  readonly defaultDefinitionId?: string | undefined;
   readonly open: boolean;
   readonly onClose: () => void;
   readonly onImported: (message: string) => Promise<void>;
 }) {
   const { t } = useAdminCopy();
   const [yaml, setYaml] = useState("");
-  const [definitionId, setDefinitionId] = useState("");
+  const [definitionId, setDefinitionId] = useState(defaultDefinitionId);
   const [validation, setValidation] = useState<{
     valid: boolean;
     errors?: readonly { path: string; code: string; message: string }[];
   }>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useAdminNotice();
-  // 输入变化后递增；只接收仍对应当前输入的校验结果，避免迟到的结果为未校验内容启用导入。
   const inputVersion = useRef(0);
   const mountedRef = useRef(true);
+  useEffect(() => {
+    if (open) setDefinitionId(defaultDefinitionId);
+  }, [defaultDefinitionId, open]);
   useLayoutEffect(() => {
     mountedRef.current = true;
     return () => {
@@ -1199,6 +1256,7 @@ function CreateAgent({
   access,
   permissionScope,
   writeLocked,
+  reconnectingBanner,
   verifyCanManageAfterCreate,
   defaultHarnessPrompt,
   defaultModelSummary,
@@ -1215,6 +1273,9 @@ function CreateAgent({
   onSkillPublished,
   onOpenSandboxSettings,
   configurationLinks,
+  playgroundRunApi,
+  playgroundStartRun = startPlaygroundRun,
+  onOpenRun,
   onOpen,
   onBack,
 }: {
@@ -1223,6 +1284,7 @@ function CreateAgent({
   readonly access: AgentAccess;
   readonly permissionScope: string;
   readonly writeLocked: boolean;
+  readonly reconnectingBanner?: React.ReactNode;
   readonly verifyCanManageAfterCreate: () => Promise<boolean>;
   readonly defaultHarnessPrompt: string;
   readonly defaultModelSummary?: string | undefined;
@@ -1239,92 +1301,384 @@ function CreateAgent({
   readonly onSkillPublished?: (() => void) | undefined;
   readonly onOpenSandboxSettings?: (() => void) | undefined;
   readonly configurationLinks?: AgentConfigurationLinks | undefined;
+  readonly playgroundRunApi?: RunExplorerApiContract | undefined;
+  readonly playgroundStartRun?: typeof startPlaygroundRun | undefined;
+  readonly onOpenRun?: ((tenantId: string, runId: string) => void) | undefined;
   readonly onOpen: (id: string) => void;
   readonly onBack: () => void;
 }) {
   const { t } = useAdminCopy();
+  const { message } = App.useApp();
+  const shell = useContext(AgentWorkspaceShellContext);
   const mountedRef = useRef(true);
   useLayoutEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      access.setDraftDirty(false);
     };
-  }, []);
+  }, [access]);
+
   const [id] = useState(() => `agent_${crypto.randomUUID()}`);
-  const [firstRevision] = useState(revisionId);
-  const create = useMutation({
+  const [nextRevisionId, setNextRevisionId] = useState(revisionId);
+  const [baseWorkspace, setBaseWorkspace] = useState<AgentDraftWorkspace>(() =>
+    createAgentDraftWorkspace(EMPTY_AGENT_CONTENT, defaultHarnessPrompt),
+  );
+  const [workspace, setWorkspace] = useState<AgentDraftWorkspace>(() => baseWorkspace);
+  const [createdState, setCreatedState] = useState<{
+    readonly definitionId: string;
+    readonly revisionId: string;
+    readonly revisionNumber: number;
+    readonly generation: number;
+  }>();
+  const [activePanel, setActivePanel] = useState<ConfigPanelKey | null>(null);
+  const [showValidationErrors, setShowValidationErrors] = useState(false);
+  const [chatExpanded, setChatExpanded] = useState(false);
+  const [narrowChatOpen, setNarrowChatOpen] = useState(false);
+  const [mocksJson, setMocksJson] = useState("");
+  const [pendingLeave, setPendingLeave] = useState<(() => void) | undefined>();
+
+  const isDirty = isAgentDraftWorkspaceDirty(workspace, baseWorkspace);
+  useEffect(() => {
+    access.setDraftDirty(isDirty);
+  }, [access, isDirty]);
+
+  const guardLeave = useCallback(
+    (proceed: () => void) => {
+      if (isDirty) {
+        setPendingLeave(() => proceed);
+        return true;
+      }
+      proceed();
+      return false;
+    },
+    [isDirty],
+  );
+
+  useEffect(() => {
+    shell.registerLeaveGuard?.(isDirty ? guardLeave : null);
+    return () => shell.registerLeaveGuard?.(null);
+  }, [guardLeave, isDirty, shell]);
+
+  useEffect(() => {
+    if (!isDirty) return;
+    const handleBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", handleBeforeUnload);
+    return () => window.removeEventListener("beforeunload", handleBeforeUnload);
+  }, [isDirty]);
+
+  const validation = useMemo(
+    () =>
+      validateAgentWorkspaceForSave(
+        workspace,
+        {
+          builtinToolLimit,
+          pinnedModelOptions,
+          externalToolOptions,
+          skillOptions: skillOptions as readonly SkillOptionWithOptionalLabels[],
+          availabilityKnown: true,
+        },
+        t,
+      ),
+    [builtinToolLimit, externalToolOptions, pinnedModelOptions, skillOptions, t, workspace],
+  );
+
+  const mockTools = useMemo(
+    () => buildPlaygroundMockTools(workspace.content.tools, externalToolOptions),
+    [externalToolOptions, workspace.content.tools],
+  );
+  const { mocksValid, missingMockCount } = useMemo(() => {
+    const trimmed = mocksJson.trim();
+    if (mockTools.length === 0 || trimmed === "") {
+      return { mocksValid: true, missingMockCount: mockTools.length };
+    }
+    try {
+      const parsed: unknown = JSON.parse(trimmed);
+      if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+        return { mocksValid: false, missingMockCount: mockTools.length };
+      }
+      const missing = mockTools.filter(({ key }) => !Object.hasOwn(parsed, key)).length;
+      return { mocksValid: true, missingMockCount: missing };
+    } catch {
+      return { mocksValid: false, missingMockCount: mockTools.length };
+    }
+  }, [mockTools, mocksJson]);
+
+  const saveMutation = useMutation({
     mutationKey: agentSessionKey(session, "create-agent", id),
     networkMode: "always",
     gcTime: 0,
-    mutationFn: (input: Parameters<typeof api.createAgentDefinition>[0]) =>
-      access.write(
+    mutationFn: async ({
+      payload,
+      notes,
+      navigateAfter,
+    }: {
+      readonly payload: AgentRevisionContentDto;
+      readonly notes: string;
+      readonly navigateAfter: boolean;
+    }): Promise<PlaygroundSendResolution> => {
+      if (createdState) {
+        const saved = await access.write(permissionScope, "draft", () =>
+          api.saveAgentRevision(createdState.definitionId, {
+            content: payload,
+            ...(notes.trim() ? { versionNotes: notes } : {}),
+            expectedGeneration: createdState.generation,
+            revisionId: nextRevisionId,
+          }),
+        );
+        if (mountedRef.current) {
+          const clean = createAgentDraftWorkspace(payload, defaultHarnessPrompt);
+          setWorkspace(clean);
+          setBaseWorkspace(clean);
+          setNextRevisionId(revisionId());
+          setCreatedState((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  revisionId: saved.id,
+                  revisionNumber: saved.revision,
+                  generation: prev.generation + 1,
+                }
+              : prev,
+          );
+        }
+        return {
+          definitionId: createdState.definitionId,
+          revisionId: saved.id,
+          revisionNumber: saved.revision,
+          revisionKind: "draft",
+          autoSaved: !navigateAfter,
+        };
+      }
+      const result = await access.write(
         permissionScope,
-        "baseline",
+        "draft",
         () => {
           if (!mountedRef.current) throw new Error(t("leftNewAgentPage"));
-          return api.createAgentDefinition(input);
+          return api.createAgentDefinition({
+            id,
+            revisionId: nextRevisionId,
+            expectedGeneration: 0,
+            content: payload,
+            ...(notes.trim() ? { versionNotes: notes } : {}),
+          });
         },
-        async (result) => {
-          // 只能依据本次复核的实际结果导航，不能使用上一次 React 提交的权限。
+        async (res) => {
+          if (!navigateAfter) return;
           if (
             mountedRef.current &&
             (await verifyCanManageAfterCreate()) &&
             mountedRef.current &&
             access.isConfirmed(permissionScope)
           ) {
-            onOpen(result.definition.id);
+            access.setDraftDirty(false);
+            onOpen(res.definition.id);
           }
         },
-      ),
+      );
+      if (mountedRef.current && !navigateAfter) {
+        const clean = createAgentDraftWorkspace(payload, defaultHarnessPrompt);
+        setWorkspace(clean);
+        setBaseWorkspace(clean);
+        setNextRevisionId(revisionId());
+        setCreatedState({
+          definitionId: result.definition.id,
+          revisionId: result.revision.id,
+          revisionNumber: result.revision.revision,
+          generation: result.definition.generation,
+        });
+      }
+      return {
+        definitionId: result.definition.id,
+        revisionId: result.revision.id,
+        revisionNumber: result.revision.revision,
+        revisionKind: "draft",
+        autoSaved: !navigateAfter,
+      };
+    },
   });
+
+  const handleSave = useCallback(() => {
+    if (writeLocked || saveMutation.isPending) return;
+    setShowValidationErrors(true);
+    if (!validation.payload) {
+      if (validation.blockingError) void message.error?.(validation.blockingError);
+      return;
+    }
+    void saveMutation
+      .mutateAsync({
+        payload: validation.payload,
+        notes: workspace.versionNotes,
+        navigateAfter: !createdState,
+      })
+      .then((res) => {
+        void message.success?.(t("savedDraftToast", res.revisionNumber));
+      })
+      .catch((reason: unknown) => {
+        if (!isWriteDiscarded(reason)) void message.error?.(displayError(reason, t));
+      });
+  }, [createdState, message, saveMutation, t, validation, workspace.versionNotes, writeLocked]);
+
+  const handleBeforeSend = useCallback(async (): Promise<PlaygroundSendResolution> => {
+    if (createdState && !isDirty) {
+      return {
+        definitionId: createdState.definitionId,
+        revisionId: createdState.revisionId,
+        revisionNumber: createdState.revisionNumber,
+        revisionKind: "draft",
+        autoSaved: false,
+      };
+    }
+    setShowValidationErrors(true);
+    if (!validation.payload) {
+      throw new Error(validation.blockingError ?? t("draftSaveError"));
+    }
+    const res = await saveMutation.mutateAsync({
+      payload: validation.payload,
+      notes: workspace.versionNotes,
+      navigateAfter: false,
+    });
+    void message.success?.(t("autoSavedDraftToast", res.revisionNumber));
+    return res;
+  }, [createdState, isDirty, message, saveMutation, t, validation, workspace.versionNotes]);
+
+  const guarded = (fn: (() => void) | undefined) => (fn ? () => guardLeave(fn) : undefined);
+
   return (
-    <div className="agent-page agent-page-wide">
-      <div className="agent-page-heading">
-        <div>
-          <Typography.Title level={2}>{t("newAgent")}</Typography.Title>
-        </div>
-        <Button onClick={onBack}>{t("backToList")}</Button>
-      </div>
-      <AgentDefinitionEditor
-        creating
-        defaultHarnessPrompt={defaultHarnessPrompt}
-        defaultModelSummary={defaultModelSummary}
-        builtinToolLimit={builtinToolLimit}
-        sandboxBrowserStatus={sandboxBrowserStatus}
-        pinnedModelOptions={pinnedModelOptions}
-        pinnedModelCatalog={pinnedModelCatalog}
-        webToolsConfiguration={webToolsConfiguration}
-        onOpenWebTools={onOpenWebTools}
-        externalToolOptions={externalToolOptions}
-        skillOptions={skillOptions}
-        skillApi={skillApi}
-        onSkillPublished={onSkillPublished}
-        onOpenSandboxSettings={onOpenSandboxSettings}
-        configurationLinks={configurationLinks}
-        platformMemoryEnabled={platformMemoryEnabled}
-        saving={create.isPending}
-        writeDisabled={writeLocked}
-        onCancel={onBack}
-        onSave={async (content, versionNotes) => {
-          if (access.writeLock(permissionScope, "baseline")) return;
-          await create.mutateAsync({
-            id,
-            revisionId: firstRevision,
-            expectedGeneration: 0,
-            content,
-            ...(versionNotes === undefined ? {} : { versionNotes }),
-          });
-        }}
+    <div className="agent-workspace">
+      <AgentWorkspaceTopbar
+        agentName={workspace.content.displayName}
+        creating={!createdState}
+        readOnly={false}
+        isDirty={isDirty}
+        saving={saveMutation.isPending}
+        saveDisabled={
+          writeLocked ||
+          Boolean(validation.blockingError && validation.missingRequiredFields.length === 0)
+        }
+        saveDisabledTitle={
+          validation.missingRequiredFields.length === 0 ? validation.blockingError : undefined
+        }
+        hasSavedVersion={Boolean(createdState)}
+        activeTab="config"
+        narrowChatOpen={narrowChatOpen}
+        showPlaygroundToggle={Boolean(playgroundRunApi)}
+        versionNotes={workspace.versionNotes}
+        onChangeVersionNotes={(notes) => setWorkspace((prev) => ({ ...prev, versionNotes: notes }))}
+        onBack={() => guardLeave(onBack)}
+        onSelectTab={() => undefined}
+        onToggleNarrowChat={setNarrowChatOpen}
+        onSave={handleSave}
+        publishButton={
+          <button
+            type="button"
+            className="admin-btn admin-btn-primary"
+            disabled={!createdState || isDirty}
+            onClick={() => {
+              if (createdState) onOpen(createdState.definitionId);
+            }}
+          >
+            {createdState ? t("publishVersionN", createdState.revisionNumber) : t("publish")}
+          </button>
+        }
       />
+      {reconnectingBanner && <div className="agent-workspace-banner">{reconnectingBanner}</div>}
+
+      <div
+        className={`agent-split${chatExpanded ? " is-chat-expanded" : ""}${narrowChatOpen ? " is-narrow-chat" : ""}`}
+      >
+        <AgentConfigPanel
+          workspace={workspace}
+          onChangeWorkspace={setWorkspace}
+          readOnly={false}
+          showValidationErrors={showValidationErrors}
+          defaultHarnessPrompt={defaultHarnessPrompt}
+          defaultModelSummary={defaultModelSummary}
+          platformMemoryEnabled={platformMemoryEnabled}
+          builtinToolLimit={builtinToolLimit}
+          sandboxBrowserStatus={sandboxBrowserStatus}
+          pinnedModelOptions={pinnedModelOptions}
+          pinnedModelCatalog={pinnedModelCatalog}
+          webToolsConfiguration={webToolsConfiguration}
+          externalToolOptions={externalToolOptions}
+          skillOptions={skillOptions}
+          skillApi={skillApi}
+          onOpenWebTools={guarded(onOpenWebTools)}
+          onOpenSandboxSettings={guarded(onOpenSandboxSettings)}
+          configurationLinks={{
+            memory: guarded(configurationLinks?.memory),
+            models: guarded(configurationLinks?.models),
+            runtime: guarded(configurationLinks?.runtime),
+            externalTools: guarded(configurationLinks?.externalTools),
+            skills: guarded(configurationLinks?.skills),
+          }}
+          onSkillPublished={onSkillPublished}
+          activePanel={activePanel}
+          onOpenPanel={setActivePanel}
+          mocksJson={mocksJson}
+          onChangeMocksJson={setMocksJson}
+          mockTools={mockTools}
+          mocksValid={mocksValid}
+        />
+
+        {playgroundRunApi && (
+          <AgentPlaygroundPanel
+            agentName={workspace.content.displayName}
+            welcomeMessage={workspace.content.welcomeMessage ?? ""}
+            suggestedQuestions={workspace.questionItems.map((i) => i.text.trim()).filter(Boolean)}
+            missingRequiredFields={validation.missingRequiredFields}
+            readOnly={false}
+            creating={!createdState}
+            isDirty={isDirty}
+            targetRevisionNumber={createdState?.revisionNumber}
+            targetRevisionKind="draft"
+            nextDraftRevisionNumber={(createdState?.revisionNumber ?? 0) + 1}
+            mockTools={mockTools}
+            mocksJson={mocksJson}
+            mocksValid={mocksValid}
+            missingMockCount={missingMockCount}
+            disabled={writeLocked}
+            expanded={chatExpanded}
+            runApi={playgroundRunApi}
+            startRun={(input, key) =>
+              access.write(permissionScope, "evaluation", () => playgroundStartRun(input, key))
+            }
+            onToggleExpand={() => setChatExpanded((v) => !v)}
+            onOpenMocks={() => setActivePanel("mocks")}
+            onBeforeSend={handleBeforeSend}
+            onOpenRun={
+              onOpenRun
+                ? (tenantId, runId) => guardLeave(() => onOpenRun(tenantId, runId))
+                : undefined
+            }
+          />
+        )}
+      </div>
+
+      {pendingLeave && (
+        <Modal
+          open
+          title={t("discardLeaveTitle")}
+          okText={t("discardAndLeave")}
+          cancelText={t("keepEditing")}
+          okButtonProps={{ danger: true }}
+          onCancel={() => setPendingLeave(undefined)}
+          onOk={() => {
+            const action = pendingLeave;
+            setPendingLeave(undefined);
+            access.setDraftDirty(false);
+            action();
+          }}
+        >
+          <p>{t("discardLeaveBody")}</p>
+        </Modal>
+      )}
     </div>
   );
 }
-
-type DraftEditSession = {
-  readonly revisionId: string;
-  readonly generation: number;
-  readonly newRevisionId: string;
-};
 
 type RevokeWork = {
   readonly revisionId: string;
@@ -1333,19 +1687,12 @@ type RevokeWork = {
   readonly current: boolean;
 };
 
-type PendingDiscardAction =
-  | { readonly kind: "cancel" }
-  | { readonly kind: "navigate"; readonly run: () => void }
-  | {
-      readonly kind: "switch";
-      readonly revisionId: string;
-    };
-
 function AgentHistory({
   api,
   session,
   access,
   permissionScope,
+  reconnectingBanner,
   id,
   initialTab,
   initialRevisionId,
@@ -1386,6 +1733,7 @@ function AgentHistory({
   readonly session: string;
   readonly access: AgentAccess;
   readonly permissionScope: string;
+  readonly reconnectingBanner?: React.ReactNode;
   readonly id: string;
   readonly initialTab?: AgentDetailLinkTab | undefined;
   readonly initialRevisionId?: string | undefined;
@@ -1425,7 +1773,8 @@ function AgentHistory({
   readonly onOpenRun?: ((tenantId: string, runId: string) => void) | undefined;
 }) {
   const { t } = useAdminCopy();
-  const breadcrumbTarget = useContext(AgentBreadcrumbTarget);
+  const { message } = App.useApp();
+  const shell = useContext(AgentWorkspaceShellContext);
   const client = useQueryClient();
   const accessState = useSyncExternalStore(access.subscribe, access.getSnapshot);
   const { checkingDraft: hideDraftForRevalidation, draftDirty: isDraftDirty } = accessState;
@@ -1473,7 +1822,6 @@ function AgentHistory({
     retry: false,
   });
   useLayoutEffect(() => {
-    // 先让查询提交新 generation，再解除断开状态；不能用缓存中的旧基线重开编辑。
     const state = client.getQueryState(historyQueryKey);
     if (
       history.isSuccess &&
@@ -1485,9 +1833,11 @@ function AgentHistory({
     }
   });
 
-  const [activeTab, setActiveTab] = useState(() => resolveDetailTab(initialTab));
-  const [toolsLinkPending, setToolsLinkPending] = useState(initialTab === "tools");
-  const [selected, setSelected] = useState<string | undefined>(initialRevisionId);
+  const [activeTab, setActiveTab] = useState<WorkspaceTabKey>(() => resolveDetailTab(initialTab));
+  const [viewingRevisionId, setViewingRevisionId] = useState<string | undefined>(initialRevisionId);
+  const [deliverySelectedId, setDeliverySelectedId] = useState<string | undefined>(
+    initialRevisionId,
+  );
   const [previousLink, setPreviousLink] = useState({ initialTab, initialRevisionId });
   if (
     previousLink.initialTab !== initialTab ||
@@ -1495,9 +1845,10 @@ function AgentHistory({
   ) {
     setPreviousLink({ initialTab, initialRevisionId });
     setActiveTab(resolveDetailTab(initialTab));
-    setToolsLinkPending(initialTab === "tools");
-    setSelected(initialRevisionId);
+    setViewingRevisionId(initialRevisionId);
+    setDeliverySelectedId(initialRevisionId);
   }
+
   const [comparison, setComparison] = useState<string>();
   const [onlyChanged, setOnlyChanged] = useState(true);
   const [expandedDraftGroups, setExpandedDraftGroups] = useState<ReadonlySet<string>>(
@@ -1506,10 +1857,23 @@ function AgentHistory({
   const [rebindOpen, setRebindOpen] = useState(false);
   const [rebindBusy, setRebindBusy] = useState(false);
   const [rebindError, setRebindError] = useAdminNotice();
-  const [draftSession, setDraftSession] = useState<DraftEditSession>();
+  const [activePanel, setActivePanel] = useState<ConfigPanelKey | null>(
+    initialTab === "tools" ? "builtin" : null,
+  );
+  const [chatExpanded, setChatExpanded] = useState(false);
+  const [narrowChatOpen, setNarrowChatOpen] = useState(false);
+  const [mocksJson, setMocksJson] = useState("");
+  const [showValidationErrors, setShowValidationErrors] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
+  const [cliActions, setCliActions] = useState<readonly AgentCliMenuAction[]>([]);
+
+  // 可编辑工作区状态（统一合并查看与编辑；基线绑定到某版本内容）
   const [draftWorkspace, setDraftWorkspace] = useState<AgentDraftWorkspace>();
   const [draftBaseWorkspace, setDraftBaseWorkspace] = useState<AgentDraftWorkspace>();
-  const [pendingDiscardAction, setPendingDiscardAction] = useState<PendingDiscardAction>();
+  const [draftSeedRevisionId, setDraftSeedRevisionId] = useState<string>();
+  const [nextSaveRevisionId, setNextSaveRevisionId] = useState(revisionId);
+  const [pendingLeave, setPendingLeave] = useState<(() => void) | undefined>();
+
   const [revokeWork, setRevokeWork] = useState<RevokeWork>();
   const [deactivateOpen, setDeactivateOpen] = useState(false);
   const [restoreOpen, setRestoreOpen] = useState(false);
@@ -1533,8 +1897,7 @@ function AgentHistory({
     mutationFn: async (write: () => Promise<unknown>) => write(),
   });
 
-  const rawItems = history.data?.items ?? [];
-  // 只读角色纵深防御：即使历史列表含未过滤草稿条目，也绝不选中或展示草稿正文。
+  const rawItems = (history.data?.items ?? []) as readonly RevisionSummaryItem[];
   const items = useMemo(
     () => (canManage ? rawItems : rawItems.filter((item) => item.status !== "draft")),
     [canManage, rawItems],
@@ -1562,7 +1925,6 @@ function AgentHistory({
   const currentSummary = findOnlineRevision(definition, items);
   const onlineRevisionId = currentSummary?.id;
   const currentPublishedRevision = currentSummary?.revision;
-  // 只有版本号严格晚于当前线上已发布版本的草稿才视为「待发布草稿」，避免发布新版后残留旧草稿触发催发横幅。
   const latestDraft = canManage
     ? items.find(
         (item) =>
@@ -1576,27 +1938,43 @@ function AgentHistory({
     [canManage, currentPublishedRevision, items],
   );
   const revisionMap = useMemo(() => buildRevisionLabelMap(items), [items]);
+  const isRevoked = definition?.status === "revoked";
 
-  const safeSelected =
-    selected && items.some((item) => item.id === selected) ? selected : undefined;
-  const activeRevisionId =
-    (canManage && activeTab === "config" ? draftSession?.revisionId : undefined) ??
-    safeSelected ??
-    (activeTab === "config" ? undefined : latestDraft?.id) ??
+  // 缺省编辑对象：有待发布草稿时编辑该草稿；无草稿时以线上版（或最新版）为基线直接可编辑。
+  const defaultEditableRevisionId =
+    latestDraft?.id ??
     (definition?.currentRevisionId && items.some((item) => item.id === definition.currentRevisionId)
       ? definition.currentRevisionId
       : undefined) ??
     items[0]?.id;
-  const readRevision = (revisionId: string) =>
+
+  const validViewingId =
+    viewingRevisionId && items.some((item) => item.id === viewingRevisionId)
+      ? viewingRevisionId
+      : undefined;
+  // 显式选择看非默认可编辑版本（如线上版/旧版），或无管理权限，或已撤销时，为只读态。
+  const isViewingSpecificVersion =
+    validViewingId !== undefined && validViewingId !== defaultEditableRevisionId;
+  const isReadOnly = !canManage || isRevoked || isViewingSpecificVersion;
+
+  const configRevisionId = validViewingId ?? defaultEditableRevisionId;
+  const deliveryRevisionId =
+    (deliverySelectedId && items.some((item) => item.id === deliverySelectedId)
+      ? deliverySelectedId
+      : undefined) ??
+    latestDraft?.id ??
+    defaultEditableRevisionId;
+  const activeRevisionId = activeTab === "delivery" ? deliveryRevisionId : configRevisionId;
+
+  const readRevision = (revId: string) =>
     access.read(
       permissionScope,
-      () => api.readAgentRevision(id, revisionId),
+      () => api.readAgentRevision(id, revId),
       (error) => {
-        // 同一在途读取由查询去重；每次新 404 都推进复核序号，并在查询结算前作废下载。
         if (
           mountedRef.current &&
           isNotFoundError(error) &&
-          items.some((item) => item.id === revisionId && item.status === "draft") &&
+          items.some((item) => item.id === revId && item.status === "draft") &&
           access.requireDraftReview(permissionScope)
         ) {
           void onRevalidatePermissions();
@@ -1606,7 +1984,7 @@ function AgentHistory({
 
   const active = useAgentRevision(readRevision, session, permissionScope, id, activeRevisionId);
   const defaultComparison = items.some(
-    (item) => item.id === activeRevisionId && item.status === "draft",
+    (item) => item.id === deliveryRevisionId && item.status === "draft",
   )
     ? onlineRevisionId
     : undefined;
@@ -1617,7 +1995,7 @@ function AgentHistory({
     session,
     permissionScope,
     id,
-    activeTab === "delivery" && safeComparison !== activeRevisionId
+    activeTab === "delivery" && safeComparison !== deliveryRevisionId
       ? safeComparison || undefined
       : undefined,
   );
@@ -1634,7 +2012,72 @@ function AgentHistory({
       ? compare.data
       : undefined;
 
-  // 仅管理员读取当前 Agent 的近期评测参考；只读角色（viewer）绝不请求评测接口。
+  // 同步当前加载的版本到工作区（未编辑脏稿时随当前版本刷新基线）
+  useLayoutEffect(() => {
+    if (!safeActiveData || safeActiveData.id !== configRevisionId) return;
+    if (draftSeedRevisionId === safeActiveData.id && draftWorkspace !== undefined) return;
+    if (isDraftDirty && !isReadOnly) return;
+    const next = createAgentDraftWorkspace(safeActiveData.content, defaultHarnessPrompt);
+    setDraftWorkspace(next);
+    setDraftBaseWorkspace(next);
+    setDraftSeedRevisionId(safeActiveData.id);
+    access.setDraftDirty(false);
+  }, [
+    access,
+    configRevisionId,
+    defaultHarnessPrompt,
+    draftSeedRevisionId,
+    draftWorkspace,
+    isDraftDirty,
+    isReadOnly,
+    safeActiveData,
+  ]);
+
+  const effectiveWorkspace = useMemo(() => {
+    if (isReadOnly && safeActiveData && safeActiveData.id === configRevisionId) {
+      return createAgentDraftWorkspace(safeActiveData.content, defaultHarnessPrompt);
+    }
+    return draftWorkspace;
+  }, [configRevisionId, defaultHarnessPrompt, draftWorkspace, isReadOnly, safeActiveData]);
+
+  const changeDraftWorkspace = useCallback(
+    (next: AgentDraftWorkspace) => {
+      if (isReadOnly || access.getSnapshot().writing || !access.isCurrent(permissionScope)) return;
+      setDraftWorkspace(next);
+      access.setDraftDirty(
+        Boolean(draftBaseWorkspace && isAgentDraftWorkspaceDirty(next, draftBaseWorkspace)),
+      );
+    },
+    [access, draftBaseWorkspace, isReadOnly, permissionScope],
+  );
+
+  const guardNavigation = useCallback(
+    (proceed: () => void) => {
+      if (isDraftDirty && !isReadOnly) {
+        setPendingLeave(() => proceed);
+        return true;
+      }
+      proceed();
+      return false;
+    },
+    [isDraftDirty, isReadOnly],
+  );
+
+  useEffect(() => {
+    shell.registerLeaveGuard?.(isDraftDirty && !isReadOnly ? guardNavigation : null);
+    return () => shell.registerLeaveGuard?.(null);
+  }, [guardNavigation, isDraftDirty, isReadOnly, shell]);
+
+  useEffect(() => {
+    if (!isDraftDirty || isReadOnly) return;
+    const handleBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", handleBeforeUnload);
+    return () => window.removeEventListener("beforeunload", handleBeforeUnload);
+  }, [isDraftDirty, isReadOnly]);
+
   const recentEvalBatches = useAgentRecentEvaluationBatches({
     api: evaluationRedesignApi,
     session,
@@ -1643,160 +2086,40 @@ function AgentHistory({
     enabled: canManage && activeTab === "delivery" && latestDraft !== undefined,
   });
 
-  const configPanelRef = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    if (!toolsLinkPending || activeTab !== "config" || !safeActiveData) return;
-    const tools = configPanelRef.current?.querySelector("#agent-sec-tools");
-    tools?.scrollIntoView?.({ block: "start" });
-    setToolsLinkPending(false);
-  }, [activeTab, safeActiveData, toolsLinkPending]);
-
-  // 编辑器挂载前固定基线，避免首个输入事件漏记脏稿。
-  useLayoutEffect(() => {
-    if (!draftSession || !safeActiveData || safeActiveData.id !== draftSession.revisionId) return;
-    if (draftWorkspace !== undefined) return;
-    const initialWorkspace = createAgentDraftWorkspace(
-      safeActiveData.content,
-      defaultHarnessPrompt,
-    );
-    setDraftWorkspace(initialWorkspace);
-    setDraftBaseWorkspace(initialWorkspace);
-  }, [draftSession, safeActiveData, draftWorkspace, defaultHarnessPrompt]);
-
-  const isEditing = Boolean(draftSession && canManage);
-  function changeDraftWorkspace(next: AgentDraftWorkspace) {
-    if (access.getSnapshot().writing || !access.isCurrent(permissionScope)) return;
-    setDraftWorkspace(next);
-    access.setDraftDirty(
-      Boolean(draftBaseWorkspace && isAgentDraftWorkspaceDirty(next, draftBaseWorkspace)),
-    );
-  }
-
-  function applyStartEditDraft(targetRevisionId: string) {
-    if (
-      !definition ||
-      definition.status === "revoked" ||
-      access.writeLock(permissionScope, "draft")
-    )
-      return;
-    access.setDraftDirty(false);
-    setSelected(targetRevisionId);
-    if (safeActiveData && safeActiveData.id === targetRevisionId) {
-      const initialWorkspace = createAgentDraftWorkspace(
-        safeActiveData.content,
-        defaultHarnessPrompt,
-      );
-      setDraftWorkspace(initialWorkspace);
-      setDraftBaseWorkspace(initialWorkspace);
-    } else {
-      setDraftWorkspace(undefined);
-      setDraftBaseWorkspace(undefined);
-    }
-    setDraftSession({
-      revisionId: targetRevisionId,
-      generation:
-        client.getQueryData<AdminAgentRevisionHistory>(historyKey(session, id, permissionScope))
-          ?.definition.generation ?? definition.generation,
-      newRevisionId: revisionId(),
-    });
-    setActiveTab("config");
-  }
-
-  function cancelEditDraft() {
-    access.setDraftDirty(false);
-    setDraftSession(undefined);
-    setDraftWorkspace(undefined);
-    setDraftBaseWorkspace(undefined);
-  }
-
-  function requestStartEditDraft(targetRevisionId: string) {
-    if (
-      !definition ||
-      definition.status === "revoked" ||
-      access.writeLock(permissionScope, "draft")
-    )
-      return;
-    if (isEditing && draftSession?.revisionId === targetRevisionId) {
-      setActiveTab("config");
-      return;
-    }
-    if (isDraftDirty) {
-      setPendingDiscardAction({
-        kind: "switch",
-        revisionId: targetRevisionId,
-      });
-      return;
-    }
-    applyStartEditDraft(targetRevisionId);
-  }
-
-  function requestCancelEditDraft() {
-    if (isDraftDirty) {
-      setPendingDiscardAction({ kind: "cancel" });
-      return;
-    }
-    cancelEditDraft();
-  }
-
-  function guardNavigation(navigate: () => void) {
-    if (isDraftDirty) {
-      setPendingDiscardAction({ kind: "navigate", run: navigate });
-      return;
-    }
-    navigate();
-  }
-
   const guardedOpenSuite = onOpenSuite
     ? (suiteId: string, options?: AgentOpenSuiteOptions) =>
         guardNavigation(() => onOpenSuite(suiteId, options))
     : undefined;
   const guardedOpenEvaluations = onOpenEvaluations
-    ? (definitionId: string, revisionId?: string) =>
-        guardNavigation(() => onOpenEvaluations(definitionId, revisionId))
+    ? (definitionId: string, revId?: string) =>
+        guardNavigation(() => onOpenEvaluations(definitionId, revId))
     : undefined;
   const guardedOpenRun = onOpenRun
     ? (tenantId: string, runId: string) => guardNavigation(() => onOpenRun(tenantId, runId))
     : undefined;
 
-  function confirmDiscardAction() {
-    const pending = pendingDiscardAction;
-    setPendingDiscardAction(undefined);
-    if (!pending) return;
-    if (pending.kind === "cancel") {
-      cancelEditDraft();
-      return;
-    }
-    if (pending.kind === "navigate") {
-      cancelEditDraft();
-      pending.run();
-      return;
-    }
-    applyStartEditDraft(pending.revisionId);
-  }
-
-  async function refreshDetail() {
+  const refreshDetail = useCallback(async () => {
     const historyFilter = { queryKey: historyQueryKey };
-    // 写入前发出的历史请求不能作为下一次编辑的 generation 基线。
     await client.cancelQueries(historyFilter);
     await Promise.all([client.invalidateQueries(historyFilter), onRevalidatePermissions()]);
-  }
+  }, [client, historyQueryKey, onRevalidatePermissions]);
 
   const canStartBaselineWrite = () => !access.writeLock(permissionScope, "baseline");
 
-  function publishableHistory(revisionId: string) {
+  function publishableHistory(revId: string) {
     const state = client.getQueryState<NonNullable<typeof history.data>>(historyQueryKey);
     if (state?.status !== "success" || !state.data) return undefined;
     const { definition: liveDefinition, items: liveItems } = state.data;
     if (liveDefinition.status === "revoked") return undefined;
-    const revision = liveItems.find((item) => item.id === revisionId);
+    const revision = liveItems.find((item) => item.id === revId);
     const onlineId = findOnlineRevision(liveDefinition, liveItems)?.id;
     return canPublishAgentRevision(revision, onlineId) ? liveDefinition : undefined;
   }
 
-  function requestPublish(revisionId: string) {
-    const liveDefinition = publishableHistory(revisionId);
+  function requestPublish(revId: string) {
+    const liveDefinition = publishableHistory(revId);
     if (!liveDefinition || !canStartBaselineWrite()) return;
-    setPublishTarget({ revisionId, generation: liveDefinition.generation });
+    setPublishTarget({ revisionId: revId, generation: liveDefinition.generation });
   }
 
   function writeBaseline<T>(write: () => Promise<T>) {
@@ -1812,7 +2135,6 @@ function AgentHistory({
         return write();
       },
       async () => {
-        if (mountedRef.current) cancelEditDraft();
         await refreshDetail();
       },
     );
@@ -1827,7 +2149,7 @@ function AgentHistory({
 
   async function run(
     write: () => Promise<unknown>,
-    message: string,
+    successMsg: string,
     kind: "baseline" | "draft" = "baseline",
   ) {
     if (access.writeLock(permissionScope, kind)) return;
@@ -1837,26 +2159,129 @@ function AgentHistory({
       if (!mountedRef.current || !access.isCurrent(permissionScope)) return;
       setRevokeWork(undefined);
       setDeactivateOpen(false);
-      setNotice(message);
+      setNotice(successMsg);
     });
   }
 
-  function saveDraft(content: AgentRevisionContentDto, versionNotes?: string) {
-    if (!draftSession) return Promise.resolve();
-    return run(
-      async () => {
-        const result = await api.saveAgentRevision(id, {
-          content,
-          ...(versionNotes === undefined ? {} : { versionNotes }),
-          expectedGeneration: draftSession.generation,
-          revisionId: draftSession.newRevisionId,
-        });
-        if (mountedRef.current && access.isCurrent(permissionScope)) setSelected(result.id);
+  const validation = useMemo(() => {
+    if (!effectiveWorkspace) {
+      return { missingRequiredFields: [], blockingError: undefined, payload: undefined };
+    }
+    return validateAgentWorkspaceForSave(
+      effectiveWorkspace,
+      {
+        builtinToolLimit,
+        pinnedModelOptions,
+        externalToolOptions,
+        skillOptions: skillOptions as readonly SkillOptionWithOptionalLabels[],
+        availabilityKnown: canManage,
       },
-      t("newDraftSaved"),
-      "draft",
+      t,
     );
-  }
+  }, [
+    builtinToolLimit,
+    canManage,
+    effectiveWorkspace,
+    externalToolOptions,
+    pinnedModelOptions,
+    skillOptions,
+    t,
+  ]);
+
+  const performSaveDraft = useCallback(
+    async (auto: boolean): Promise<AgentRevisionDto> => {
+      if (!definition || !effectiveWorkspace) {
+        throw new Error(t("draftSaveError"));
+      }
+      setShowValidationErrors(true);
+      if (!validation.payload) {
+        throw new Error(validation.blockingError ?? t("draftSaveError"));
+      }
+      const notes = effectiveWorkspace.versionNotes.trim();
+      const expectedGeneration =
+        client.getQueryData<AdminAgentRevisionHistory>(historyQueryKey)?.definition.generation ??
+        definition.generation;
+      const saved = await access.write(
+        permissionScope,
+        "draft",
+        () =>
+          api.saveAgentRevision(id, {
+            content: validation.payload!,
+            ...(notes ? { versionNotes: notes } : {}),
+            expectedGeneration,
+            revisionId: nextSaveRevisionId,
+          }),
+        async () => {
+          await refreshDetail();
+        },
+      );
+      if (mountedRef.current && access.isCurrent(permissionScope)) {
+        const clean = createAgentDraftWorkspace(validation.payload, defaultHarnessPrompt);
+        setDraftWorkspace(clean);
+        setDraftBaseWorkspace(clean);
+        setDraftSeedRevisionId(saved.id);
+        setViewingRevisionId(undefined);
+        setDeliverySelectedId(saved.id);
+        setNextSaveRevisionId(revisionId());
+        access.setDraftDirty(false);
+        setShowValidationErrors(false);
+        void client.invalidateQueries({ queryKey: revisionKey(session, permissionScope, id) });
+        void message.success?.(
+          auto ? t("autoSavedDraftToast", saved.revision) : t("savedDraftToast", saved.revision),
+        );
+      }
+      return saved;
+    },
+    [
+      access,
+      api,
+      client,
+      defaultHarnessPrompt,
+      definition,
+      effectiveWorkspace,
+      historyQueryKey,
+      id,
+      message,
+      nextSaveRevisionId,
+      permissionScope,
+      refreshDetail,
+      session,
+      t,
+      validation,
+    ],
+  );
+
+  const handleTopbarSave = useCallback(() => {
+    if (isReadOnly || writeLocked || mutation.isPending) return;
+    void mutation
+      .mutateAsync(() => performSaveDraft(false))
+      .catch((reason: unknown) => {
+        if (!isWriteDiscarded(reason)) void message.error?.(displayError(reason, t));
+      });
+  }, [isReadOnly, message, mutation, performSaveDraft, t, writeLocked]);
+
+  const configRevisionInfo = items.find((item) => item.id === configRevisionId);
+
+  const handlePlaygroundBeforeSend = useCallback(async (): Promise<PlaygroundSendResolution> => {
+    if (isReadOnly || !isDraftDirty) {
+      if (!configRevisionInfo) throw new Error(t("versionNotRunnable"));
+      return {
+        definitionId: id,
+        revisionId: configRevisionInfo.id,
+        revisionNumber: configRevisionInfo.revision,
+        revisionKind: versionKindFor(configRevisionInfo, onlineRevisionId),
+        autoSaved: false,
+      };
+    }
+    const saved = await performSaveDraft(true);
+    return {
+      definitionId: id,
+      revisionId: saved.id,
+      revisionNumber: saved.revision,
+      revisionKind: "draft",
+      autoSaved: true,
+    };
+  }, [configRevisionInfo, id, isDraftDirty, isReadOnly, onlineRevisionId, performSaveDraft, t]);
 
   function exportYaml(targetRevisionId: string) {
     if (!mountedRef.current) return;
@@ -1877,9 +2302,33 @@ function AgentHistory({
       });
   }
 
+  const mockTools = useMemo(
+    () =>
+      effectiveWorkspace
+        ? buildPlaygroundMockTools(effectiveWorkspace.content.tools, externalToolOptions)
+        : [],
+    [effectiveWorkspace, externalToolOptions],
+  );
+  const { mocksValid, missingMockCount } = useMemo(() => {
+    const trimmed = mocksJson.trim();
+    if (mockTools.length === 0 || trimmed === "") {
+      return { mocksValid: true, missingMockCount: mockTools.length };
+    }
+    try {
+      const parsed: unknown = JSON.parse(trimmed);
+      if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+        return { mocksValid: false, missingMockCount: mockTools.length };
+      }
+      const missing = mockTools.filter(({ key }) => !Object.hasOwn(parsed, key)).length;
+      return { mocksValid: true, missingMockCount: missing };
+    } catch {
+      return { mocksValid: false, missingMockCount: mockTools.length };
+    }
+  }, [mockTools, mocksJson]);
+
   if (history.isError && !history.data)
     return (
-      <div className="agent-page agent-page-wide">
+      <div className="agent-page agent-page-wide" style={{ padding: 24 }}>
         <div>
           <Button onClick={onBack}>{t("backToList")}</Button>
         </div>
@@ -1891,12 +2340,20 @@ function AgentHistory({
         />
       </div>
     );
-  if (!history.data || !definition) return <Spin aria-label={t("loadingVersionHistory")} />;
+  if (!history.data || !definition) {
+    return (
+      <div className="agent-workspace-loading">
+        <Spin aria-label={t("loadingVersionHistory")} />
+      </div>
+    );
+  }
   const historyReconnecting = history.isError;
 
   const displayedName =
-    currentSummary?.displayName ?? items[0]?.displayName ?? t("agentNameUnavailable");
-  const isRevoked = definition.status === "revoked";
+    effectiveWorkspace?.content.displayName.trim() ||
+    currentSummary?.displayName ||
+    items[0]?.displayName ||
+    t("agentNameUnavailable");
   const revokedCurrentItem =
     isRevoked && definition.currentRevisionId
       ? items.find((item) => item.id === definition.currentRevisionId)
@@ -1940,24 +2397,14 @@ function AgentHistory({
   const latestDraftBatch = latestDraft
     ? recentEvalBatches.batches.find((batch) => batch.target.revisionId === latestDraft.id)
     : undefined;
-
   const latestDraftInfo = latestDraft
     ? lookupRevisionLabel(revisionMap, id, latestDraft.id)
     : undefined;
 
-  function action(write: () => Promise<unknown>, message: string) {
-    void run(write, message).catch(() => undefined);
+  function action(write: () => Promise<unknown>, successMsg: string) {
+    void run(write, successMsg).catch(() => undefined);
   }
 
-  const tabs: readonly { key: AgentDetailTab; label: string }[] = [
-    { key: "config", label: t("configuration") },
-    { key: "verify", label: t("agentVerify") },
-    { key: "delivery", label: t("agentPublishDelivery") },
-  ];
-
-  const editRevisionId = safeSelected ?? latestDraft?.id ?? activeRevisionId;
-  const continueEditing = latestDraft !== undefined && editRevisionId === latestDraft.id;
-  const revisionInfo = items.find((item) => item.id === activeRevisionId);
   const guardedSettings = (open: (() => void) | undefined) =>
     open ? () => guardNavigation(open) : undefined;
   const guardedConfigurationLinks = {
@@ -1967,919 +2414,372 @@ function AgentHistory({
     externalTools: guardedSettings(configurationLinks?.externalTools),
     skills: guardedSettings(configurationLinks?.skills),
   };
-  const renderContextBar = () =>
-    isEditing ? (
-      <Alert
-        type="info"
-        showIcon
-        title={t("editingAgentDraftFrom", nextRevisionNumber, revisionInfo?.revision ?? "")}
-      />
-    ) : (
-      <div className="agent-context-bar">
-        <div className="agent-context-left">
-          <label className="agent-inline-select">
-            <span>{t("viewVersion")}</span>
-            <select
-              aria-label={t("selectVersionToView")}
-              value={activeRevisionId ?? ""}
-              onChange={(event) => setSelected(event.target.value)}
-            >
-              {items.map((item) => {
-                const info = lookupRevisionLabel(revisionMap, id, item.id);
-                return (
-                  <option key={item.id} value={item.id}>
-                    {formatRevisionLabel({ info, fallbackStatus: item.status }, t)}
-                  </option>
-                );
-              })}
-            </select>
-          </label>
-          {revisionInfo && (
-            <span className="agent-version-context">
-              {formatTimestamp(revisionInfo.createdAt, localeOf(t))} ·{" "}
-              {formatAgentCreator(revisionInfo, t)}
-            </span>
-          )}
-        </div>
-        {(!canManage || isRevoked) && <Tag>{t("agentReadOnly")}</Tag>}
-      </div>
+
+  const selectVersionFromMenu = (targetRevisionId: string) => {
+    guardNavigation(() => {
+      access.setDraftDirty(false);
+      setViewingRevisionId(
+        targetRevisionId === defaultEditableRevisionId ? undefined : targetRevisionId,
+      );
+      setDeliverySelectedId(targetRevisionId);
+      setDraftSeedRevisionId(undefined);
+      setActiveTab("config");
+    });
+  };
+
+  const editFromViewedVersion = () => {
+    if (!canManage || isRevoked || !safeActiveData) return;
+    const seeded = createAgentDraftWorkspace(safeActiveData.content, defaultHarnessPrompt);
+    setViewingRevisionId(undefined);
+    setDraftWorkspace(seeded);
+    // 基线仍指向当前默认草稿（或空基线），若从旧版克隆编辑，只要与当前默认不同即视作可保存改动
+    const differentFromDefault = safeActiveData.id !== defaultEditableRevisionId;
+    setDraftBaseWorkspace(
+      differentFromDefault ? { ...seeded, versionNotes: "__from_older__" } : seeded,
     );
+    setDraftSeedRevisionId(defaultEditableRevisionId);
+    access.setDraftDirty(differentFromDefault);
+    setActiveTab("config");
+  };
+
+  const viewingRevisionSummary = isViewingSpecificVersion
+    ? items.find((item) => item.id === validViewingId)
+    : undefined;
+
+  const publishButton = canManage ? (
+    isRevoked ? (
+      <button
+        type="button"
+        className="admin-btn admin-btn-primary"
+        disabled={baselineLocked}
+        title={baselineLockReason}
+        onClick={openRestoreModal}
+      >
+        {t("restoreAgent")}
+      </button>
+    ) : viewingRevisionSummary ? (
+      canPublishAgentRevision(viewingRevisionSummary, onlineRevisionId) ? (
+        <button
+          type="button"
+          className="admin-btn admin-btn-outline"
+          disabled={baselineLocked}
+          title={baselineLockReason}
+          onClick={() => requestPublish(viewingRevisionSummary.id)}
+        >
+          {t("publishThisVersion")}
+        </button>
+      ) : null
+    ) : (
+      <button
+        type="button"
+        className="admin-btn admin-btn-primary"
+        disabled={baselineLocked || !latestDraft}
+        title={baselineLockReason}
+        onClick={() => {
+          if (latestDraft) requestPublish(latestDraft.id);
+        }}
+      >
+        {latestDraft ? t("publishVersionN", latestDraft.revision) : t("publish")}
+      </button>
+    )
+  ) : null;
+
+  const readOnlyBanner = isReadOnly ? (
+    <div className="agent-ro-banner">
+      <EyeOutlined aria-hidden="true" />
+      <span>
+        {isRevoked
+          ? t("viewingRevokedReadOnly")
+          : !canManage
+            ? t("viewingReadOnly")
+            : viewingRevisionSummary?.id === onlineRevisionId
+              ? t("viewingLiveReadOnly")
+              : t("viewingOldReadOnly")}
+      </span>
+      {configRevisionInfo && (
+        <VersionBadge
+          revision={configRevisionInfo.revision}
+          kind={versionKindFor(configRevisionInfo, onlineRevisionId)}
+        />
+      )}
+      {canManage && !isRevoked && (
+        <button
+          type="button"
+          className="admin-btn admin-btn-outline admin-btn-sm agent-ro-edit-btn"
+          disabled={writeLocked}
+          onClick={editFromViewedVersion}
+        >
+          {t("editAsNewDraft")}
+        </button>
+      )}
+    </div>
+  ) : null;
 
   return (
-    <div className="agent-page agent-page-wide">
-      {breadcrumbTarget &&
-        createPortal(
-          <>
-            <button type="button" onClick={() => guardNavigation(onBack)}>
-              {t("agents")}
-            </button>
-            <span aria-hidden="true">/</span>
-            <strong title={displayedName}>{displayedName}</strong>
-          </>,
-          breadcrumbTarget,
-        )}
-      <div className="agent-detail-head">
-        <div className="agent-detail-identity">
-          <div className="agent-detail-title-block">
-            <div className="agent-detail-title-row">
-              <Typography.Title level={1}>{displayedName}</Typography.Title>
-            </div>
-            <div className="agent-detail-sub">
-              {currentPublishedRevision === undefined ? (
-                <Tag>
-                  {t(
-                    isRevoked
-                      ? "revoked"
-                      : definition.status === "disabled"
-                        ? "disabled"
-                        : "agentNoLiveVersion",
-                  )}
-                </Tag>
-              ) : (
-                <Tag color="success">{t("versionLive", currentPublishedRevision)}</Tag>
+    <div className="agent-workspace">
+      <AgentWorkspaceTopbar
+        agentName={displayedName}
+        readOnly={isReadOnly}
+        isRevoked={isRevoked}
+        isDirty={isDraftDirty && !isReadOnly}
+        saving={busy}
+        saveDisabled={
+          writeLocked ||
+          Boolean(validation.blockingError && validation.missingRequiredFields.length === 0)
+        }
+        saveDisabledTitle={
+          validation.missingRequiredFields.length === 0 ? validation.blockingError : undefined
+        }
+        hasSavedVersion={items.length > 0}
+        items={items}
+        onlineRevision={currentSummary}
+        latestDraft={isRevoked ? undefined : latestDraft}
+        viewingRevision={viewingRevisionSummary}
+        activeTab={activeTab}
+        narrowChatOpen={narrowChatOpen}
+        showPlaygroundToggle={canManage && Boolean(playgroundRunApi)}
+        versionNotes={effectiveWorkspace?.versionNotes ?? ""}
+        onChangeVersionNotes={(notes) => {
+          if (!effectiveWorkspace) return;
+          changeDraftWorkspace({ ...effectiveWorkspace, versionNotes: notes });
+        }}
+        onBack={() => guardNavigation(onBack)}
+        onSelectTab={setActiveTab}
+        onToggleNarrowChat={setNarrowChatOpen}
+        onSelectVersion={selectVersionFromMenu}
+        onOpenAllVersions={() => setActiveTab("delivery")}
+        onSave={handleTopbarSave}
+        publishButton={publishButton}
+        onCopyId={() => {
+          void navigator.clipboard
+            .writeText(id)
+            .then(() => message.success?.(t("agentIdCopied")))
+            .catch(() => message.error?.(t("copyError")));
+        }}
+        cliActions={cliActions}
+        onExportYaml={canManage && safeActiveData ? () => exportYaml(safeActiveData.id) : undefined}
+        onImportYaml={canManage && !isRevoked ? () => setImportOpen(true) : undefined}
+        onDisableAgent={
+          canManage && definition.status === "published"
+            ? () => {
+                mutation.reset();
+                setDeactivateOpen(true);
+              }
+            : undefined
+        }
+        extraMoreDisabled={baselineLocked || accessState.status !== "confirmed"}
+      />
+
+      {canManage && (api.readAgentCliOwnership || cliPublication) && (
+        <AgentCliControls
+          api={api}
+          id={id}
+          generation={definition.generation}
+          sessionScope={permissionScope}
+          publication={cliPublication}
+          writeLocked={baselineLocked}
+          liveInUserApp={
+            deliverySettings ? isBoundToUserApp && deliverySettings.enabled : undefined
+          }
+          hideButtons
+          onActionsChange={setCliActions}
+          onChanged={refreshDetail}
+        />
+      )}
+
+      {(reconnectingBanner ||
+        historyReconnecting ||
+        isRevoked ||
+        publishedSuccess ||
+        notice ||
+        transferError ||
+        (mutation.isError && !isWriteDiscarded(mutation.error) && !revokeWork)) && (
+        <div className="agent-workspace-banners">
+          {reconnectingBanner}
+          {historyReconnecting && (
+            <Alert
+              type="warning"
+              showIcon
+              title={t("reconnectingHistoryStale")}
+              action={
+                <Button size="small" onClick={() => void history.refetch()}>
+                  {t("reconnectNow")}
+                </Button>
+              }
+            />
+          )}
+          {isRevoked && (
+            <Alert
+              type="error"
+              showIcon
+              title={t("agentRevokedNotice")}
+              description={t(
+                "agentRevokedRestoreHint",
+                revokedCurrentItem
+                  ? t("versionN", revokedCurrentItem.revision)
+                  : t("previousPublishedRevision"),
               )}
-              {isEditing ? (
-                <Tag color="processing">{t("agentDraftEditing", nextRevisionNumber)}</Tag>
-              ) : latestDraft && !isRevoked ? (
-                <Tag color="warning">{t("agentDraftPending", latestDraft.revision)}</Tag>
-              ) : null}
-              <CopyIdButton value={id} label={t("copyAgentId")} showLabel />
-            </div>
-          </div>
-        </div>
-        {canManage && !isEditing && (
-          <Space wrap className="agent-head-actions">
-            {(api.readAgentCliOwnership || cliPublication) && (
-              <AgentCliControls
-                api={api}
-                id={id}
-                generation={definition.generation}
-                sessionScope={permissionScope}
-                publication={cliPublication}
-                writeLocked={baselineLocked}
-                liveInUserApp={
-                  deliverySettings ? isBoundToUserApp && deliverySettings.enabled : undefined
-                }
-                onChanged={refreshDetail}
-              />
-            )}
-            {isRevoked ? (
-              <Button
-                type="primary"
-                disabled={baselineLocked}
-                title={baselineLockReason}
-                onClick={openRestoreModal}
-              >
-                {t("restoreAgent")}
-              </Button>
-            ) : (
-              <>
-                {!latestDraft && playgroundRunApi && activeTab !== "verify" && (
-                  <Button onClick={() => setActiveTab("verify")}>{t("tryInPlayground")}</Button>
+            />
+          )}
+          {publishedSuccess && (
+            <section
+              className="agent-publish-success-bar"
+              role="status"
+              aria-label={
+                publishedSuccess.kind === "restored"
+                  ? t("restoreSuccessAria")
+                  : t("publishSuccessAria")
+              }
+            >
+              <div className="agent-publish-success-copy">
+                <strong>
+                  {publishedSuccess.kind === "restored"
+                    ? t(
+                        "agentRestoredLive",
+                        publishedSuccess.revision
+                          ? t("versionN", publishedSuccess.revision)
+                          : t("selectedRevision"),
+                      )
+                    : t(
+                        "versionPublishedLive",
+                        publishedSuccess.revision
+                          ? t("versionN", publishedSuccess.revision)
+                          : t("version"),
+                      )}
+                </strong>
+                {publishedSuccess.kind !== "restored" && supersededDrafts.length > 0 && (
+                  <span>{t("supersededDraftsCollapsed", supersededDrafts.length)}</span>
                 )}
+              </div>
+            </section>
+          )}
+          {notice && <Alert type="success" showIcon title={notice} />}
+          {transferError && <Alert type="error" showIcon title={transferError} />}
+          {mutation.isError && !isWriteDiscarded(mutation.error) && !revokeWork && (
+            <Alert
+              type="error"
+              showIcon
+              title={displayError(mutation.error, t)}
+              action={
                 <Button
-                  type={latestDraft ? "default" : "primary"}
-                  disabled={writeLocked || !editRevisionId}
                   onClick={() => {
-                    if (editRevisionId) requestStartEditDraft(editRevisionId);
+                    mutation.reset();
+                    void history.refetch();
                   }}
                 >
-                  {t(continueEditing ? "agentContinueEditing" : "editAsNewDraft")}
+                  {t("refreshVersions")}
                 </Button>
-                {latestDraft && (
-                  <Button
-                    type="primary"
-                    disabled={baselineLocked}
-                    title={baselineLockReason}
-                    onClick={() => requestPublish(latestDraft.id)}
-                  >
-                    {t("publishVersionN", latestDraft.revision)}
-                  </Button>
-                )}
-              </>
-            )}
-          </Space>
-        )}
-      </div>
-
-      <div
-        className="admin-tabs agent-detail-tabs"
-        role="tablist"
-        aria-label={t("agentDetailSections")}
-      >
-        {tabs.map((tab) => (
-          <button
-            key={tab.key}
-            type="button"
-            role="tab"
-            aria-selected={activeTab === tab.key}
-            tabIndex={activeTab === tab.key ? 0 : -1}
-            onKeyDown={(event) => {
-              const index = tabs.indexOf(tab);
-              const nextIndex = {
-                ArrowRight: (index + 1) % tabs.length,
-                ArrowLeft: (index + tabs.length - 1) % tabs.length,
-                Home: 0,
-                End: tabs.length - 1,
-              }[event.key];
-              if (nextIndex === undefined) return;
-              const next = tabs[nextIndex];
-              if (!next) return;
-              event.preventDefault();
-              event.currentTarget.parentElement
-                ?.querySelectorAll<HTMLButtonElement>('[role="tab"]')
-                [nextIndex]?.focus();
-              setActiveTab(next.key);
-            }}
-            className={`admin-tab${activeTab === tab.key ? " is-active" : ""}`}
-            onClick={() => setActiveTab(tab.key)}
-          >
-            <span>{tab.label}</span>
-          </button>
-        ))}
-      </div>
-
-      {historyReconnecting && (
-        <Alert
-          type="warning"
-          showIcon
-          title={t("reconnectingHistoryStale")}
-          action={
-            <Button size="small" onClick={() => void history.refetch()}>
-              {t("reconnectNow")}
-            </Button>
-          }
-        />
-      )}
-      {isRevoked && (
-        <Alert
-          type="error"
-          showIcon
-          title={t("agentRevokedNotice")}
-          description={t(
-            "agentRevokedRestoreHint",
-            revokedCurrentItem
-              ? t("versionN", revokedCurrentItem.revision)
-              : t("previousPublishedRevision"),
+              }
+            />
           )}
-        />
-      )}
-      {publishedSuccess && (
-        <section
-          className="agent-publish-success-bar"
-          role="status"
-          aria-label={
-            publishedSuccess.kind === "restored" ? t("restoreSuccessAria") : t("publishSuccessAria")
-          }
-        >
-          <div className="agent-publish-success-copy">
-            <strong>
-              {publishedSuccess.kind === "restored"
-                ? t(
-                    "agentRestoredLive",
-                    publishedSuccess.revision
-                      ? t("versionN", publishedSuccess.revision)
-                      : t("selectedRevision"),
-                  )
-                : t(
-                    "versionPublishedLive",
-                    publishedSuccess.revision
-                      ? t("versionN", publishedSuccess.revision)
-                      : t("version"),
-                  )}
-            </strong>
-            {publishedSuccess.kind !== "restored" && supersededDrafts.length > 0 && (
-              <span>{t("supersededDraftsCollapsed", supersededDrafts.length)}</span>
-            )}
-          </div>
-        </section>
-      )}
-      {notice && <Alert type="success" showIcon title={notice} />}
-      {transferError && <Alert type="error" showIcon title={transferError} />}
-      {mutation.isError && !isWriteDiscarded(mutation.error) && !revokeWork && !isEditing && (
-        <Alert
-          type="error"
-          showIcon
-          title={displayError(mutation.error, t)}
-          action={
-            <Button
-              onClick={() => {
-                mutation.reset();
-                void history.refetch();
-              }}
-            >
-              {t("refreshVersions")}
-            </Button>
-          }
-        />
+        </div>
       )}
 
       {activeTab === "config" && (
         <div
-          className="agent-tab-panel"
-          ref={configPanelRef}
+          className={`agent-split${chatExpanded ? " is-chat-expanded" : ""}${narrowChatOpen ? " is-narrow-chat" : ""}${!canManage || !playgroundRunApi ? " is-single-col" : ""}`}
           role="tabpanel"
           aria-label={t("configuration")}
         >
-          {renderContextBar()}
-          {active.isError ? (
-            <Alert type="error" showIcon title={displayError(active.error, t)} />
-          ) : safeActiveData ? (
-            <AgentDefinitionEditor
-              key={`${activeTab}-${draftSession?.newRevisionId ?? safeActiveData.id}`}
-              readOnly={!isEditing}
-              availabilityKnown={canManage}
-              initial={safeActiveData.content}
-              defaultHarnessPrompt={defaultHarnessPrompt}
-              defaultModelSummary={defaultModelSummary}
-              platformMemoryEnabled={platformMemoryEnabled}
-              builtinToolLimit={builtinToolLimit}
-              sandboxBrowserStatus={sandboxBrowserStatus}
-              pinnedModelOptions={pinnedModelOptions}
-              pinnedModelCatalog={pinnedModelCatalog}
-              webToolsConfiguration={webToolsConfiguration}
-              onOpenWebTools={guardedSettings(onOpenWebTools)}
-              externalToolOptions={externalToolOptions}
-              skillOptions={skillOptions}
-              skillApi={skillApi}
-              onSkillPublished={onSkillPublished}
-              nextRevisionNumber={nextRevisionNumber}
-              controlledWorkspace={isEditing ? draftWorkspace : undefined}
-              onControlledWorkspaceChange={isEditing ? changeDraftWorkspace : undefined}
-              onOpenSandboxSettings={guardedSettings(onOpenSandboxSettings)}
-              configurationLinks={guardedConfigurationLinks}
-              versionsSummary={
-                <Card
-                  title={t("versionHistory")}
-                  extra={
-                    <Button size="small" type="link" onClick={() => setActiveTab("delivery")}>
-                      {t("allVersionsArrow")}
-                    </Button>
-                  }
-                >
-                  <ul className="agent-mini-rev-list">
-                    {items
-                      .filter((item) => !isSupersededDraft(item, currentPublishedRevision))
-                      .slice(0, 3)
-                      .map((item) => (
-                        <li key={item.id} className="agent-mini-rev-row">
-                          <RevisionLabel
-                            revisionId={item.id}
-                            info={lookupRevisionLabel(revisionMap, id, item.id)}
-                            fallbackStatus={item.status}
-                          />
-                          <span className="agent-muted-text">
-                            {formatTimestamp(item.createdAt, localeOf(t))}
-                          </span>
-                        </li>
-                      ))}
-                  </ul>
-                </Card>
-              }
-              saving={busy}
-              writeDisabled={writeLocked}
-              onCancel={requestCancelEditDraft}
-              onSave={saveDraft}
-            />
-          ) : (
-            <Spin />
-          )}
-        </div>
-      )}
-
-      {activeTab === "delivery" && (
-        <div className="agent-tab-panel" role="tabpanel" aria-label={t("agentPublishDelivery")}>
-          {latestDraft && !isRevoked && (
-            <section className="agent-draft-banner" aria-label={t("pendingDraftAria")}>
-              <div className="agent-draft-banner-copy">
-                <div className="agent-draft-banner-title">
-                  <span>{t("pendingDraftLabel")}</span>
-                  <RevisionLabel
-                    revisionId={latestDraft.id}
-                    info={latestDraftInfo}
-                    fallbackStatus="draft"
-                    showCopy={false}
-                  />
-                </div>
-                <div className="agent-draft-banner-sub">
-                  {t(
-                    "createdOn",
-                    formatAgentCreator(latestDraft, t),
-                    formatTimestamp(latestDraft.createdAt, localeOf(t)),
-                  )}
-                  {latestDraft.changedSections && latestDraft.changedSections.length > 0
-                    ? t(
-                        "changedSections",
-                        latestDraft.changedSections
-                          .map((sec) => sectionLabels(t)[sec])
-                          .join(localeOf(t) === "en" ? ", " : "、"),
-                      )
-                    : ""}
-                  {canManage && latestDraftBatch
-                    ? latestDraftBatch.passRate === null
-                      ? ` · ${t("evaluationNoVerdicts", latestDraftBatch.suiteName)}`
-                      : t(
-                          "recentEvaluation",
-                          latestDraftBatch.suiteName,
-                          latestDraftBatch.passedCases,
-                          latestDraftBatch.passedCases + latestDraftBatch.failedCases,
-                          formatPassRate(latestDraftBatch.passRate),
-                        )
-                    : ""}
-                </div>
-              </div>
-              <Space wrap size={8}>
-                <Button
-                  size="small"
-                  onClick={() => {
-                    setSelected(latestDraft.id);
-                    setComparison(onlineRevisionId ?? "");
-                    document
-                      .getElementById("agent-revision-comparison")
-                      ?.scrollIntoView?.({ block: "start" });
-                  }}
-                >
-                  {t("viewDiff")}
-                </Button>
-                {canManage && (
-                  <Button size="small" onClick={() => setActiveTab("verify")}>
-                    {t("runEvaluation")}
-                  </Button>
-                )}
-              </Space>
-            </section>
-          )}
-
-          <Card title={t("agentDelivery")}>
-            <div className="agent-delivery-channels">
-              <div
-                className={`user-app-delivery-row${
-                  isLiveInUserApp ? " is-active" : isBoundButClosed ? " is-warning" : ""
-                }`}
-              >
-                <div className="user-app-delivery-head">
-                  <strong>
-                    {isLiveInUserApp && <span className="user-app-live-dot" />}
-                    {t("agentDeliverUserApp")}
-                  </strong>
-                  {definition.status === "published" && !deliverySettings ? (
-                    <Tag>{t("statusUnknown")}</Tag>
-                  ) : isLiveInUserApp ? (
-                    <Tag color="success">{t("inUse")}</Tag>
-                  ) : isBoundButClosed ? (
-                    <Tag color="warning">{t("connectedOff")}</Tag>
-                  ) : definition.status === "published" ? (
-                    <Tag>{t("notConnected")}</Tag>
-                  ) : isRevoked ? (
-                    <Tag color="error">{t("revokedRestoreToConnect")}</Tag>
-                  ) : (
-                    <Tag>
-                      {definition.status === "disabled"
-                        ? t("disabledCannotConnect")
-                        : t("connectAfterPublish")}
-                    </Tag>
-                  )}
-                </div>
-                {definition.status === "published" && (
-                  <div className="agent-delivery-address">
-                    <div className="user-app-delivery-head">
-                      <span>{t("agentUserAppAddress")}</span>
-                      {deliverySettings && !deliverySettings.enabled && !isBoundButClosed && (
-                        <Tag>{t("disabled")}</Tag>
-                      )}
-                    </div>
-                    <code>{publicUserAppUrl()}</code>
-                    <Space wrap size={6}>
-                      <Button
-                        size="small"
-                        icon={copiedWorkbenchLink ? <CheckOutlined /> : <CopyOutlined />}
-                        onClick={() => void copyAppLink()}
-                      >
-                        {copiedWorkbenchLink ? t("linkCopied") : t("copyAppLink")}
-                      </Button>
-                      {deliverySettings?.enabled && (
-                        <Button size="small" href={userAppHref()} target="_blank" rel="noreferrer">
-                          {t("openUserAppTrailing")}
-                          <ExportOutlined />
-                        </Button>
-                      )}
-                    </Space>
-                  </div>
-                )}
-                {isLiveInUserApp ? null : isBoundButClosed ? (
-                  <>
-                    {onOpenUserAppSettings && (
-                      <Button
-                        size="small"
-                        type="primary"
-                        onClick={() => guardNavigation(onOpenUserAppSettings)}
-                      >
-                        {t("goTurnOnUserApp")}
-                      </Button>
-                    )}
-                  </>
-                ) : definition.status === "published" ? (
-                  <>
-                    {deliverySettings && (
-                      <p>
-                        {t("userAppCurrentlyUsingPrefix")}
-                        <strong>{currentBoundAgentName}</strong>
-                        {currentBoundAgentRevision !== undefined &&
-                          t("versionParen", currentBoundAgentRevision)}
-                        {t("userAppCurrentlyUsingSuffix")}
-                      </p>
-                    )}
-                    {canManage && deliverySettings && onUpdateUserApp && (
-                      <div>
-                        <Button
-                          size="small"
-                          disabled={baselineLocked}
-                          onClick={() => {
-                            setRebindError(undefined);
-                            setRebindOpen(true);
-                          }}
-                        >
-                          {t("setAsUserAppAgent")}
-                        </Button>
-                      </div>
-                    )}
-                  </>
-                ) : isRevoked ? (
-                  <p>{t("revokedCannotConnect")}</p>
-                ) : (
-                  <p>{t("onlyPublishedCanConnect")}</p>
-                )}
-                {definition.status === "published" &&
-                  onOpenUserAppSettings &&
-                  !isBoundButClosed && (
-                    <div>
-                      <Button
-                        size="small"
-                        type="link"
-                        onClick={() => guardNavigation(onOpenUserAppSettings)}
-                      >
-                        {t("viewUserAppSettings")}
-                      </Button>
-                    </div>
-                  )}
-              </div>
-
-              <div className="user-app-delivery-row">
-                <div className="user-app-delivery-head">
-                  <strong>{t("agentDeliverApi")}</strong>
-                  <Tag color={isRevoked ? "error" : "default"}>
-                    {definition.status === "published"
-                      ? t("published")
-                      : isRevoked
-                        ? t("revokedNotCallableDot")
-                        : t("pendingPublish")}
-                  </Tag>
-                </div>
-                {definition.status === "published" ? (
-                  <>
-                    <p>{t("agentApiSetup")}</p>
-                    <Space wrap size={8}>
-                      <CopyIdButton value={id} label={t("copyAgentId")} showLabel />
-                      {onOpenApiKeys && (
-                        <Button size="small" onClick={() => guardNavigation(onOpenApiKeys)}>
-                          {t("agentManageApiKeys")}
-                        </Button>
-                      )}
-                    </Space>
-                    <pre className="agent-delivery-example">{buildAgentApiExample(apiExample)}</pre>
-                    <a
-                      href="https://github.com/hooxing/hoox/blob/main/docs/reference/public-api.md"
-                      target="_blank"
-                      rel="noreferrer"
-                    >
-                      {t("agentPublicApiGuide")}
-                    </a>
-                  </>
-                ) : isRevoked ? (
-                  <p>{t("revokedNoApiCalls")}</p>
-                ) : (
-                  <p>{t("callableAfterPublish")}</p>
-                )}
-              </div>
+          {hideDraftForRevalidation ? (
+            <div className="agent-workspace-loading">
+              <Spin aria-label={t("reviewingDraftAccess")} />
             </div>
-          </Card>
+          ) : active.isError ? (
+            <div className="agent-workspace-banners">
+              <Alert type="error" showIcon title={displayError(active.error, t)} />
+            </div>
+          ) : effectiveWorkspace ? (
+            <>
+              <AgentConfigPanel
+                workspace={effectiveWorkspace}
+                onChangeWorkspace={changeDraftWorkspace}
+                readOnly={isReadOnly}
+                readOnlyBanner={readOnlyBanner}
+                showValidationErrors={showValidationErrors}
+                defaultHarnessPrompt={defaultHarnessPrompt}
+                defaultModelSummary={defaultModelSummary}
+                platformMemoryEnabled={platformMemoryEnabled}
+                builtinToolLimit={builtinToolLimit}
+                sandboxBrowserStatus={sandboxBrowserStatus}
+                pinnedModelOptions={pinnedModelOptions}
+                pinnedModelCatalog={pinnedModelCatalog}
+                webToolsConfiguration={webToolsConfiguration}
+                externalToolOptions={externalToolOptions}
+                skillOptions={skillOptions}
+                skillApi={skillApi}
+                availabilityKnown={canManage}
+                onOpenWebTools={guardedSettings(onOpenWebTools)}
+                onOpenSandboxSettings={guardedSettings(onOpenSandboxSettings)}
+                configurationLinks={guardedConfigurationLinks}
+                onSkillPublished={onSkillPublished}
+                activePanel={activePanel}
+                onOpenPanel={setActivePanel}
+                mocksJson={mocksJson}
+                onChangeMocksJson={setMocksJson}
+                mockTools={mockTools}
+                mocksValid={mocksValid}
+                initialBrowserEnabled={safeActiveData?.content.browserEnabled}
+              />
 
-          <div className="agent-versions-workspace">
-            <Card title={t("versionHistory")}>
-              {isDraftDirty && (
-                <Alert
-                  type="info"
-                  showIcon
-                  title={t("unsavedDraftBlocksAction")}
-                  style={{ marginBottom: 12 }}
+              {canManage && playgroundRunApi && (
+                <AgentPlaygroundPanel
+                  key={id}
+                  agentName={effectiveWorkspace.content.displayName}
+                  welcomeMessage={effectiveWorkspace.content.welcomeMessage ?? ""}
+                  suggestedQuestions={effectiveWorkspace.questionItems
+                    .map((item) => item.text.trim())
+                    .filter(Boolean)}
+                  missingRequiredFields={validation.missingRequiredFields}
+                  readOnly={isReadOnly}
+                  creating={false}
+                  isDirty={isDraftDirty && !isReadOnly}
+                  targetRevisionNumber={configRevisionInfo?.revision}
+                  targetRevisionKind={
+                    configRevisionInfo
+                      ? versionKindFor(configRevisionInfo, onlineRevisionId)
+                      : "draft"
+                  }
+                  nextDraftRevisionNumber={nextRevisionNumber}
+                  mockTools={mockTools}
+                  mocksJson={mocksJson}
+                  mocksValid={mocksValid}
+                  missingMockCount={missingMockCount}
+                  disabled={
+                    writeLocked ||
+                    historyReconnecting ||
+                    !configRevisionInfo ||
+                    configRevisionInfo.status === "revoked"
+                  }
+                  expanded={chatExpanded}
+                  runApi={playgroundRunApi}
+                  startRun={(input, key) =>
+                    access.write(permissionScope, "evaluation", () =>
+                      playgroundStartRun(input, key),
+                    )
+                  }
+                  onToggleExpand={() => setChatExpanded((v) => !v)}
+                  onOpenMocks={() => setActivePanel("mocks")}
+                  onBeforeSend={handlePlaygroundBeforeSend}
+                  onRefreshConflict={() => {
+                    void refreshDetail();
+                  }}
+                  onOpenRun={guardedOpenRun}
                 />
               )}
-              <ul className="agent-rev-timeline">
-                {groupedHistory.map((entry) => {
-                  if (entry.kind === "superseded-group") {
-                    const isExpanded =
-                      expandedDraftGroups.has(entry.key) ||
-                      entry.items.some((item) => item.id === activeRevisionId);
-                    const first = entry.items[0];
-                    const last = entry.items[entry.items.length - 1];
-                    return (
-                      <li
-                        key={`fold-${entry.key}`}
-                        className="agent-rev-fold-wrapper agent-rev-superseded-wrapper"
-                      >
-                        <button
-                          type="button"
-                          className="agent-draft-fold-row is-superseded"
-                          aria-expanded={isExpanded}
-                          onClick={() =>
-                            setExpandedDraftGroups((previous) => {
-                              const next = new Set(previous);
-                              if (next.has(entry.key)) next.delete(entry.key);
-                              else next.add(entry.key);
-                              return next;
-                            })
-                          }
-                        >
-                          <span>
-                            {t(
-                              "collapsedSupersededDrafts",
-                              entry.items.length,
-                              t(
-                                "draftVersionRange",
-                                String(first?.revision ?? ""),
-                                entry.items.length > 1 ? t("versionRangeTo", last?.revision) : "",
-                              ),
-                            )}
-                          </span>
-                          <span>{isExpanded ? t("putItAway") : t("expandArrow")}</span>
-                        </button>
-                        {isExpanded && (
-                          <ul className="agent-rev-timeline agent-rev-nested">
-                            {entry.items.map((item) => (
-                              <RevisionHistoryRow
-                                key={item.id}
-                                item={item}
-                                isCurrent={item.id === onlineRevisionId}
-                                isRevokedCurrent={
-                                  isRevoked && item.id === definition.currentRevisionId
-                                }
-                                isSuperseded
-                                isSelected={activeRevisionId === item.id}
-                                canManage={canManage}
-                                definitionRevoked={isRevoked}
-                                busy={busy}
-                                editLocked={writeLocked}
-                                baselineLocked={baselineLocked}
-                                baselineLockReason={baselineLockReason}
-                                nested
-                                onSelect={() => setSelected(item.id)}
-                                onEdit={() => requestStartEditDraft(item.id)}
-                                onPublish={() => requestPublish(item.id)}
-                                onRevoke={() => {
-                                  mutation.reset();
-                                  setReason("");
-                                  setRevokeWork({
-                                    revisionId: item.id,
-                                    revision: item.revision,
-                                    generation: definition.generation,
-                                    current: item.id === definition.currentRevisionId,
-                                  });
-                                }}
-                              />
-                            ))}
-                          </ul>
-                        )}
-                      </li>
-                    );
-                  }
-                  if (entry.kind === "draft-group") {
-                    const isExpanded =
-                      expandedDraftGroups.has(entry.key) ||
-                      entry.items.some((item) => item.id === activeRevisionId);
-                    const first = entry.items[0];
-                    const last = entry.items[entry.items.length - 1];
-                    return (
-                      <li key={`fold-${entry.key}`} className="agent-rev-fold-wrapper">
-                        <button
-                          type="button"
-                          className="agent-draft-fold-row"
-                          aria-expanded={isExpanded}
-                          onClick={() =>
-                            setExpandedDraftGroups((previous) => {
-                              const next = new Set(previous);
-                              if (next.has(entry.key)) next.delete(entry.key);
-                              else next.add(entry.key);
-                              return next;
-                            })
-                          }
-                        >
-                          <span>
-                            {t(
-                              "collapsedIntermediateDrafts",
-                              entry.items.length,
-                              t(
-                                "draftVersionRange",
-                                String(first?.revision ?? ""),
-                                entry.items.length > 1 ? t("versionRangeTo", last?.revision) : "",
-                              ),
-                            )}
-                          </span>
-                          <span>{isExpanded ? t("putItAway") : t("expandArrow")}</span>
-                        </button>
-                        {isExpanded && (
-                          <ul className="agent-rev-timeline agent-rev-nested">
-                            {entry.items.map((item) => (
-                              <RevisionHistoryRow
-                                key={item.id}
-                                item={item}
-                                isCurrent={item.id === onlineRevisionId}
-                                isRevokedCurrent={
-                                  isRevoked && item.id === definition.currentRevisionId
-                                }
-                                isSelected={activeRevisionId === item.id}
-                                canManage={canManage}
-                                definitionRevoked={isRevoked}
-                                busy={busy}
-                                editLocked={writeLocked}
-                                baselineLocked={baselineLocked}
-                                baselineLockReason={baselineLockReason}
-                                nested
-                                onSelect={() => setSelected(item.id)}
-                                onEdit={() => requestStartEditDraft(item.id)}
-                                onPublish={() => requestPublish(item.id)}
-                                onRevoke={() => {
-                                  mutation.reset();
-                                  setReason("");
-                                  setRevokeWork({
-                                    revisionId: item.id,
-                                    revision: item.revision,
-                                    generation: definition.generation,
-                                    current: item.id === definition.currentRevisionId,
-                                  });
-                                }}
-                              />
-                            ))}
-                          </ul>
-                        )}
-                      </li>
-                    );
-                  }
-
-                  const item = entry.item;
-                  return (
-                    <RevisionHistoryRow
-                      key={item.id}
-                      item={item}
-                      isCurrent={item.id === onlineRevisionId}
-                      isRevokedCurrent={isRevoked && item.id === definition.currentRevisionId}
-                      isSelected={activeRevisionId === item.id}
-                      canManage={canManage}
-                      definitionRevoked={isRevoked}
-                      busy={busy}
-                      editLocked={writeLocked}
-                      baselineLocked={baselineLocked}
-                      baselineLockReason={baselineLockReason}
-                      onSelect={() => setSelected(item.id)}
-                      onEdit={() => requestStartEditDraft(item.id)}
-                      onPublish={() => requestPublish(item.id)}
-                      onRevoke={() => {
-                        mutation.reset();
-                        setReason("");
-                        setRevokeWork({
-                          revisionId: item.id,
-                          revision: item.revision,
-                          generation: definition.generation,
-                          current: item.id === definition.currentRevisionId,
-                        });
-                      }}
-                    />
-                  );
-                })}
-              </ul>
-            </Card>
-
-            <Card
-              id="agent-revision-comparison"
-              title={
-                safeActiveData
-                  ? t("versionDetailsAndCompare", safeActiveData.revision)
-                  : t("versionDetails")
-              }
-            >
-              <div className="agent-diff-toolbar">
-                <div className="agent-diff-pickers">
-                  <label className="agent-field agent-inline-picker">
-                    <span>{t("currentlyViewing")}</span>
-                    <select
-                      aria-label={t("currentlyViewingVersion")}
-                      value={activeRevisionId ?? ""}
-                      onChange={(event) => setSelected(event.target.value)}
-                    >
-                      {items.map((item) => {
-                        const info = lookupRevisionLabel(revisionMap, id, item.id);
-                        return (
-                          <option key={item.id} value={item.id}>
-                            {formatRevisionLabel({ info, fallbackStatus: item.status }, t)}
-                          </option>
-                        );
-                      })}
-                    </select>
-                  </label>
-                  {items.length > 1 && (
-                    <CompareSelect
-                      items={items}
-                      activeId={activeRevisionId}
-                      comparison={safeComparison}
-                      revisionMap={revisionMap}
-                      definitionId={id}
-                      onCompare={setComparison}
-                    />
-                  )}
-                </div>
-                <Space wrap size={8}>
-                  {safeComparison && safeComparison !== activeRevisionId && (
-                    <>
-                      <label className="agent-only-changed-toggle">
-                        <input
-                          type="checkbox"
-                          checked={onlyChanged}
-                          onChange={(event) => setOnlyChanged(event.target.checked)}
-                        />
-                        <span>{t("diffFieldsOnly")}</span>
-                      </label>
-                      <Button
-                        size="small"
-                        onClick={() => {
-                          if (!activeRevisionId || !safeComparison) return;
-                          const prevActive = activeRevisionId;
-                          setSelected(safeComparison);
-                          setComparison(prevActive);
-                        }}
-                      >
-                        {t("swap")}
-                      </Button>
-                    </>
-                  )}
-                  {canManage && safeActiveData && (
-                    <Button
-                      size="small"
-                      disabled={accessState.status !== "confirmed"}
-                      onClick={() => exportYaml(safeActiveData.id)}
-                    >
-                      {t("exportVersionYaml")}
-                    </Button>
-                  )}
-                </Space>
-              </div>
-
-              {hideDraftForRevalidation ? (
-                <Spin aria-label={t("reviewingDraftAccess")} />
-              ) : active.isError ? (
-                <Alert type="error" showIcon title={displayError(active.error, t)} />
-              ) : safeActiveData ? (
-                <div className="agent-diff-body">
-                  <section className="agent-notes-banner" aria-label={t("versionNoteFullText")}>
-                    <div className="agent-notes-banner-head">
-                      <strong>{t("versionNote")}</strong>
-                      <Space size={8} wrap>
-                        <RevisionLabel
-                          revisionId={safeActiveData.id}
-                          info={lookupRevisionLabel(revisionMap, id, safeActiveData.id)}
-                          fallbackStatus={safeActiveData.status}
-                        />
-                        <CopyIdButton
-                          value={safeActiveData.digest}
-                          label={t("copyAgentRevisionDigest")}
-                          showLabel
-                        />
-                      </Space>
-                    </div>
-                    <pre className="agent-notes-pre">
-                      {safeActiveData.versionNotes?.trim()
-                        ? safeActiveData.versionNotes
-                        : t("noVersionNote")}
-                    </pre>
-                  </section>
-                  <RevisionContent
-                    revision={safeActiveData}
-                    comparison={safeCompareData}
-                    onlyChanged={onlyChanged}
-                  />
-                </div>
-              ) : (
-                <Spin />
-              )}
-              {compare.isError && (
-                <Alert type="error" showIcon title={displayError(compare.error, t)} />
-              )}
-              {compare.isFetching && <Spin aria-label={t("loadingComparisonVersion")} />}
-            </Card>
-          </div>
-          {canManage && definition.status === "published" && (
-            <div>
-              <Button
-                danger
-                disabled={baselineLocked || isEditing}
-                onClick={() => {
-                  mutation.reset();
-                  setDeactivateOpen(true);
-                }}
-              >
-                {t("disableAgent")}
-              </Button>
+            </>
+          ) : (
+            <div className="agent-workspace-loading">
+              <Spin />
             </div>
           )}
         </div>
       )}
 
       {activeTab === "verify" && (
-        <div className="agent-tab-panel" role="tabpanel" aria-label={t("agentVerify")}>
-          {canManage ? (
-            <>
-              {playgroundRunApi && (
-                <section className="agent-verify-playground" aria-label={t("agentTrialRun")}>
-                  <Typography.Title level={3}>{t("agentTrialRun")}</Typography.Title>
-                  <PlaygroundWorkspace
-                    definitionId={id}
-                    revision={revisionInfo?.status !== "revoked" ? safeActiveData : undefined}
-                    externalToolOptions={externalToolOptions}
-                    runApi={playgroundRunApi}
-                    disabled={writeLocked || !safeActiveData || historyReconnecting}
-                    startRun={(input, key) =>
-                      access.write(permissionScope, "evaluation", () =>
-                        playgroundStartRun(input, key),
-                      )
-                    }
-                    selectors={(running) => (
-                      <label className="agent-field">
-                        <span>{t("version")}</span>
-                        <select
-                          aria-label={t("selectVersionToTry")}
-                          value={activeRevisionId ?? ""}
-                          disabled={running || hideDraftForRevalidation}
-                          onChange={(event) => setSelected(event.target.value)}
-                        >
-                          {items.map((item) => (
-                            <option
-                              key={item.id}
-                              value={item.id}
-                              disabled={item.status === "revoked"}
-                            >
-                              {formatRevisionLabel(
-                                {
-                                  info: lookupRevisionLabel(revisionMap, id, item.id),
-                                  fallbackStatus: item.status,
-                                },
-                                t,
-                              )}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                    )}
-                  />
-                </section>
-              )}
+        <div className="agent-tab-scroll" role="tabpanel" aria-label={t("tabEval")}>
+          <div className="agent-tab-page">
+            {canManage ? (
               <AgentInlineEvaluationPanel
                 key={`${session}:${id}`}
                 api={evaluationRedesignApi}
@@ -2887,7 +2787,7 @@ function AgentHistory({
                 definitionId={id}
                 agentName={displayedName}
                 currentRevisionId={onlineRevisionId}
-                initialRevisionId={activeRevisionId}
+                initialRevisionId={configRevisionId}
                 latestDraft={isRevoked ? undefined : latestDraft}
                 revisions={items}
                 definitionRevoked={isRevoked}
@@ -2902,32 +2802,523 @@ function AgentHistory({
                 onOpenEvaluations={guardedOpenEvaluations}
                 onOpenRun={guardedOpenRun}
               />
-            </>
-          ) : (
-            <Alert type="info" showIcon title={t("agentVerificationAdminsOnly")} />
-          )}
+            ) : (
+              <Alert type="info" showIcon title={t("agentVerificationAdminsOnly")} />
+            )}
+          </div>
         </div>
       )}
 
-      {/* 未保存草稿切换/退出确认弹窗 */}
-      {pendingDiscardAction && (
+      {activeTab === "delivery" && (
+        <div className="agent-tab-scroll" role="tabpanel" aria-label={t("agentPublishDelivery")}>
+          <div className="agent-tab-page">
+            {latestDraft && !isRevoked && (
+              <section className="agent-draft-banner" aria-label={t("pendingDraftAria")}>
+                <div className="agent-draft-banner-copy">
+                  <div className="agent-draft-banner-title">
+                    <span>{t("pendingDraftLabel")}</span>
+                    <VersionBadge revision={latestDraft.revision} kind="draft" />
+                    {latestDraftInfo?.versionNotes && (
+                      <span className="agent-muted-text">{latestDraftInfo.versionNotes}</span>
+                    )}
+                  </div>
+                  <div className="agent-draft-banner-sub">
+                    {t(
+                      "createdOn",
+                      formatAgentCreator(latestDraft, t),
+                      formatTimestamp(latestDraft.createdAt, localeOf(t)),
+                    )}
+                    {latestDraft.changedSections && latestDraft.changedSections.length > 0
+                      ? t(
+                          "changedSections",
+                          latestDraft.changedSections
+                            .map((sec) => sectionLabels(t)[sec])
+                            .join(localeOf(t) === "en" ? ", " : "、"),
+                        )
+                      : ""}
+                    {canManage && latestDraftBatch
+                      ? latestDraftBatch.passRate === null
+                        ? ` · ${t("evaluationNoVerdicts", latestDraftBatch.suiteName)}`
+                        : t(
+                            "recentEvaluation",
+                            latestDraftBatch.suiteName,
+                            latestDraftBatch.passedCases,
+                            latestDraftBatch.passedCases + latestDraftBatch.failedCases,
+                            formatPassRate(latestDraftBatch.passRate),
+                          )
+                      : ""}
+                  </div>
+                </div>
+                <Space wrap size={8}>
+                  <Button
+                    size="small"
+                    onClick={() => {
+                      setDeliverySelectedId(latestDraft.id);
+                      setComparison(onlineRevisionId ?? "");
+                      document
+                        .getElementById("agent-revision-comparison")
+                        ?.scrollIntoView?.({ block: "start" });
+                    }}
+                  >
+                    {t("viewDiff")}
+                  </Button>
+                  {canManage && (
+                    <Button size="small" onClick={() => setActiveTab("verify")}>
+                      {t("runEvaluation")}
+                    </Button>
+                  )}
+                </Space>
+              </section>
+            )}
+
+            <Card title={t("agentDelivery")}>
+              <div className="agent-delivery-channels">
+                <div
+                  className={`user-app-delivery-row${
+                    isLiveInUserApp ? " is-active" : isBoundButClosed ? " is-warning" : ""
+                  }`}
+                >
+                  <div className="user-app-delivery-head">
+                    <strong>
+                      {isLiveInUserApp && <span className="user-app-live-dot" />}
+                      {t("agentDeliverUserApp")}
+                    </strong>
+                    {definition.status === "published" && !deliverySettings ? (
+                      <Tag>{t("statusUnknown")}</Tag>
+                    ) : isLiveInUserApp ? (
+                      <Tag color="success">{t("inUse")}</Tag>
+                    ) : isBoundButClosed ? (
+                      <Tag color="warning">{t("connectedOff")}</Tag>
+                    ) : definition.status === "published" ? (
+                      <Tag>{t("notConnected")}</Tag>
+                    ) : isRevoked ? (
+                      <Tag color="error">{t("revokedRestoreToConnect")}</Tag>
+                    ) : (
+                      <Tag>
+                        {definition.status === "disabled"
+                          ? t("disabledCannotConnect")
+                          : t("connectAfterPublish")}
+                      </Tag>
+                    )}
+                  </div>
+                  {definition.status === "published" && (
+                    <div className="agent-delivery-address">
+                      <div className="user-app-delivery-head">
+                        <span>{t("agentUserAppAddress")}</span>
+                        {deliverySettings && !deliverySettings.enabled && !isBoundButClosed && (
+                          <Tag>{t("disabled")}</Tag>
+                        )}
+                      </div>
+                      <code>{publicUserAppUrl()}</code>
+                      <Space wrap size={6}>
+                        <Button
+                          size="small"
+                          icon={copiedWorkbenchLink ? <CheckOutlined /> : <CopyOutlined />}
+                          onClick={() => void copyAppLink()}
+                        >
+                          {copiedWorkbenchLink ? t("linkCopied") : t("copyAppLink")}
+                        </Button>
+                        {deliverySettings?.enabled && (
+                          <Button
+                            size="small"
+                            href={userAppHref()}
+                            target="_blank"
+                            rel="noreferrer"
+                          >
+                            {t("openUserAppTrailing")}
+                            <ExportOutlined />
+                          </Button>
+                        )}
+                      </Space>
+                    </div>
+                  )}
+                  {isLiveInUserApp ? null : isBoundButClosed ? (
+                    <>
+                      {onOpenUserAppSettings && (
+                        <Button
+                          size="small"
+                          type="primary"
+                          onClick={() => guardNavigation(onOpenUserAppSettings)}
+                        >
+                          {t("goTurnOnUserApp")}
+                        </Button>
+                      )}
+                    </>
+                  ) : definition.status === "published" ? (
+                    <>
+                      {deliverySettings && (
+                        <p>
+                          {t("userAppCurrentlyUsingPrefix")}
+                          <strong>{currentBoundAgentName}</strong>
+                          {currentBoundAgentRevision !== undefined &&
+                            t("versionParen", currentBoundAgentRevision)}
+                          {t("userAppCurrentlyUsingSuffix")}
+                        </p>
+                      )}
+                      {canManage && deliverySettings && onUpdateUserApp && (
+                        <div>
+                          <Button
+                            size="small"
+                            disabled={baselineLocked}
+                            onClick={() => {
+                              setRebindError(undefined);
+                              setRebindOpen(true);
+                            }}
+                          >
+                            {t("setAsUserAppAgent")}
+                          </Button>
+                        </div>
+                      )}
+                    </>
+                  ) : isRevoked ? (
+                    <p>{t("revokedCannotConnect")}</p>
+                  ) : (
+                    <p>{t("onlyPublishedCanConnect")}</p>
+                  )}
+                  {definition.status === "published" &&
+                    onOpenUserAppSettings &&
+                    !isBoundButClosed && (
+                      <div>
+                        <Button
+                          size="small"
+                          type="link"
+                          onClick={() => guardNavigation(onOpenUserAppSettings)}
+                        >
+                          {t("viewUserAppSettings")}
+                        </Button>
+                      </div>
+                    )}
+                </div>
+
+                <div className="user-app-delivery-row">
+                  <div className="user-app-delivery-head">
+                    <strong>{t("agentDeliverApi")}</strong>
+                    <Tag color={isRevoked ? "error" : "default"}>
+                      {definition.status === "published"
+                        ? t("published")
+                        : isRevoked
+                          ? t("revokedNotCallableDot")
+                          : t("pendingPublish")}
+                    </Tag>
+                  </div>
+                  {definition.status === "published" ? (
+                    <>
+                      <p>{t("agentApiSetup")}</p>
+                      <Space wrap size={8}>
+                        <CopyIdButton value={id} label={t("copyAgentId")} showLabel />
+                        {onOpenApiKeys && (
+                          <Button size="small" onClick={() => guardNavigation(onOpenApiKeys)}>
+                            {t("agentManageApiKeys")}
+                          </Button>
+                        )}
+                      </Space>
+                      <pre className="agent-delivery-example">
+                        {buildAgentApiExample(apiExample)}
+                      </pre>
+                      <a
+                        href="https://github.com/hooxing/hoox/blob/main/docs/reference/public-api.md"
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        {t("agentPublicApiGuide")}
+                      </a>
+                    </>
+                  ) : isRevoked ? (
+                    <p>{t("revokedNoApiCalls")}</p>
+                  ) : (
+                    <p>{t("callableAfterPublish")}</p>
+                  )}
+                </div>
+              </div>
+            </Card>
+
+            <div className="agent-versions-workspace">
+              <Card title={t("versionHistory")}>
+                {isDraftDirty && !isReadOnly && (
+                  <Alert
+                    type="info"
+                    showIcon
+                    title={t("unsavedDraftBlocksAction")}
+                    style={{ marginBottom: 12 }}
+                  />
+                )}
+                <ul className="agent-rev-timeline">
+                  {groupedHistory.map((entry) => {
+                    if (entry.kind === "superseded-group" || entry.kind === "draft-group") {
+                      const isSuperseded = entry.kind === "superseded-group";
+                      const isExpanded =
+                        expandedDraftGroups.has(entry.key) ||
+                        entry.items.some((item) => item.id === deliveryRevisionId);
+                      const first = entry.items[0];
+                      const last = entry.items[entry.items.length - 1];
+                      return (
+                        <li
+                          key={`fold-${entry.key}`}
+                          className={`agent-rev-fold-wrapper${isSuperseded ? " agent-rev-superseded-wrapper" : ""}`}
+                        >
+                          <button
+                            type="button"
+                            className={`agent-draft-fold-row${isSuperseded ? " is-superseded" : ""}`}
+                            aria-expanded={isExpanded}
+                            onClick={() =>
+                              setExpandedDraftGroups((previous) => {
+                                const next = new Set(previous);
+                                if (next.has(entry.key)) next.delete(entry.key);
+                                else next.add(entry.key);
+                                return next;
+                              })
+                            }
+                          >
+                            <span>
+                              {t(
+                                isSuperseded
+                                  ? "collapsedSupersededDrafts"
+                                  : "collapsedIntermediateDrafts",
+                                entry.items.length,
+                                t(
+                                  "draftVersionRange",
+                                  String(first?.revision ?? ""),
+                                  entry.items.length > 1 ? t("versionRangeTo", last?.revision) : "",
+                                ),
+                              )}
+                            </span>
+                            <span>{isExpanded ? t("putItAway") : t("expandArrow")}</span>
+                          </button>
+                          {isExpanded && (
+                            <ul className="agent-rev-timeline agent-rev-nested">
+                              {entry.items.map((item) => (
+                                <RevisionHistoryRow
+                                  key={item.id}
+                                  item={item}
+                                  isCurrent={item.id === onlineRevisionId}
+                                  isRevokedCurrent={
+                                    isRevoked && item.id === definition.currentRevisionId
+                                  }
+                                  isSuperseded={isSuperseded}
+                                  isSelected={deliveryRevisionId === item.id}
+                                  canManage={canManage}
+                                  definitionRevoked={isRevoked}
+                                  busy={busy}
+                                  editLocked={writeLocked}
+                                  baselineLocked={baselineLocked}
+                                  baselineLockReason={baselineLockReason}
+                                  nested
+                                  onSelect={() => setDeliverySelectedId(item.id)}
+                                  onViewConfig={() => selectVersionFromMenu(item.id)}
+                                  onPublish={() => requestPublish(item.id)}
+                                  onRevoke={() => {
+                                    mutation.reset();
+                                    setReason("");
+                                    setRevokeWork({
+                                      revisionId: item.id,
+                                      revision: item.revision,
+                                      generation: definition.generation,
+                                      current: item.id === definition.currentRevisionId,
+                                    });
+                                  }}
+                                />
+                              ))}
+                            </ul>
+                          )}
+                        </li>
+                      );
+                    }
+
+                    const item = entry.item;
+                    return (
+                      <RevisionHistoryRow
+                        key={item.id}
+                        item={item}
+                        isCurrent={item.id === onlineRevisionId}
+                        isRevokedCurrent={isRevoked && item.id === definition.currentRevisionId}
+                        isSelected={deliveryRevisionId === item.id}
+                        canManage={canManage}
+                        definitionRevoked={isRevoked}
+                        busy={busy}
+                        editLocked={writeLocked}
+                        baselineLocked={baselineLocked}
+                        baselineLockReason={baselineLockReason}
+                        onSelect={() => setDeliverySelectedId(item.id)}
+                        onViewConfig={() => selectVersionFromMenu(item.id)}
+                        onPublish={() => requestPublish(item.id)}
+                        onRevoke={() => {
+                          mutation.reset();
+                          setReason("");
+                          setRevokeWork({
+                            revisionId: item.id,
+                            revision: item.revision,
+                            generation: definition.generation,
+                            current: item.id === definition.currentRevisionId,
+                          });
+                        }}
+                      />
+                    );
+                  })}
+                </ul>
+              </Card>
+
+              <Card
+                id="agent-revision-comparison"
+                title={
+                  safeActiveData
+                    ? t("versionDetailsAndCompare", safeActiveData.revision)
+                    : t("versionDetails")
+                }
+              >
+                <div className="agent-diff-toolbar">
+                  <div className="agent-diff-pickers">
+                    <div className="agent-field agent-inline-picker">
+                      <span>{t("currentlyViewing")}</span>
+                      <RevisionSelect
+                        ariaLabel={t("currentlyViewingVersion")}
+                        items={items}
+                        definitionId={id}
+                        revisionMap={revisionMap}
+                        onlineRevisionId={onlineRevisionId}
+                        pendingDraftId={latestDraft?.id}
+                        value={deliveryRevisionId ?? ""}
+                        onChange={(revId) => setDeliverySelectedId(revId)}
+                      />
+                    </div>
+                    {items.length > 1 && (
+                      <div className="agent-field agent-inline-picker">
+                        <span>{t("compareVersion")}</span>
+                        <RevisionSelect
+                          ariaLabel={t("compareVersion")}
+                          items={items}
+                          definitionId={id}
+                          revisionMap={revisionMap}
+                          onlineRevisionId={onlineRevisionId}
+                          pendingDraftId={latestDraft?.id}
+                          excludeIds={[deliveryRevisionId]}
+                          emptyLabel={t("noComparison")}
+                          value={safeComparison === deliveryRevisionId ? "" : safeComparison}
+                          onChange={setComparison}
+                        />
+                      </div>
+                    )}
+                  </div>
+                  <Space wrap size={8}>
+                    {safeComparison && safeComparison !== deliveryRevisionId && (
+                      <>
+                        <label className="agent-only-changed-toggle">
+                          <input
+                            type="checkbox"
+                            checked={onlyChanged}
+                            onChange={(event) => setOnlyChanged(event.target.checked)}
+                          />
+                          <span>{t("diffFieldsOnly")}</span>
+                        </label>
+                        <Button
+                          size="small"
+                          onClick={() => {
+                            if (!deliveryRevisionId || !safeComparison) return;
+                            const prevActive = deliveryRevisionId;
+                            setDeliverySelectedId(safeComparison);
+                            setComparison(prevActive);
+                          }}
+                        >
+                          {t("swap")}
+                        </Button>
+                      </>
+                    )}
+                    {canManage && safeActiveData && (
+                      <Button
+                        size="small"
+                        disabled={accessState.status !== "confirmed"}
+                        onClick={() => exportYaml(safeActiveData.id)}
+                      >
+                        {t("exportVersionYaml")}
+                      </Button>
+                    )}
+                  </Space>
+                </div>
+
+                {hideDraftForRevalidation ? (
+                  <Spin aria-label={t("reviewingDraftAccess")} />
+                ) : active.isError ? (
+                  <Alert type="error" showIcon title={displayError(active.error, t)} />
+                ) : safeActiveData ? (
+                  <div className="agent-diff-body">
+                    <section className="agent-notes-banner" aria-label={t("versionNoteFullText")}>
+                      <div className="agent-notes-banner-head">
+                        <strong>{t("versionNote")}</strong>
+                        <Space size={8} wrap>
+                          <RevisionLabel
+                            revisionId={safeActiveData.id}
+                            info={lookupRevisionLabel(revisionMap, id, safeActiveData.id)}
+                            fallbackStatus={safeActiveData.status}
+                          />
+                          <CopyIdButton
+                            value={safeActiveData.digest}
+                            label={t("copyAgentRevisionDigest")}
+                            showLabel
+                          />
+                        </Space>
+                      </div>
+                      <pre className="agent-notes-pre">
+                        {safeActiveData.versionNotes?.trim()
+                          ? safeActiveData.versionNotes
+                          : t("noVersionNote")}
+                      </pre>
+                    </section>
+                    <RevisionContent
+                      revision={safeActiveData}
+                      comparison={safeCompareData}
+                      onlyChanged={onlyChanged}
+                    />
+                  </div>
+                ) : (
+                  <Spin />
+                )}
+                {compare.isError && (
+                  <Alert type="error" showIcon title={displayError(compare.error, t)} />
+                )}
+                {compare.isFetching && <Spin aria-label={t("loadingComparisonVersion")} />}
+              </Card>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {canManage && importOpen && listItems && (
+        <AgentConfigurationImport
+          api={api}
+          access={access}
+          permissionScope={permissionScope}
+          writeLocked={writeLocked}
+          items={listItems}
+          defaultDefinitionId={id}
+          open={importOpen}
+          onClose={() => setImportOpen(false)}
+          onImported={async (msg) => {
+            setImportOpen(false);
+            setNotice(msg);
+            await refreshDetail();
+          }}
+        />
+      )}
+
+      {pendingLeave && (
         <Modal
           open
-          title={t("discardUnsavedDraftTitle")}
-          okText={t("discardAndContinue")}
+          title={t("discardLeaveTitle")}
+          okText={t("discardAndLeave")}
           cancelText={t("keepEditing")}
-          okButtonProps={{
-            danger: true,
-            disabled: pendingDiscardAction.kind === "switch" && writeLocked,
+          okButtonProps={{ danger: true }}
+          onCancel={() => setPendingLeave(undefined)}
+          onOk={() => {
+            const proceed = pendingLeave;
+            setPendingLeave(undefined);
+            access.setDraftDirty(false);
+            if (draftBaseWorkspace) setDraftWorkspace(draftBaseWorkspace);
+            proceed();
           }}
-          onCancel={() => setPendingDiscardAction(undefined)}
-          onOk={confirmDiscardAction}
         >
-          <p>{t("discardUnsavedDraftBody")}</p>
+          <p>{t("discardLeaveBody")}</p>
         </Modal>
       )}
 
-      {/* 停用确认弹窗 */}
       {canManage && deactivateOpen && (
         <Modal
           open
@@ -2999,7 +3390,6 @@ function AgentHistory({
         </Modal>
       )}
 
-      {/* 紧急撤销确认弹窗 */}
       {canManage && revokeWork && (
         <Modal
           open
@@ -3128,7 +3518,6 @@ function AgentHistory({
         />
       )}
 
-      {/* 轻量发布确认弹窗（展示最近评测作参考，不阻挡） */}
       {canManage && publishTarget && (
         <AgentPublishModal
           key={`${session}:${publishTarget.revisionId}`}
@@ -3186,7 +3575,8 @@ function AgentHistory({
             if (!mountedRef.current || !access.isCurrent(permissionScope)) return;
             const publishedItem = items.find((item) => item.id === publishTarget.revisionId);
             setPublishTarget(undefined);
-            setSelected(publishTarget.revisionId);
+            setViewingRevisionId(undefined);
+            setDeliverySelectedId(publishTarget.revisionId);
             setComparison(undefined);
             setActiveTab("delivery");
             setNotice(undefined);
@@ -3198,8 +3588,7 @@ function AgentHistory({
         />
       )}
 
-      {/* 已撤销 Agent 独立恢复确认弹窗 */}
-      {canManage && restoreOpen && isRevoked && (
+      {canManage && restoreOpen && (
         <AgentRestoreModal
           open
           session={session}
@@ -3211,27 +3600,26 @@ function AgentHistory({
           writeLocked={baselineLocked}
           writeLockReason={baselineLockReason}
           canStartWrite={canStartBaselineWrite}
-          onRestore={(targetRevisionId, expectedGeneration) =>
+          onRestore={(revId, expectedGeneration) =>
             writeBaseline(() =>
               api.restoreAgentDefinition(id, {
-                revisionId: targetRevisionId,
+                revisionId: revId,
                 expectedGeneration,
               }),
             )
           }
-          onRefresh={() => history.refetch()}
+          onRefresh={refreshDetail}
           onClose={() => setRestoreOpen(false)}
           onRestored={(restoredRevision) => {
-            if (!mountedRef.current || !access.isCurrent(permissionScope)) return;
             setRestoreOpen(false);
             setNotice(undefined);
-            setSelected(restoredRevision.id);
-            setComparison(undefined);
-            setActiveTab("delivery");
             setPublishedSuccess({
               revision: restoredRevision.revision,
               kind: "restored",
             });
+            setViewingRevisionId(undefined);
+            setDeliverySelectedId(restoredRevision.id);
+            setActiveTab("delivery");
           }}
         />
       )}
@@ -3253,11 +3641,11 @@ function RevisionHistoryRow({
   baselineLockReason,
   nested = false,
   onSelect,
-  onEdit,
+  onViewConfig,
   onPublish,
   onRevoke,
 }: {
-  readonly item: AdminAgentRevisionHistory["items"][number];
+  readonly item: RevisionSummaryItem;
   readonly isCurrent: boolean;
   readonly isRevokedCurrent?: boolean | undefined;
   readonly isSuperseded?: boolean | undefined;
@@ -3270,7 +3658,7 @@ function RevisionHistoryRow({
   readonly baselineLockReason?: string | undefined;
   readonly nested?: boolean | undefined;
   readonly onSelect: () => void;
-  readonly onEdit: () => void;
+  readonly onViewConfig: () => void;
   readonly onPublish: () => void;
   readonly onRevoke: () => void;
 }) {
@@ -3280,11 +3668,24 @@ function RevisionHistoryRow({
       className={`agent-rev-item${isSelected ? " is-selected" : ""}${nested ? " is-nested" : ""}${isSuperseded ? " is-superseded" : ""}`}
     >
       <div className="agent-rev-item-top">
-        <strong>{t("versionN", item.revision)}</strong>
+        <VersionBadge
+          revision={item.revision}
+          kind={
+            isCurrent
+              ? "live"
+              : item.status === "draft"
+                ? "draft"
+                : item.status === "revoked"
+                  ? "revoked"
+                  : "plain"
+          }
+        />
         <Space size={4} wrap>
-          {isSuperseded ? <Tag>{t("superseded")}</Tag> : <RevisionStatus status={item.status} />}
+          {isSuperseded && <Tag>{t("superseded")}</Tag>}
           {isRevokedCurrent && <Tag>{t("currentVersionBeforeRevoke")}</Tag>}
-          {isCurrent && <Tag color="success">{t("currentlyLive")}</Tag>}
+          {!isSuperseded && !isCurrent && item.status !== "draft" && item.status !== "revoked" && (
+            <RevisionStatus status={item.status} />
+          )}
         </Space>
       </div>
       <div className="agent-rev-item-meta">
@@ -3319,13 +3720,11 @@ function RevisionHistoryRow({
       </div>
       <Space wrap size={6} className="agent-rev-item-actions">
         <Button size="small" type="link" aria-pressed={isSelected} onClick={onSelect}>
-          {t("viewVersionN", item.revision)}
+          {t("viewDiff")}
         </Button>
-        {canManage && !definitionRevoked && (
-          <Button size="small" disabled={busy || editLocked} onClick={onEdit}>
-            {t("editAsNewDraft")}
-          </Button>
-        )}
+        <Button size="small" disabled={busy || editLocked} onClick={onViewConfig}>
+          {t("viewAction")}
+        </Button>
         {canManage &&
           canPublishAgentRevision(item, isCurrent ? item.id : undefined) &&
           (definitionRevoked ? (
@@ -3363,59 +3762,20 @@ function RevisionHistoryRow({
 }
 
 function useAgentRevision(
-  read: (revisionId: string) => Promise<AgentRevisionDto>,
+  read: (revId: string) => Promise<AgentRevisionDto>,
   session: string,
   permissionScope: string,
   id: string,
-  revisionId: string | undefined,
+  revId: string | undefined,
 ) {
   return useQuery({
-    queryKey: revisionKey(session, permissionScope, id, revisionId),
-    queryFn: () => read(revisionId ?? ""),
-    enabled: revisionId !== undefined,
+    queryKey: revisionKey(session, permissionScope, id, revId),
+    queryFn: () => read(revId ?? ""),
+    enabled: revId !== undefined,
     gcTime: 0,
     staleTime: 0,
     retry: false,
   });
-}
-
-function CompareSelect({
-  items,
-  activeId,
-  comparison,
-  revisionMap,
-  definitionId,
-  onCompare,
-}: {
-  readonly items: AdminAgentRevisionHistory["items"];
-  readonly activeId: string | undefined;
-  readonly comparison: string;
-  readonly revisionMap: ReturnType<typeof buildRevisionLabelMap>;
-  readonly definitionId: string;
-  readonly onCompare: (id: string) => void;
-}) {
-  const { t } = useAdminCopy();
-  return (
-    <label className="agent-field agent-inline-picker">
-      <span>{t("compareVersion")}</span>
-      <select
-        value={comparison === activeId ? "" : comparison}
-        onChange={(event) => onCompare(event.target.value)}
-      >
-        <option value="">{t("noComparison")}</option>
-        {items
-          .filter((item) => item.id !== activeId)
-          .map((item) => {
-            const info = lookupRevisionLabel(revisionMap, definitionId, item.id);
-            return (
-              <option key={item.id} value={item.id}>
-                {formatRevisionLabel({ info, fallbackStatus: item.status }, t)}
-              </option>
-            );
-          })}
-      </select>
-    </label>
-  );
 }
 
 const contentLabels = (t: AdminTranslate = zh): Record<keyof AgentRevisionContentDto, string> => ({

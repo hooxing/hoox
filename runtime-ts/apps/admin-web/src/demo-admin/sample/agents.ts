@@ -102,6 +102,9 @@ export const agentList = {
     ...extras.map(({ definition, revisions }) => ({
       definition,
       revision: summarize(revisions[0]!),
+      description: revisions[0]!.content.description,
+      pendingDraftRevisionId: definition.status === "draft" ? revisions[0]!.id : null,
+      pendingDraftRevision: definition.status === "draft" ? revisions[0]!.revision : null,
     })),
   ],
 };
@@ -129,6 +132,7 @@ const annotatedHistory = {
     const reason = publicationReasons[item.revision];
     return {
       ...item,
+      hasEvaluations: item.revision === 4 || item.revision === 3,
       isCurrent: item.id === primaryHistory.definition.currentRevisionId,
       ...(reason
         ? {

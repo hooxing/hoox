@@ -46,26 +46,7 @@ body {
   top: min(64px, calc(var(--preview-visible-height, 100vh) * 0.08));
 }
 @media (max-width: 600px) {
-  .preview-admin .agent-detail-head {
-    align-items: flex-start;
-    flex-direction: column;
-  }
-  .preview-admin .agent-detail-sub {
-    flex-wrap: wrap;
-  }
-  .preview-admin .agent-context-left,
-  .preview-admin .agent-inline-select,
-  .preview-admin .agent-head-actions {
-    width: 100%;
-    max-width: 100%;
-  }
-  .preview-admin
-    :is(
-      .agent-summary-grid,
-      .agent-eval-launch-grid,
-      .agent-eval-form-row,
-      .agent-eval-results-split
-    ) {
+  .preview-admin :is(.agent-eval-launch-grid, .agent-eval-form-row, .agent-eval-results-split) {
     grid-template-columns: minmax(0, 1fr);
   }
   .preview-admin .agent-eval-batch-summary {
@@ -156,11 +137,6 @@ body {
     td:last-child
   ),
 [data-preview-surface="branding"] .preview-admin :is(details, .branding-actions:last-child),
-[data-preview-surface="agent"]
-  .preview-admin
-  .agent-summary-grid
-  > div.agent-summary
-  > .ant-card:is(:first-child, :nth-child(n + 5)),
 [data-preview-surface="evaluate"]
   .preview-admin
   :is(
@@ -175,7 +151,11 @@ body {
   display: none;
 }
 [data-preview-surface="agent"] .preview-admin {
-  padding: 24px;
+  padding: 0;
+}
+[data-preview-surface="agent"] .preview-admin .agent-workspace {
+  height: auto;
+  min-height: 640px;
 }
 [data-preview-surface="screening"] .preview-admin .screening-cat-grid {
   grid-template-columns: repeat(5, minmax(0, 1fr));
@@ -201,9 +181,6 @@ body {
 }
 [data-preview-surface="evaluate"] .preview-admin .eval-redesign-table {
   min-width: 0;
-}
-[data-preview-surface="agent"] .preview-admin .agent-summary-instructions summary {
-  display: none;
 }
 [data-preview-surface="evaluate"] .preview-admin .eval-redesign-table {
   width: 100%;

@@ -20,6 +20,32 @@
   --color-alert: #f26b3a;
   --color-alert-soft: #fef0eb;
   --color-alert-text: #a63811;
+  --agent-bound-border: #b9c63a;
+
+  /* 1b. 运行步骤与状态语义色（与设计稿一致） */
+  --color-ok: #178a4c;
+  --color-ok-soft: #e2f4e9;
+  --color-bad: #cc3333;
+  --color-bad-soft: #fdeaea;
+  --color-run: #8a6200;
+  --color-run-soft: #fff2c2;
+  --color-user: #2463c9;
+  --color-user-soft: #e8f0fd;
+  --color-think: #7048c6;
+  --color-think-soft: #f1ebfc;
+  --color-tool: #a85500;
+  --color-tool-soft: #fdf0e1;
+
+  /* 1c. Agent 头像固定色板（按名称稳定映射） */
+  --agent-avatar-ink: #ffffff;
+  --agent-avatar-0: #6d5ae6;
+  --agent-avatar-1: #0e8296;
+  --agent-avatar-2: #c25a17;
+  --agent-avatar-3: #bd3a7e;
+  --agent-avatar-4: #2f6fdb;
+  --agent-avatar-5: #85603d;
+  --agent-avatar-6: #3d8047;
+  --agent-avatar-7: #a8433a;
 
   /* 2. 表面层级（浅白侧栏 + 浅灰工作底 + 单层大圆角白卡） */
   --surface-canvas: #f4f5f3;
@@ -196,6 +222,20 @@
   --color-alert: #f26b3a;
   --color-alert-soft: rgba(242, 107, 58, 0.16);
   --color-alert-text: #ff9f7d;
+  --agent-bound-border: var(--color-accent);
+
+  --color-ok: #52d18a;
+  --color-ok-soft: rgba(82, 209, 138, 0.16);
+  --color-bad: #ff7d74;
+  --color-bad-soft: rgba(255, 125, 116, 0.17);
+  --color-run: #f4cd55;
+  --color-run-soft: rgba(244, 205, 85, 0.17);
+  --color-user: #7fb0ff;
+  --color-user-soft: rgba(127, 176, 255, 0.15);
+  --color-think: #b99cff;
+  --color-think-soft: rgba(185, 156, 255, 0.15);
+  --color-tool: #ffb45c;
+  --color-tool-soft: rgba(255, 180, 92, 0.14);
 
   --surface-canvas: #111214;
   --surface-sidebar: #0c0d0f;

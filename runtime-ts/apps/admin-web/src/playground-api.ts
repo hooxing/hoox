@@ -7,6 +7,8 @@ export interface PlaygroundInput {
   readonly revisionId: string;
   readonly message: string;
   readonly mocks?: Readonly<Record<string, unknown>>;
+  /** 传入已创建的试跑对话 ID 以续聊；省略则开启新对话。 */
+  readonly threadId?: string | undefined;
 }
 
 export interface PlaygroundReceipt {
@@ -32,7 +34,7 @@ function isReceipt(value: unknown): value is PlaygroundReceipt {
 }
 
 export async function startPlaygroundRun(
-  { definitionId, revisionId, message, mocks = {} }: PlaygroundInput,
+  { definitionId, revisionId, message, mocks = {}, threadId }: PlaygroundInput,
   idempotencyKey: string,
 ): Promise<PlaygroundReceipt> {
   const authorization = adminAuthorizationHeader();
@@ -49,7 +51,13 @@ export async function startPlaygroundRun(
         "Content-Type": "application/json",
         "Idempotency-Key": idempotencyKey,
       },
-      body: JSON.stringify({ definitionId, revisionId, message, mocks }),
+      body: JSON.stringify({
+        definitionId,
+        revisionId,
+        message,
+        mocks,
+        ...(threadId ? { threadId } : {}),
+      }),
     });
   } catch {
     throw new AdminApiError(legacy("runAcceptanceUnconfirmed"), 0, true);

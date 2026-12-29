@@ -318,19 +318,15 @@ test("已撤销 Agent 列表展示、恢复弹窗选版、冲突重试与恢复�
   await page.goto("/admin/agent-definitions");
   await expect(page.getByRole("heading", { name: "Agent", exact: true })).toBeVisible();
   await expect(page.getByText("客服工单助手")).toBeVisible();
-  await expect(page.getByText("需先恢复")).toBeVisible();
-  await expect(page.locator("tr.is-active-row")).toContainText("Hoox 默认助手");
-  const boundRow = page.locator("tr.is-active-row");
-  await expect(boundRow.getByRole("link", { name: "打开用户端" })).toHaveCount(0);
-  const tableRight = await page
-    .locator(".agent-table-wrap")
+  await expect(page.locator(".agent-card.is-bound")).toContainText("Hoox 默认助手");
+  const boundCard = page.locator(".agent-card.is-bound");
+  await expect(boundCard.getByRole("link", { name: "打开用户端" })).toHaveCount(0);
+  const gridRight = await page
+    .locator(".agent-card-grid")
     .evaluate((e) => e.getBoundingClientRect().right);
-  for (const button of await page
-    .locator(".agent-table")
-    .getByRole("button", { name: "查看详情" })
-    .all()) {
-    expect(await button.evaluate((e) => e.getBoundingClientRect().right)).toBeLessThanOrEqual(
-      tableRight,
+  for (const card of await page.locator(".agent-card").all()) {
+    expect(await card.evaluate((e) => e.getBoundingClientRect().right)).toBeLessThanOrEqual(
+      gridRight + 1,
     );
   }
   const create = page.getByRole("button", { name: "新建 Agent" });
@@ -349,18 +345,17 @@ test("已撤销 Agent 列表展示、恢复弹窗选版、冲突重试与恢复�
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
   await saveScreenshot(page, info, "01-list-revoked.png");
 
-  // 2. 点击「查看详情」切到「发布与交付」，验证禁用发布按钮与提示条
-  const revokedRow = page.locator("tr", { hasText: "客服工单助手" });
-  await revokedRow.getByRole("button", { name: "查看详情" }).click();
+  // 2. 点击卡片进入详情并切到「发布与交付」，验证禁用发布按钮与提示条
+  await page.locator(".agent-card", { hasText: "客服工单助手" }).click();
   await expect(
     page.getByText("该 Agent 已撤销，当前不接受新对话，也无法通过普通发布上线。"),
   ).toBeVisible();
-  await expect(page.locator(".platform-breadcrumb")).toContainText("客服工单助手");
+  await expect(page.locator(".agent-workspace-bar")).toContainText("客服工单助手");
   const selectedTab = page.getByRole("tab", { selected: true });
   await selectedTab.focus();
   await page.keyboard.press("ArrowRight");
   await expect(selectedTab).toBeFocused();
-  await expect(selectedTab).toContainText("验证");
+  await expect(selectedTab).toContainText("评测");
   await page.keyboard.press("Home");
   await expect(selectedTab).toContainText("配置");
   await page.setViewportSize({ width: 390, height: 844 });
@@ -372,8 +367,8 @@ test("已撤销 Agent 列表展示、恢复弹窗选版、冲突重试与恢复�
   await expect(page.getByText("撤销前当前版本")).toBeVisible();
   await saveScreenshot(page, info, "02-detail-revoked.png");
 
-  // 3. 点击页头「恢复 Agent」打开恢复确认弹窗
-  await page.locator(".agent-head-actions").getByRole("button", { name: "恢复 Agent" }).click();
+  // 3. 点击顶栏「恢复 Agent」打开恢复确认弹窗
+  await page.locator(".agent-workspace-bar").getByRole("button", { name: "恢复 Agent" }).click();
   const dialog = page.getByRole("dialog", { name: "确认恢复「客服工单助手」？" });
   await expect(dialog).toBeVisible();
   await expect(dialog.getByText(/恢复后第 2 版将立即上线并可被 API 调用/)).toBeVisible();

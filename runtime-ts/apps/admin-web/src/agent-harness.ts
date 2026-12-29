@@ -10,7 +10,6 @@ import { useCallback, useLayoutEffect, useRef, useSyncExternalStore } from "reac
 import { readAdminAccessToken, subscribeAdminSession } from "./admin-session.js";
 import { AdminApiError } from "./api.js";
 
-export const HARNESS_SHORT_HINT = (t: AdminTranslate = zh) => t("harnessImpactNote");
 export const HARNESS_DEFAULT_DISPLAY_LABEL = (t: AdminTranslate = zh) => t("platformDefault2");
 export const DEFAULT_DIFF_VISIBLE_LINES = 120;
 export const MAX_DIFF_EXPANDED_LINES = 400;
@@ -225,7 +224,10 @@ export function isAgentDraftWorkspaceDirty(
   return JSON.stringify(workspace.content) !== JSON.stringify(initial.content);
 }
 
-export type RevisionSummaryItem = AdminAgentRevisionHistory["items"][number];
+export type RevisionSummaryItem = AdminAgentRevisionHistory["items"][number] & {
+  /** 后端约定字段：该版本是否曾用于创建评测批次（含排队、取消、失败）。 */
+  readonly hasEvaluations?: boolean | undefined;
+};
 
 export type GroupedHistoryEntry =
   | { readonly kind: "item"; readonly item: RevisionSummaryItem }
@@ -241,19 +243,93 @@ export type GroupedHistoryEntry =
     };
 
 export function isSupersededDraft(
-  item: Pick<RevisionSummaryItem, "status" | "revision">,
+  item: Pick<RevisionSummaryItem, "status" | "revision" | "hasEvaluations">,
   currentPublishedRevision: number | undefined,
 ): boolean {
   return (
     item.status === "draft" &&
+    item.hasEvaluations !== true &&
     currentPublishedRevision !== undefined &&
     item.revision < currentPublishedRevision
   );
 }
 
 /**
- * 将版本历史中早于当前线上版本的未发布草稿自动收进「已被取代」分组，
- * 并将其余连续出现的多个草稿折叠为「中间草稿」分组（保留每段最新一版）。
+ * 判断一条版本记录是否为可折叠的中间草稿：
+ * 遵循接口约定：status === "draft" && !hasEvaluations 且存在更高版本；
+ * 始终保留待发布草稿（最新版本）与显式指定保留的 ID（例如当前选中项）。
+ */
+export function isFoldableIntermediateDraft(
+  item: RevisionSummaryItem,
+  items: readonly RevisionSummaryItem[],
+  keepIds: ReadonlySet<string> = new Set(),
+): boolean {
+  if (item.status !== "draft") return false;
+  if (item.hasEvaluations === true) return false;
+  if (keepIds.has(item.id)) return false;
+  const maxRevision = items.reduce((max, entry) => Math.max(max, entry.revision), 0);
+  return item.revision < maxRevision;
+}
+
+export type FoldableRevisionEntry =
+  | { readonly kind: "item"; readonly item: RevisionSummaryItem }
+  | {
+      readonly kind: "folded-group";
+      readonly key: string;
+      readonly items: readonly RevisionSummaryItem[];
+    };
+
+/**
+ * 将按版本号降序排列的版本列表切分为可见条目与连续的中间草稿折叠分组，
+ * 供版本菜单和各处选版本下拉统一复用。
+ */
+export function partitionFoldableRevisions(
+  items: readonly RevisionSummaryItem[],
+  options?: {
+    readonly pendingDraftId?: string | undefined;
+    readonly keepIds?: readonly (string | undefined)[] | undefined;
+  },
+): {
+  readonly entries: readonly FoldableRevisionEntry[];
+  readonly visibleItems: readonly RevisionSummaryItem[];
+  readonly foldedItems: readonly RevisionSummaryItem[];
+} {
+  const keepSet = new Set<string>();
+  if (options?.pendingDraftId) keepSet.add(options.pendingDraftId);
+  if (items[0]) keepSet.add(items[0].id);
+  for (const id of options?.keepIds ?? []) {
+    if (id) keepSet.add(id);
+  }
+  const entries: FoldableRevisionEntry[] = [];
+  const visibleItems: RevisionSummaryItem[] = [];
+  const foldedItems: RevisionSummaryItem[] = [];
+  let index = 0;
+  while (index < items.length) {
+    const current = items[index];
+    if (!current) break;
+    if (!isFoldableIntermediateDraft(current, items, keepSet)) {
+      entries.push({ kind: "item", item: current });
+      visibleItems.push(current);
+      index += 1;
+      continue;
+    }
+    let end = index + 1;
+    while (end < items.length) {
+      const next = items[end];
+      if (!next || !isFoldableIntermediateDraft(next, items, keepSet)) break;
+      end += 1;
+    }
+    const group = items.slice(index, end);
+    entries.push({ kind: "folded-group", key: `folded-${current.id}`, items: group });
+    foldedItems.push(...group);
+    index = end;
+  }
+  return { entries, visibleItems, foldedItems };
+}
+
+/**
+ * 将版本历史中早于当前线上版本且未评测的草稿收进「已被取代」分组，
+ * 并将其余连续出现的多个未评测草稿折叠为「中间草稿」分组（保留每段最新一版与跑过评测的草稿）。
  */
 export function groupConsecutiveDrafts(
   items: readonly RevisionSummaryItem[],
@@ -285,23 +361,44 @@ export function groupConsecutiveDrafts(
       index += 1;
       continue;
     }
-    let end = index + 1;
-    while (end < items.length) {
-      const nextItem = items[end];
-      if (nextItem?.status !== "draft" || isSupersededDraft(nextItem, currentPublishedRevision)) {
+    // 保留当前段最新草稿，以及所有已跑过评测的草稿；其余连续未评测草稿折叠。
+    result.push({ kind: "item", item: current });
+    let cursor = index + 1;
+    while (cursor < items.length) {
+      const candidate = items[cursor];
+      if (
+        !candidate ||
+        candidate.status !== "draft" ||
+        isSupersededDraft(candidate, currentPublishedRevision)
+      ) {
         break;
       }
-      end += 1;
-    }
-    result.push({ kind: "item", item: current });
-    if (end - index > 1) {
-      const hidden = items.slice(index + 1, end);
+      if (candidate.hasEvaluations === true) {
+        result.push({ kind: "item", item: candidate });
+        cursor += 1;
+        continue;
+      }
+      let foldEnd = cursor + 1;
+      while (foldEnd < items.length) {
+        const nextItem = items[foldEnd];
+        if (
+          !nextItem ||
+          nextItem.status !== "draft" ||
+          nextItem.hasEvaluations === true ||
+          isSupersededDraft(nextItem, currentPublishedRevision)
+        ) {
+          break;
+        }
+        foldEnd += 1;
+      }
+      const hidden = items.slice(cursor, foldEnd);
       const firstHidden = hidden[0];
       if (firstHidden) {
         result.push({ kind: "draft-group", key: firstHidden.id, items: hidden });
       }
+      cursor = foldEnd;
     }
-    index = end;
+    index = cursor;
   }
   return result;
 }

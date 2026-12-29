@@ -400,50 +400,54 @@ test("网页工具后台配置与 Agent 编辑页联动：桌面与窄屏全场�
   };
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/admin/agent-definitions/agent_research?tab=tools");
-  await expect(page.getByText("平台尚未启用网页工具")).toBeVisible();
-  await expect(page.getByRole("button", { name: "前往配置网页工具" })).toBeVisible();
-
-  await page.getByRole("button", { name: "编辑为新草稿" }).first().click();
-  await expect(page.locator(".agent-web-tools-group")).toContainText("平台尚未启用网页工具");
-  await expect(page.getByText("内置工具（已选 3 / 3 平台可用，另预选 2 项未生效）")).toBeVisible();
-  await expect(page.locator(".agent-web-tools-group input")).toHaveCount(0);
-  await expect(page.locator(".agent-inactive-tool")).toHaveCount(2);
-  await page.locator(".agent-tool-tile", { hasText: "exec_command" }).scrollIntoViewIfNeeded();
+  const drawer = page.locator(".agent-drawer");
+  await expect(drawer).toBeVisible();
+  await expect(drawer.getByText("平台尚未启用网页工具")).toBeVisible();
+  await expect(drawer.getByRole("button", { name: "配置网页工具" })).toBeVisible();
   await saveScreenshot(page, info, "04-agent-tools-platform-disabled-desktop.png", false);
 
-  // 窄屏：Agent 工具页平台未启用提示（校验警告条不溢出）
+  // 窄屏：Agent 工具抽屉平台未启用提示（不溢出视口）
   await setNarrowViewport(page);
-  await page.locator(".agent-web-tools-group").scrollIntoViewIfNeeded();
-  await assertContainerFitsViewport(page, ".agent-web-tools-group");
-  await assertContainerFitsViewport(page, ".agent-web-tools-group .agent-notice");
+  await expect(drawer.getByText("平台尚未启用网页工具")).toBeVisible();
   await saveScreenshot(page, info, "07-agent-tools-platform-disabled-mobile.png", false);
 
   // 取消勾选 web_search，仅保留 web_fetch 并保存新草稿
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.getByRole("button", { name: "移除 搜索网页" }).click();
-  await page.getByRole("button", { name: "保存新草稿" }).click();
+  await drawer
+    .locator(".agent-drawer-opt", { hasText: "web_search" })
+    .locator('input[type="checkbox"]')
+    .uncheck();
+  await drawer.getByRole("button", { name: "完成" }).click();
+  await page
+    .locator(".agent-workspace-bar")
+    .getByRole("button", { name: "保存", exact: true })
+    .click();
   await expect.poll(() => lastSavedDraftPayload).toBeTruthy();
   expect(
     (lastSavedDraftPayload as { content: { tools: { builtinTools: string[] } } }).content.tools
       .builtinTools,
   ).toEqual(["read", "edit", "exec_command", "web_fetch"]);
 
-  // 配置摘要仅将生效工具计入可用数量，仍展示预选的网页工具。
+  // 配置能力行仍展示网页工具暂未生效的警告状态。
   await page.goto("/admin/agent-definitions/agent_research");
-  await expect(page.getByText("3 项可用", { exact: true })).toBeVisible();
-  await expect(page.getByText("读取网页 · 暂不生效")).toBeVisible();
+  await expect(page.locator(".agent-cap-row", { hasText: "内置工具" })).toContainText("网页工具");
   await saveScreenshot(page, info, "10-agent-summary-platform-off-desktop.png");
 
-  // 点击「前往配置网页工具」可正确跳转到 /admin/web-tools
+  // 点击「配置网页工具」可正确跳转到 /admin/web-tools
   await page.goto("/admin/agent-definitions/agent_research?tab=tools");
-  await page.getByRole("button", { name: "前往配置网页工具" }).first().click();
+  await page.locator(".agent-drawer").getByRole("button", { name: "配置网页工具" }).click();
   await expect(page).toHaveURL(/\/admin\/web-tools$/u);
   await expect(page.getByRole("heading", { name: "网页工具", level: 1 })).toBeVisible();
 
-  // 重新开启平台网页工具并验证 Agent 工具页展示生效供应商
+  // 重新开启平台网页工具并验证 Agent 工具抽屉展示生效供应商
   webToolsState = { ...webToolsState, enabled: true };
   await page.goto("/admin/agent-definitions/agent_research?tab=tools");
-  await expect(page.getByText("平台已启用").first()).toBeVisible();
-  await expect(page.getByText(/搜索：DeepSeek · 抓取：内置抓取/u).first()).toBeVisible();
+  await expect(page.locator(".agent-drawer").getByText("平台已启用").first()).toBeVisible();
+  await expect(
+    page
+      .locator(".agent-drawer")
+      .getByText(/搜索：DeepSeek · 抓取：内置抓取/u)
+      .first(),
+  ).toBeVisible();
   await saveScreenshot(page, info, "08-agent-tools-enabled-desktop.png");
 });

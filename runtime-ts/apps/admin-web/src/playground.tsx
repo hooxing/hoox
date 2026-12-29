@@ -6,8 +6,13 @@ import type { AdminAgentDefinitionList, AgentRevisionDto } from "@hoox/protocol"
 import { useQuery } from "@tanstack/react-query";
 import { Alert, Button, Empty, Input, Spin } from "antd";
 import { type FormEvent, type ReactNode, useId, useRef, useState } from "react";
-import { agentSessionKey, useAgentSessionIdentity } from "./agent-harness.js";
+import {
+  agentSessionKey,
+  type RevisionSummaryItem,
+  useAgentSessionIdentity,
+} from "./agent-harness.js";
 import { agentOptionLabel, selectableAgentOptions, toAgentOption } from "./agent-options.js";
+import { RevisionSelect } from "./agent-ui.js";
 import type { AgentDefinitionApiContract } from "./control-api.js";
 import { startPlaygroundRun, type PlaygroundReceipt } from "./playground-api.js";
 import { RunExplorerDetail } from "./run-explorer.js";
@@ -110,30 +115,28 @@ function StandalonePlayground({
               ))}
             </select>
           </label>
-          <label className="agent-field">
+          <div className="agent-field">
             <span>{t("version")}</span>
-            <select
-              aria-label={t("version")}
+            <RevisionSelect
+              ariaLabel={t("version")}
+              items={(history.data?.items ?? []) as readonly RevisionSummaryItem[]}
+              definitionId={definitionId}
+              onlineRevisionId={history.data?.definition?.currentRevisionId}
               value={revisionId}
               disabled={busy || !history.data || history.isError}
-              onChange={(event) => setRevisionId(event.target.value)}
-            >
-              <option value="">
-                {!definitionId
+              disableRevoked
+              placeholder={
+                !definitionId
                   ? t("selectAgentFirstPlayground")
                   : history.isLoading
                     ? t("loadingVersions")
                     : history.data?.items.length === 0
                       ? t("noVersionsAvailable")
-                      : t("selectVersion")}
-              </option>
-              {history.data?.items.map((item) => (
-                <option key={item.id} value={item.id} disabled={item.status === "revoked"}>
-                  {t("versionOptionLabel", item.revision, t(item.status))}
-                </option>
-              ))}
-            </select>
-          </label>
+                      : t("selectVersion")
+              }
+              onChange={setRevisionId}
+            />
+          </div>
           {history.isError && (
             <Alert
               type="error"

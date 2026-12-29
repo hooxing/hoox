@@ -548,9 +548,18 @@ describe("P3 后台用户端设置与导航收敛", () => {
     );
     await waitForAssertion(() => {
       expect(container.querySelector(".agent-delivery-channels")?.textContent).toContain("使用中");
-      findButton(container, "停用 Agent");
+      const moreBtn = container.querySelector<HTMLButtonElement>('[aria-label="更多操作"]');
+      if (!moreBtn) throw new Error("未找到更多操作按钮");
     });
-    act(() => findButton(container, "停用 Agent").click());
+    const moreBtn = container.querySelector<HTMLButtonElement>('[aria-label="更多操作"]')!;
+    act(() => moreBtn.click());
+    await waitForAssertion(() => {
+      const disableItem = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+        (el) => el.textContent?.includes("停用 Agent"),
+      );
+      if (!disableItem) throw new Error("未找到菜单项：停用 Agent");
+      act(() => disableItem.click());
+    });
 
     // 提交前的预警（warning）本就包含同样的文字，因此只能用 error 级别的提示证明 409 已返回。
     await waitForAssertion(() => {

@@ -1,9 +1,15 @@
 import { AdminApiError, isWriteDiscarded } from "./api.js";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Alert, Button, Modal, Space } from "antd";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { AgentDefinitionApiContract } from "./control-api.js";
 import { useAdminCopy } from "./i18n/copy.js";
+
+export interface AgentCliMenuAction {
+  readonly key: "assign" | "revoke";
+  readonly label: string;
+  readonly trigger: () => void;
+}
 
 export function AgentCliControls({
   api,
@@ -13,6 +19,8 @@ export function AgentCliControls({
   publication,
   writeLocked,
   liveInUserApp,
+  hideButtons = false,
+  onActionsChange,
   onChanged,
 }: {
   readonly api: AgentDefinitionApiContract;
@@ -23,6 +31,8 @@ export function AgentCliControls({
   readonly writeLocked: boolean;
   /** 用户端设置尚未读到时为 undefined，文案按两种情况说明。 */
   readonly liveInUserApp: boolean | undefined;
+  readonly hideButtons?: boolean | undefined;
+  readonly onActionsChange?: ((actions: readonly AgentCliMenuAction[]) => void) | undefined;
   readonly onChanged: () => Promise<unknown>;
 }) {
   const { t } = useAdminCopy();
@@ -62,9 +72,39 @@ export function AgentCliControls({
     },
   });
   const grant = ownership.data?.access;
+  const resetOwnership = changeOwnership.reset;
+  useEffect(() => {
+    if (!onActionsChange) return;
+    if (grant === undefined || !api.setAgentCliOwnership) {
+      onActionsChange([]);
+      return;
+    }
+    const items: AgentCliMenuAction[] = [];
+    if (grant !== "mine") {
+      items.push({
+        key: "assign",
+        label: t("assignAgentCli"),
+        trigger: () => {
+          resetOwnership();
+          setOwnershipAction("assign");
+        },
+      });
+    }
+    if (grant !== "unassigned") {
+      items.push({
+        key: "revoke",
+        label: t("revokeAgentCli"),
+        trigger: () => {
+          resetOwnership();
+          setOwnershipAction("revoke");
+        },
+      });
+    }
+    onActionsChange(items);
+  }, [api.setAgentCliOwnership, grant, onActionsChange, resetOwnership, t]);
   return (
     <>
-      {grant !== undefined && api.setAgentCliOwnership && (
+      {!hideButtons && grant !== undefined && api.setAgentCliOwnership && (
         <Space wrap>
           {grant !== "mine" && (
             <Button

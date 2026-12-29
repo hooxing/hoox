@@ -1,5 +1,4 @@
 import { projectInternalTrajectory } from "@hoox/trajectory";
-import { legacy } from "./i18n/message.js";
 import type {
   RunDetailDto,
   RunExplorerApiContract,
@@ -32,10 +31,13 @@ export async function loadTraceEvents(
   attemptId: string,
   {
     previous,
+    stopped,
     onProgress,
     limits = { events: 50_000, bytes: 20 * 1024 * 1024 },
   }: {
     readonly previous?: TraceEvents | undefined;
+    /** 调用方已经离开时不再翻页：每一页都是一次正文读取和审计。 */
+    readonly stopped?: () => boolean;
     readonly onProgress?: (events: number, bytes: number) => void;
     readonly limits?: { readonly events: number; readonly bytes: number };
   } = {},
@@ -47,7 +49,7 @@ export async function loadTraceEvents(
   let truncated = previous?.resume.truncated ?? 0;
   let resume = { cursor, events: events.length, bytes, truncated };
   let limited = false;
-  for (;;) {
+  while (!stopped?.()) {
     resume = { cursor, events: events.length, bytes, truncated };
     const page = await readPage(tenantId, runId, attemptId, cursor);
     if (events.length + page.events.length > limits.events || bytes + page.bytes > limits.bytes) {
@@ -91,7 +93,8 @@ export function projectTrace(events: readonly TraceEvent[]) {
     const thread = items[0]?.agentThreadId;
     return {
       sessionId,
-      sessionLabel: !thread || thread === "main" ? "" : legacy("subtaskLabel", thread),
+      // 只存子任务的 Session 名，界面文字在渲染时按语言拼。
+      sessionLabel: !thread || thread === "main" ? "" : thread,
       start,
       records: projectInternalTrajectory(
         items.map(({ agentThreadId: _thread, agentTurnId: _turn, ...event }) => event),
@@ -102,7 +105,8 @@ export function projectTrace(events: readonly TraceEvent[]) {
     ({ sessionId, sessionLabel, start, records: items }) =>
       items.map((record, order) => ({
         ...record,
-        id: `${encodeURIComponent(sessionId)}:${record.id}`,
+        // 投影 ID 带结束序号，步骤进行中会变；起始序号不变。
+        id: `${encodeURIComponent(sessionId)}:${record.sequence}`,
         sessionId,
         sessionLabel,
         // 会话内保留投影的单调相对时间，跨会话只用会话起点的墙钟差对齐，避免同毫秒事件乱序。
@@ -310,6 +314,8 @@ export function stepsFromTimeline(
     const content = detail.contentAccess ? string(info?.text) : "";
     if (record.kind === "tool") {
       const failure = errorFields(info?.failure ?? info);
+      // 无正文权限时结构接口只给 failureCode。
+      const code = string(info?.failureCode) || failure.code;
       steps.push({
         ...base,
         kind: "tool",
@@ -317,7 +323,7 @@ export function stepsFromTimeline(
         callId: string(info?.callId),
         args: detail.contentAccess ? (info?.args ?? info?.input) : undefined,
         errorMessage: failed ? (failure.message ?? summaryOf(record)) : undefined,
-        errorCode: failed ? failure.code : undefined,
+        errorCode: failed ? code : undefined,
         text: record.event,
       });
       continue;
@@ -361,6 +367,10 @@ export function stepsFromTimeline(
 export const isActiveRun = (status: string): boolean =>
   status === "queued" || status === "running" || status === "waiting";
 
+/** 这次运行最后的回复；子任务的回复不算。 */
+export const finalReply = (steps: readonly TraceStep[]): TraceStep | undefined =>
+  steps.findLast((step) => !step.sessionLabel && step.reply);
+
 /** 打开时看哪一步：失败看出错处，运行中看最新，其余看最后的回复。 */
 export function defaultStepId(steps: readonly TraceStep[], status: string): string | undefined {
   const found =
@@ -368,7 +378,7 @@ export function defaultStepId(steps: readonly TraceStep[], status: string): stri
       ? steps.findLast((step) => step.isError)
       : isActiveRun(status)
         ? (steps.findLast((step) => step.isRunning) ?? steps.at(-1))
-        : steps.findLast((step) => step.kind === "model" && step.reply);
+        : finalReply(steps);
   return (found ?? steps.at(-1))?.id;
 }
 

@@ -6,7 +6,7 @@ import { UiLocaleProvider } from "@hoox/ui-theme/locale";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { SkillAdminApiContract } from "./api.js";
+import { AdminApiError, type SkillAdminApiContract } from "./api.js";
 import { App } from "./app.js";
 import type { AdminControlApiContract } from "./control-api.js";
 import type {
@@ -383,6 +383,223 @@ describe("运行轨迹", () => {
   });
 });
 
+const twoAttempts = ["attempt_1", "attempt_2"].map((attemptId, index) => ({
+  attemptId,
+  status: index === 0 ? ("failed" as const) : ("succeeded" as const),
+  stage: "finished" as const,
+  createdAt: "2026-11-19T00:00:01.000Z",
+}));
+
+const say = (sequence: number, text: string, thread?: string) =>
+  ev(sequence, assistant([{ type: "text", text }]), thread);
+
+const page = (events: TraceEvent[], nextCursor?: string): RunTrajectoryPageDto => ({
+  events,
+  bytes: 10,
+  hasMore: nextCursor !== undefined,
+  ...(nextCursor === undefined ? {} : { nextCursor }),
+});
+
+function type(input: HTMLInputElement | null, value: string) {
+  if (!input) throw new Error("未找到输入框");
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+
+const search = (view: ParentNode, value: string) =>
+  type(view.querySelector<HTMLInputElement>(".trace-search input, input.trace-search"), value);
+
+describe("合并前评审问题", () => {
+  it("自动重试换了尝试后清空重读，不接着用旧事件和游标", async () => {
+    vi.useFakeTimers();
+    const api = apiFor(detail(true));
+    api.getRun
+      .mockResolvedValueOnce(detail(true, { status: "running" }))
+      .mockResolvedValue({ ...detail(true, { status: "running" }), attemptId: "attempt_2" });
+    api.readTrajectory
+      .mockResolvedValueOnce(page([say(1, "旧尝试第一页")], "c1"))
+      .mockResolvedValueOnce(page([say(2, "旧尝试第二页")]))
+      .mockResolvedValue(page([say(1, "新尝试回复")]));
+    const view = trace(api);
+    await act(async () => vi.advanceTimersByTimeAsync(0));
+    await act(async () => vi.advanceTimersByTimeAsync(2000));
+    expect(view.textContent).toContain("新尝试回复");
+    expect(view.textContent).not.toContain("旧尝试");
+    expect(api.readTrajectory.mock.calls.at(-1)).toEqual([
+      "tenant_a",
+      "run_1",
+      "attempt_2",
+      undefined,
+    ]);
+  });
+
+  it("步骤完成后仍选中同一步，页签不复位", async () => {
+    vi.useFakeTimers();
+    const api = apiFor(detail(true, { status: "running" }));
+    const events = sampleEvents();
+    api.readTrajectory
+      .mockResolvedValueOnce(page(events.slice(0, 3)))
+      .mockResolvedValue(page(events));
+    const view = trace(api);
+    await act(async () => vi.advanceTimersByTimeAsync(0));
+    act(() => rows(view).at(-1)?.click());
+    act(() => button("原始内容").click());
+    await act(async () => vi.advanceTimersByTimeAsync(2000));
+    expect(selectedRow(view)?.textContent).toContain("bash");
+    expect(view.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe("原始内容");
+  });
+
+  it("离开详情后不再继续翻页读正文", async () => {
+    const api = apiFor(detail(true));
+    const first = Promise.withResolvers<RunTrajectoryPageDto>();
+    api.readTrajectory.mockReturnValueOnce(first.promise);
+    trace(api);
+    await settle();
+    act(() => roots.pop()?.unmount());
+    await act(async () => first.resolve(page([say(1, "第一页")], "c1")));
+    await settle();
+    expect(api.readTrajectory).toHaveBeenCalledTimes(1);
+  });
+
+  it("运行中一次详情请求失败后下一轮照常再取；权限收回则停下", async () => {
+    vi.useFakeTimers();
+    const running = detail(true, { status: "running" });
+    const api = apiFor(running);
+    api.getRun
+      .mockResolvedValueOnce(running)
+      .mockRejectedValueOnce(new AdminApiError("暂时不可用", 503, true))
+      .mockResolvedValueOnce(running)
+      .mockRejectedValueOnce(new AdminApiError("没有权限", 403, false));
+    const view = trace(api);
+    await act(async () => vi.advanceTimersByTimeAsync(0));
+    await act(async () => vi.advanceTimersByTimeAsync(2000));
+    expect(view.textContent).toContain(secret);
+    await act(async () => vi.advanceTimersByTimeAsync(2000));
+    expect(api.getRun).toHaveBeenCalledTimes(3);
+    await act(async () => vi.advanceTimersByTimeAsync(20_000));
+    expect(api.getRun).toHaveBeenCalledTimes(4);
+    expect(view.textContent).not.toContain(secret);
+  });
+
+  it("证据在另一次尝试里或被搜索挡住时，点一次就定位到", async () => {
+    const screening = {
+      status: "completed",
+      category: "tool",
+      evidence: { attemptId: "attempt_1", sequence: 1 },
+    } as unknown as NonNullable<RunDetailDto["run"]["screening"]>;
+    const value = detail(true, { screening, attempts: twoAttempts });
+    const api = apiFor(value);
+    api.getRun.mockImplementation((async (_t: string, _r: string, attemptId?: string) => ({
+      ...value,
+      attemptId: attemptId ?? "attempt_2",
+    })) as never);
+    api.readTrajectory.mockImplementation((async (_t: string, _r: string, attemptId: string) =>
+      page(
+        attemptId === "attempt_1"
+          ? [say(1, "证据所在回复"), say(2, "旧尝试末尾回复")]
+          : [say(1, "新尝试回复")],
+      )) as never);
+    const view = trace(api);
+    await settle();
+    const jumpToEvidence = async () => {
+      act(() => view.querySelector<HTMLButtonElement>('button[aria-label="更多"]')?.click());
+      await settle();
+      act(() => button("定位出错事件 (#1)").click());
+      await settle();
+    };
+    await jumpToEvidence();
+    expect(selectedRow(view)?.textContent).toContain("证据所在回复");
+    search(view, "末尾");
+    expect(rows(view)).toHaveLength(1);
+    await jumpToEvidence();
+    expect(selectedRow(view)?.textContent).toContain("证据所在回复");
+  });
+
+  it("提前停止的运行在没有步骤和搜索时都说明已停止", async () => {
+    const cancelled = detail(true, { status: "cancelled" });
+    const empty = trace(
+      apiFor({ ...cancelled, timeline: { ...cancelled.timeline, records: [] } }, []),
+    );
+    const searched = trace(apiFor(cancelled));
+    await settle();
+    expect(empty.textContent).toContain("这次运行已停止");
+    search(searched, "bash");
+    expect(searched.textContent).toContain("这次运行已停止");
+  });
+
+  it("只有结构权限时仍提示工具缺少模拟值", async () => {
+    const value = detail(false, { status: "failed", origin: "playground" });
+    const [record] = value.timeline.records;
+    const view = trace(
+      apiFor({
+        ...value,
+        timeline: {
+          ...value.timeline,
+          records: [
+            {
+              ...(record as NonNullable<typeof record>),
+              kind: "tool",
+              event: "http__lookup",
+              status: "failed",
+              detail: { failureCode: "PLAYGROUND_MOCK_NOT_CONFIGURED" },
+            },
+          ],
+        },
+      }),
+    );
+    await settle();
+    expect(rows(view)[0]?.textContent).toContain("未设置模拟返回值");
+  });
+
+  it("英文界面的子任务标签和结构摘要不出现中文", async () => {
+    const english = (api: RunExplorerApiContract) =>
+      render(
+        <UiLocaleProvider initialLocale="en">
+          <RunTrace api={api} tenantId="tenant_a" runId="run_1" />
+        </UiLocaleProvider>,
+      );
+    const full = english(apiFor(detail(true), [say(1, "main"), say(1, "child", "child-a")]));
+    const outline = english(apiFor(detail(false)));
+    await settle();
+    expect(full.textContent).toContain("Subtask: child-a");
+    expect(full.textContent).not.toContain("子任务");
+    expect(rows(outline)[0]?.textContent).not.toContain("模型回复");
+  });
+
+  it("最后的回复和复制只取主 Agent 的", async () => {
+    const writeText = vi.fn(async () => undefined);
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    const view = trace(apiFor(detail(true), [say(1, "主回复"), say(9, "子任务回复", "child-a")]));
+    await settle();
+    expect(selectedRow(view)?.textContent).toContain("主回复");
+    act(() => view.querySelector<HTMLButtonElement>('button[aria-label="更多"]')?.click());
+    await settle();
+    act(() => button("复制问题和回复").click());
+    expect(writeText).toHaveBeenCalledWith("运行后无法导出报告\n\n主回复");
+  });
+
+  it("找到出错步骤时不再另起失败行，找不到时才用它说明原因", async () => {
+    const attempts = [
+      {
+        attemptId: "attempt_1",
+        status: "failed" as const,
+        stage: "finished" as const,
+        createdAt: "2026-11-19T00:00:01.000Z",
+        modelFailure: { category: "quota_exhausted" as const, httpStatus: 429 },
+      },
+    ];
+    const failed = detail(true, { status: "failed", attempts });
+    const found = trace(apiFor(failed, sampleEvents(true)));
+    const missing = trace(apiFor(failed));
+    await settle();
+    expect(found.querySelector('[role="alert"]')).toBeNull();
+    expect(found.querySelector(".trace-failure")?.textContent).toContain("HTTP 429");
+    expect(missing.querySelector('[role="alert"]')?.textContent).toContain("HTTP 429");
+  });
+});
+
 describe("轨迹数据", () => {
   it("刷新从最后一页游标续读，达到上限时停下", async () => {
     const events = sampleEvents();
@@ -416,7 +633,7 @@ describe("轨迹数据", () => {
     );
     const steps = stepsFromTrajectory(projectTrace(events).records, false);
     expect(new Set(steps.map((step) => step.id)).size).toBe(3);
-    expect(steps.map((step) => step.sessionLabel)).toContain("子任务：child-a");
+    expect(steps.map((step) => step.sessionLabel)).toContain("child-a");
     const main = steps.filter((step) => step.sessionLabel === "").map((step) => step.reply);
     expect(main).toEqual(["主回复", "第二条"]);
   });

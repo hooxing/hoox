@@ -83,6 +83,14 @@ for (const runOrigin of ["playground", "evaluation"] as const) {
 test("运行详情的问题标记打开筛查原因与证据", async ({ page }) => {
   const observed = await watch(page);
   await page.goto(`${base}/${run}`);
+  // 「只看出错」的勾选框和文字同一中线，大小与搜索行协调。
+  const only = page.locator(".trace-tools .ant-checkbox-wrapper");
+  const box = await only.locator(".ant-checkbox").boundingBox();
+  const label = await only.getByText(/只看出错/u).boundingBox();
+  if (!box || !label) throw new Error("缺少只看出错勾选框");
+  expect(box.width).toBeLessThanOrEqual(15);
+  expect(box.height).toBeLessThanOrEqual(15);
+  expect(Math.abs(box.y + box.height / 2 - (label.y + label.height / 2))).toBeLessThanOrEqual(1.5);
   await page.locator(".trace-head button.trace-chip").click();
   await expect(page.getByRole("dialog")).toContainText("缺少依据");
   await expectIsolated(page);

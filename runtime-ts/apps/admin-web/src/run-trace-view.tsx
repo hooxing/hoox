@@ -167,8 +167,10 @@ export function TraceList({
   steps,
   selectedId,
   revealKey,
+  jumps,
   short,
   footer,
+  keepFooter,
   evidenceId,
   onSelect,
   onBrowse,
@@ -177,9 +179,13 @@ export function TraceList({
   readonly selectedId: string | undefined;
   /** 变化时把选中行滚进视野。 */
   readonly revealKey: string;
+  /** 每次主动定位加一；目标被搜索或筛选挡住时清掉它们。 */
+  readonly jumps: number;
   /** 步骤很少时每行展开多行正文。 */
   readonly short: boolean;
   readonly footer: ReactNode;
+  /** 搜索和筛选时也保留列表尾部的说明。 */
+  readonly keepFooter: boolean;
   readonly evidenceId: string | undefined;
   readonly onSelect: (id: string) => void;
   /** 用户自己滚动过列表。 */
@@ -214,6 +220,16 @@ export function TraceList({
       (session === undefined || step.sessionLabel === session) &&
       (!needle || searchText?.get(step.id)?.includes(needle)),
   );
+  const [seenJumps, setSeenJumps] = useState(jumps);
+  if (jumps !== seenJumps) {
+    setSeenJumps(jumps);
+    if (!shown.some((step) => step.id === selectedId)) {
+      setQuery("");
+      setOnlyErrors(false);
+      setSession(undefined);
+    }
+  }
+  const sessionName = (thread: string) => (thread ? t("subtaskLabel", thread) : "");
   const rows: Row[] = [];
   let group = "";
   const multiTurn =
@@ -229,7 +245,9 @@ export function TraceList({
       rows.push({
         key: `turn:${step.id}`,
         height: labelHeight,
-        label: [step.sessionLabel, t("traceTurn", step.turn)].filter(Boolean).join(" · "),
+        label: [sessionName(step.sessionLabel), t("traceTurn", step.turn)]
+          .filter(Boolean)
+          .join(" · "),
       });
     }
     for (const [index, label] of (step.milestones ?? []).entries()) {
@@ -314,7 +332,10 @@ export function TraceList({
             onChange={(value: string) => setSession(value === "*" ? undefined : value)}
             options={[
               { value: "*", label: t("traceAllSessions") },
-              ...sessions.map((value) => ({ value, label: value || t("traceMainSession") })),
+              ...sessions.map((value) => ({
+                value,
+                label: sessionName(value) || t("traceMainSession"),
+              })),
             ]}
           />
         )}
@@ -378,11 +399,8 @@ export function TraceList({
           ),
         )}
         <div style={{ height: short ? 0 : height - (offsets[end] ?? height) }} />
-        {shown.length === 0 && steps.length > 0 ? (
-          <p className="trace-end">{t("traceNoMatch")}</p>
-        ) : (
-          !filtering && <p className="trace-end">{footer}</p>
-        )}
+        {shown.length === 0 && steps.length > 0 && <p className="trace-end">{t("traceNoMatch")}</p>}
+        {(!filtering || keepFooter) && <p className="trace-end">{footer}</p>}
       </div>
     </section>
   );
@@ -484,6 +502,7 @@ export function TracePane({
   playground,
   isFinal,
   onSelect,
+  failure,
   footer,
 }: {
   readonly step: TraceStep | undefined;
@@ -493,6 +512,8 @@ export function TracePane({
   /** 整次运行最后的回复。 */
   readonly isFinal: boolean;
   readonly onSelect: (id: string) => void;
+  /** 运行失败时出错步骤的错误码和模型失败原因。 */
+  readonly failure?: ReactNode;
   readonly footer?: ReactNode;
 }) {
   const { t } = useAdminCopy();
@@ -551,6 +572,7 @@ export function TracePane({
           ))}
         </div>
       )}
+      {failure}
       <div className="trace-body">
         {playground && mockMissing(step) && <p>{t("playgroundMockMissing")}</p>}
         {tab === "raw" ? (

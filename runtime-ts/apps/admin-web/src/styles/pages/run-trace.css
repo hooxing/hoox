@@ -294,8 +294,21 @@ button.trace-chip {
 }
 
 .trace-tools .ant-checkbox-wrapper {
+  align-items: center;
   color: inherit;
   font-size: 12px;
+  line-height: 1;
+}
+
+.trace-tools .ant-checkbox {
+  align-self: center;
+}
+
+.trace-tools .ant-checkbox,
+.trace-tools .ant-checkbox-inner,
+.trace-tools .ant-checkbox-input {
+  width: 14px;
+  height: 14px;
 }
 
 .trace-tools .trace-search {
@@ -444,6 +457,18 @@ code.trace-row-text,
   margin-inline-start: auto;
   color: var(--ink-subtle);
   font-size: 12px;
+}
+
+.trace-failure {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--border-hairline);
+  color: var(--trace-error);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
 }
 
 .trace-tabs {

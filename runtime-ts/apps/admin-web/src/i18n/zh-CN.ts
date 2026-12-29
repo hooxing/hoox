@@ -2449,7 +2449,6 @@ export const zhCN = {
   modelFailureProvider: "供应商故障",
   modelFailureTimeout: "供应商响应超时",
   modelFailureRejected: "请求被供应商拒绝",
-  jumpToTraceError: "定位到轨迹错误行 ↓",
   runStoppedNotice: "这次运行已停止",
   fullRunRecord: "完整运行记录",
   callCountModelTool: "调用次数（模型 / 工具）",

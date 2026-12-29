@@ -2698,7 +2698,6 @@ export const en = {
   modelFailureProvider: "Provider error",
   modelFailureTimeout: "Provider timed out",
   modelFailureRejected: "Request rejected by the provider",
-  jumpToTraceError: "Jump to the error in the trace ↓",
   runStoppedNotice: "This run was stopped.",
   fullRunRecord: "Full run record",
   callCountModelTool: "Calls (model / tool)",

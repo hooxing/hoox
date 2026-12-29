@@ -3,6 +3,7 @@ import { Alert, Button, Popover, Select } from "antd";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { AddRunsToSuiteModal } from "./add-runs-to-suite-modal.js";
 import { operationDetail } from "./admin-error-message.js";
+import { AdminApiError } from "./api.js";
 import type { AgentDefinitionApiContract } from "./control-api.js";
 import type { EvaluationRedesignApiContract } from "./evaluation-redesign-api.js";
 import { type AdminTranslate, localeOf, useAdminCopy, zh } from "./i18n/copy.js";
@@ -26,6 +27,7 @@ import { RunScreeningEvidenceDrawer } from "./run-screening-evidence-drawer.js";
 import {
   defaultStepId,
   evidenceStepId,
+  finalReply,
   isActiveRun,
   loadTraceEvents,
   projectTrace,
@@ -39,13 +41,19 @@ import { runUserName } from "./workspace-label.js";
 
 const refreshMs = 2_000;
 
-function eventSummary(record: RunTimelineRecordDto, t: AdminTranslate): string {
-  if (
-    t === zh ||
-    record.kind === "assistant" ||
-    record.kind === "reasoning" ||
-    record.kind === "waiting"
-  )
+function eventSummary(
+  record: RunTimelineRecordDto,
+  contentAccess: boolean,
+  t: AdminTranslate,
+): string {
+  if (t === zh) return record.summary;
+  // 只有结构时接口给的是中文占位摘要，按类型换成界面文字。
+  if (!contentAccess) {
+    if (record.kind === "assistant") return t("reply");
+    if (record.kind === "reasoning") return t("reasoning");
+    if (record.kind === "waiting") return t("waitingForAnswer");
+  }
+  if (record.kind === "assistant" || record.kind === "reasoning" || record.kind === "waiting")
     return record.summary;
   if (record.event === "todo.updated") return t("noticeChecklistUpdated");
   if (record.event === "queue.updated") return t("noticeQueueUpdated");
@@ -114,6 +122,8 @@ export function RunTrace({
   const [selected, setSelected] = useState<string>();
   const [jumps, setJumps] = useState(0);
   const [menuOpen, setMenuOpen] = useState(false);
+  /** 证据在另一次尝试里：切过去读完后再定位。 */
+  const [pendingEvidence, setPendingEvidence] = useState<string>();
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [suiteOpen, setSuiteOpen] = useState(false);
   const [notice, setNotice] = useState<string>();
@@ -131,6 +141,8 @@ export function RunTrace({
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout>;
     let loaded: TraceEvents | undefined;
+    let shownAttempt: string | undefined;
+    let following = false;
     const key = JSON.stringify([tenantId, runId, attemptId]);
     if (shownKey.current !== key) {
       shownKey.current = key;
@@ -145,9 +157,18 @@ export function RunTrace({
       try {
         const next = await api.getRun(tenantId, runId, attemptId);
         if (cancelled) return;
+        // 默认看最新尝试时，重试会换一次尝试：旧的事件和游标都不能接着用。
+        if (shownAttempt !== undefined && shownAttempt !== next.attemptId) {
+          loaded = undefined;
+          followed.current = undefined;
+          setTrace(undefined);
+          setSelected(undefined);
+          setTraceFailed(false);
+        }
+        shownAttempt = next.attemptId;
         setDetail(next);
         setError(undefined);
-        const active = isActiveRun(next.run.status);
+        following = isActiveRun(next.run.status);
         if (!next.contentAccess) {
           loaded = undefined;
           setTrace(undefined);
@@ -160,7 +181,8 @@ export function RunTrace({
               next.attemptId,
               {
                 // 结束后整份重读一次，补上迟到写入、排在游标之前的事件。
-                previous: active ? loaded : undefined,
+                previous: following ? loaded : undefined,
+                stopped: () => cancelled,
                 onProgress: (count, bytes) => {
                   if (!cancelled && !loaded) setProgress({ events: count, bytes });
                 },
@@ -176,12 +198,17 @@ export function RunTrace({
           }
           setProgress(undefined);
         }
-        if (active) timer = setTimeout(() => void read(), refreshMs);
+        if (following) timer = setTimeout(() => void read(), refreshMs);
       } catch (reason) {
         if (cancelled) return;
-        setDetail(undefined);
-        setTrace(undefined);
         setError(apiErrorNotice(reason));
+        // 不能再看时丢掉已读内容；一时的失败留着内容，下一轮照常再取。
+        if (reason instanceof AdminApiError && [401, 403, 404].includes(reason.status)) {
+          setDetail(undefined);
+          setTrace(undefined);
+        } else if (following) {
+          timer = setTimeout(() => void read(), refreshMs);
+        }
       }
     }
     void read();
@@ -224,7 +251,7 @@ export function RunTrace({
   const steps = useMemo(() => {
     if (!detail) return [];
     if (full) return stepsFromTrajectory(trace.projected.records, isActiveRun(detail.run.status));
-    return stepsFromTimeline(detail, (record) => eventSummary(record, t));
+    return stepsFromTimeline(detail, (record) => eventSummary(record, detail.contentAccess, t));
   }, [detail, trace, full, t]);
   const loading = progress !== undefined && !trace;
   const shownSteps = loading ? [] : steps;
@@ -271,10 +298,21 @@ export function RunTrace({
       <PlaygroundArtifacts key={`${tenantId}/${runId}`} tenantId={tenantId} runId={runId} />
     ) : null;
 
+  const waitingRecord = detail?.timeline.records.findLast((record) => record.kind === "waiting");
   const waiting =
-    run?.status === "waiting"
-      ? detail?.timeline.records.findLast((record) => record.kind === "waiting")?.summary
+    run?.status === "waiting" && waitingRecord
+      ? eventSummary(waitingRecord, detail?.contentAccess === true, t)
       : undefined;
+
+  const traceSettled =
+    trace !== undefined || traceFailed || !detail?.contentAccess || !api.readTrajectory;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: 只在目标尝试读完时定位一次。
+  useEffect(() => {
+    if (!pendingEvidence || detail?.attemptId !== pendingEvidence || !traceSettled) return;
+    setPendingEvidence(undefined);
+    if (evidenceStep) jump(evidenceStep);
+    else setDrawerOpen(true);
+  }, [pendingEvidence, detail?.attemptId, traceSettled]);
   const count = (kind: string) => steps.filter((item) => item.kind === kind).length;
   const errorCount = steps.filter((item) => item.isError).length;
   const footer = !run
@@ -294,6 +332,37 @@ export function RunTrace({
           ]
             .filter(Boolean)
             .join(" · ");
+
+  const failureReason =
+    failure &&
+    t(
+      "modelFailureReason",
+      [
+        t(MODEL_FAILURE_LABELS[failure.category]),
+        failure.httpStatus === undefined ? undefined : `HTTP ${failure.httpStatus}`,
+        failure.providerCode,
+        failure.providerMessage,
+      ]
+        .filter((part) => part !== undefined)
+        .join(" · "),
+    );
+  const errorDetail = (errorStep?.errorCode || failureReason) && (
+    <div className="trace-failure">
+      {errorStep?.errorCode && (
+        <>
+          <code>{errorStep.errorCode}</code>
+          <button
+            type="button"
+            className="text-button"
+            onClick={() => copyText(errorStep.errorCode ?? "")}
+          >
+            {t("copyErrorCode")}
+          </button>
+        </>
+      )}
+      {failureReason && <span>{failureReason}</span>}
+    </div>
+  );
 
   function launchScreening() {
     if (!screeningApi || !run) return;
@@ -335,8 +404,10 @@ export function RunTrace({
         {evidence &&
           action(`${t("screeningJumpToEvidence")} (#${evidence.sequence})`, () => {
             if (evidenceStep) jump(evidenceStep);
-            else if (evidence.attemptId !== detail?.attemptId) setAttemptId(evidence.attemptId);
-            else setDrawerOpen(true);
+            else if (evidence.attemptId !== detail?.attemptId) {
+              setPendingEvidence(evidence.attemptId);
+              setAttemptId(evidence.attemptId);
+            } else setDrawerOpen(true);
           })}
         {screeningApi &&
           !screening &&
@@ -347,9 +418,7 @@ export function RunTrace({
         {detail?.contentAccess &&
           run.userInput &&
           action(t("traceCopyConversation"), () =>
-            copyText(
-              `${run.userInput}\n\n${steps.findLast((item) => item.reply)?.reply ?? ""}`.trim(),
-            ),
+            copyText(`${run.userInput}\n\n${finalReply(steps)?.reply ?? ""}`.trim()),
           )}
       </div>
       <h4>{t("traceUsage")}</h4>
@@ -559,41 +628,11 @@ export function RunTrace({
           </button>
         </div>
       )}
-      {run?.status === "failed" && (
+      {/* 找到出错步骤时页面已经停在那里，原因看右侧。 */}
+      {run?.status === "failed" && !loading && !errorStep && (
         <div className="trace-note trace-bad" role="alert" aria-label={t("errorSummary")}>
           <strong>{t("runExecutionError", runStatusLabel(run.status, t))}</strong>
-          {errorStep?.errorCode && (
-            <>
-              <code>{errorStep.errorCode}</code>
-              <button
-                type="button"
-                className="text-button"
-                onClick={() => copyText(errorStep.errorCode ?? "")}
-              >
-                {t("copyErrorCode")}
-              </button>
-            </>
-          )}
-          {failure && (
-            <span>
-              {t(
-                "modelFailureReason",
-                [
-                  t(MODEL_FAILURE_LABELS[failure.category]),
-                  failure.httpStatus === undefined ? undefined : `HTTP ${failure.httpStatus}`,
-                  failure.providerCode,
-                  failure.providerMessage,
-                ]
-                  .filter((part) => part !== undefined)
-                  .join(" · "),
-              )}
-            </span>
-          )}
-          {errorStep && !loading && (
-            <button type="button" className="text-button" onClick={() => jump(errorStep.id)}>
-              {t("jumpToTraceError")}
-            </button>
-          )}
+          {failureReason && <span>{failureReason}</span>}
         </div>
       )}
       {detail && !detail.contentAccess && <p className="trace-note">{t("traceOutlineOnly")}</p>}
@@ -639,9 +678,11 @@ export function RunTrace({
       )}
       {run && !loading && steps.length === 0 && (
         <p className="trace-note" role="status">
-          {active
-            ? t("noExecutionEventsYet", runStatusLabel(run.status, t))
-            : t("runPredatesNoEvents")}
+          {run.status === "cancelled"
+            ? t("runStoppedNotice")
+            : active
+              ? t("noExecutionEventsYet", runStatusLabel(run.status, t))
+              : t("runPredatesNoEvents")}
         </p>
       )}
       {shownSteps.length > 0 && (
@@ -658,6 +699,8 @@ export function RunTrace({
               steps={shownSteps}
               selectedId={current}
               revealKey={`${jumps}:${followed.current}`}
+              jumps={jumps}
+              keepFooter={run?.status === "cancelled"}
               short={shownSteps.length <= 5}
               footer={footer}
               evidenceId={evidenceStep}
@@ -670,7 +713,8 @@ export function RunTrace({
                 steps={shownSteps}
                 runDurationMs={duration}
                 playground={run?.origin === "playground"}
-                isFinal={finished && step === shownSteps.findLast((item) => item.reply)}
+                isFinal={finished && step === finalReply(shownSteps)}
+                failure={run?.status === "failed" && step === errorStep ? errorDetail : null}
                 onSelect={jump}
                 footer={artifacts}
               />

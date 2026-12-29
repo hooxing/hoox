@@ -1598,7 +1598,7 @@ describe("后台 Agent 管理", () => {
     if (!readToolCheckbox) throw new Error("缺少内置工具勾选框");
     expect(readToolCheckbox.checked).toBe(true);
 
-    // 打开「客户端工具」面板添加客户端工具 Schema。
+    // 打开「客户端工具」面板添加客户端工具 Schema 与等待时限。
     openConfigDrawer(container, "客户端工具");
     await settle();
     act(() => button(document.body, "+ 添加客户端工具").click());
@@ -1611,6 +1611,9 @@ describe("后台 Agent 管理", () => {
     };
     enter(byAria("客户端工具名称"), "query_ticket");
     enter(byAria("客户端工具描述"), "查询工单详情");
+    enter(byAria("客户端工具等待时限"), "1500");
+    enter(byAria("客户端工具参数 Schema"), "invalid");
+    expect(document.body.textContent).toContain("客户端工具参数 Schema 必须是有效 JSON 对象。");
     enter(
       byAria("客户端工具参数 Schema"),
       '{"type":"object","properties":{"ticketId":{"type":"string"}}}',
@@ -1643,11 +1646,90 @@ describe("后台 Agent 管理", () => {
         {
           name: "query_ticket",
           description: "查询工单详情",
+          waitTimeoutMs: 1500,
           inputSchema: { type: "object", properties: { ticketId: { type: "string" } } },
         },
       ],
       toolCallingMode: "native",
     });
+  });
+
+  it("显式固定为与默认逐字相同文本的 Harness 在保存无关改动时保持显式状态，仅恢复默认后才省略", async () => {
+    const pinnedRevision: AgentRevisionDto = {
+      ...current,
+      content: { ...current.content, harnessPrompt: defaultHarnessPrompt },
+    };
+    const apiPinned = fixture(true);
+    apiPinned.readAgentRevision.mockResolvedValue(pinnedRevision);
+    const pinnedContainer = render(
+      <AgentDefinitionsPage
+        api={apiPinned}
+        evaluationRedesignApi={evaluationFixture()}
+        destination={{ kind: "detail", id: definition.id }}
+        onOpen={vi.fn()}
+        onBack={vi.fn()}
+      />,
+    );
+    await settle();
+    clickTab(pinnedContainer, "配置");
+    await settle();
+
+    // 显式固定为与默认相同文本时应识别为「自定义」，且「恢复默认」可点击。
+    openConfigDrawer(pinnedContainer, "基础运行规则");
+    await settle();
+    expect(document.body.textContent).toContain("自定义");
+    const resetBtn = button(document.body, "恢复默认");
+    expect(resetBtn.disabled).toBe(false);
+
+    // 仅修改无关字段并保存：应继续显式保留 harnessPrompt，不静默降级为跟随默认。
+    enter(field<HTMLInputElement>(pinnedContainer, "显示名称"), "仅修改名称");
+    act(() => button(pinnedContainer, "保存").click());
+    await settle();
+    expect(apiPinned.saveAgentRevision).toHaveBeenCalledTimes(1);
+    const savedPinnedContent = apiPinned.saveAgentRevision.mock.calls[0]?.[1]?.content;
+    expect(savedPinnedContent?.displayName).toBe("仅修改名称");
+    expect(savedPinnedContent ? Object.hasOwn(savedPinnedContent, "harnessPrompt") : false).toBe(
+      true,
+    );
+    expect(savedPinnedContent?.harnessPrompt).toBe(defaultHarnessPrompt);
+
+    // 点击「恢复默认」只更新 Harness，不自动提交且不清空其他输入。
+    enter(field<HTMLInputElement>(pinnedContainer, "显示名称"), "恢复默认后保留的名称");
+    act(() => button(document.body, "恢复默认").click());
+    await settle();
+    expect(apiPinned.saveAgentRevision).toHaveBeenCalledTimes(1);
+    expect(field<HTMLInputElement>(pinnedContainer, "显示名称").value).toBe("恢复默认后保留的名称");
+    expect(button(document.body, "恢复默认").disabled).toBe(true);
+
+    // 恢复默认后再保存：应省略 harnessPrompt 字段并保留其他字段改动。
+    act(() => button(pinnedContainer, "保存").click());
+    await settle();
+    expect(apiPinned.saveAgentRevision).toHaveBeenCalledTimes(2);
+    const savedResetContent = apiPinned.saveAgentRevision.mock.calls[1]?.[1]?.content;
+    expect(savedResetContent?.displayName).toBe("恢复默认后保留的名称");
+    expect(savedResetContent ? "harnessPrompt" in savedResetContent : true).toBe(false);
+
+    // 初始未设置 harnessPrompt 时，保存无关改动继续省略 harnessPrompt。
+    const apiDefault = fixture(true);
+    const defaultContainer = render(
+      <AgentDefinitionsPage
+        api={apiDefault}
+        evaluationRedesignApi={evaluationFixture()}
+        destination={{ kind: "detail", id: definition.id }}
+        onOpen={vi.fn()}
+        onBack={vi.fn()}
+      />,
+    );
+    await settle();
+    clickTab(defaultContainer, "配置");
+    await settle();
+    enter(field<HTMLInputElement>(defaultContainer, "显示名称"), "默认跟随名称");
+    act(() => button(defaultContainer, "保存").click());
+    await settle();
+    expect(apiDefault.saveAgentRevision).toHaveBeenCalledTimes(1);
+    const savedDefaultContent = apiDefault.saveAgentRevision.mock.calls[0]?.[1]?.content;
+    expect(savedDefaultContent?.displayName).toBe("默认跟随名称");
+    expect(savedDefaultContent ? "harnessPrompt" in savedDefaultContent : true).toBe(false);
   });
 
   it("有未保存草稿改动时，从版本历史切换编辑入口会先确认，取消保留草稿、确认后才切换", async () => {

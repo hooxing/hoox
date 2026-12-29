@@ -1195,18 +1195,6 @@
   cursor: default;
 }
 
-.mc-check-label input[type="checkbox"] {
-  width: 15px;
-  height: 15px;
-  accent-color: var(--ink-primary);
-  margin: 0;
-  cursor: pointer;
-}
-
-.mc-check-label.is-locked input[type="checkbox"] {
-  cursor: default;
-}
-
 .mc-pricing-subpanel {
   padding-top: 10px;
   border-top: 1px dashed var(--border-subtle);
@@ -1618,14 +1606,6 @@
   align-items: center;
   gap: 10px;
   min-width: 0;
-}
-
-.mc-picker-row-left input[type="checkbox"] {
-  width: 15px;
-  height: 15px;
-  accent-color: var(--ink-primary);
-  flex: 0 0 auto;
-  margin: 0;
 }
 
 .mc-picker-row-copy {

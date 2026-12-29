@@ -1,6 +1,6 @@
 import { createContext, type ReactNode } from "react";
 
-export type LeaveGuardFn = (proceed: () => void) => boolean;
+export type LeaveGuardFn = (proceed: () => void, cancel?: () => void) => boolean;
 
 export interface AgentWorkspaceShellContextValue {
   /** 详情/新建 Agent 页的共用顶栏挂载容器；缺省（如独立测试/预览）时就地渲染。 */

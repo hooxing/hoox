@@ -762,7 +762,7 @@ time[datetime] {
 }
 
 /* ── 10. 统一非原生勾选框、单选框、下拉框、头像与版本标签 ── */
-input[type="checkbox"]:not(.ant-checkbox-input),
+input[type="checkbox"]:not(.ant-checkbox-input):not([role="switch"]),
 input[type="radio"]:not(.ant-radio-input) {
   appearance: none;
   -webkit-appearance: none;
@@ -784,7 +784,7 @@ input[type="radio"]:not(.ant-radio-input) {
     box-shadow var(--motion-fast) ease;
 }
 
-input[type="checkbox"]:not(.ant-checkbox-input) {
+input[type="checkbox"]:not(.ant-checkbox-input):not([role="switch"]) {
   border-radius: 5px;
 }
 
@@ -792,25 +792,25 @@ input[type="radio"]:not(.ant-radio-input) {
   border-radius: 50%;
 }
 
-input[type="checkbox"]:not(.ant-checkbox-input):hover:not(:disabled),
+input[type="checkbox"]:not(.ant-checkbox-input):not([role="switch"]):hover:not(:disabled),
 input[type="radio"]:not(.ant-radio-input):hover:not(:disabled) {
   border-color: var(--ink-primary);
 }
 
-input[type="checkbox"]:not(.ant-checkbox-input):focus-visible,
+input[type="checkbox"]:not(.ant-checkbox-input):not([role="switch"]):focus-visible,
 input[type="radio"]:not(.ant-radio-input):focus-visible {
   outline: 2px solid var(--focus-outline);
   outline-offset: 2px;
   box-shadow: 0 0 0 3px var(--focus-halo);
 }
 
-input[type="checkbox"]:not(.ant-checkbox-input):checked,
-input[type="checkbox"]:not(.ant-checkbox-input):indeterminate {
+input[type="checkbox"]:not(.ant-checkbox-input):not([role="switch"]):checked,
+input[type="checkbox"]:not(.ant-checkbox-input):not([role="switch"]):indeterminate {
   border-color: var(--color-primary);
   background: var(--color-primary);
 }
 
-input[type="checkbox"]:not(.ant-checkbox-input):checked::after {
+input[type="checkbox"]:not(.ant-checkbox-input):not([role="switch"]):checked::after {
   content: "";
   width: 5px;
   height: 9px;
@@ -820,7 +820,7 @@ input[type="checkbox"]:not(.ant-checkbox-input):checked::after {
   transform: rotate(42deg);
 }
 
-input[type="checkbox"]:not(.ant-checkbox-input):indeterminate::after {
+input[type="checkbox"]:not(.ant-checkbox-input):not([role="switch"]):indeterminate::after {
   content: "";
   width: 8px;
   height: 2px;
@@ -841,15 +841,15 @@ input[type="radio"]:not(.ant-radio-input):checked::after {
   background: var(--color-primary);
 }
 
-input[type="checkbox"]:not(.ant-checkbox-input):disabled,
+input[type="checkbox"]:not(.ant-checkbox-input):not([role="switch"]):disabled,
 input[type="radio"]:not(.ant-radio-input):disabled {
   cursor: not-allowed;
   opacity: var(--opacity-disabled);
   background: var(--surface-subtle);
 }
 
-input[type="checkbox"]:not(.ant-checkbox-input):checked:disabled,
-input[type="checkbox"]:not(.ant-checkbox-input):indeterminate:disabled {
+input[type="checkbox"]:not(.ant-checkbox-input):not([role="switch"]):checked:disabled,
+input[type="checkbox"]:not(.ant-checkbox-input):not([role="switch"]):indeterminate:disabled {
   background: var(--color-primary);
 }
 

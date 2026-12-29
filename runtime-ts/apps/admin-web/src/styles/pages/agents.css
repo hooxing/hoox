@@ -800,22 +800,6 @@
   background: var(--surface-sunken);
 }
 
-.agent-tool-tile input[type="checkbox"],
-.agent-ext-left input[type="checkbox"],
-.agent-only-changed-toggle input[type="checkbox"] {
-  width: auto;
-  height: auto;
-  min-width: 15px;
-  min-height: 15px;
-  flex: 0 0 auto;
-  margin: 3px 0 0;
-  accent-color: var(--ink-primary);
-}
-
-.agent-only-changed-toggle input[type="checkbox"] {
-  margin-top: 0;
-}
-
 .agent-tool-tile-body {
   display: grid;
   gap: 2px;
@@ -2019,16 +2003,7 @@
 }
 
 .agent-restore-rev-option input[type="radio"] {
-  flex: 0 0 16px;
-  width: 16px;
-  height: 16px;
-  min-height: 0;
-  margin: 3px 0 0;
-  padding: 0;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  accent-color: var(--ink-primary);
+  margin-top: 3px;
 }
 
 .agent-restore-rev-body {
@@ -2990,6 +2965,10 @@
   gap: 12px;
   padding: 12px;
   overflow: hidden;
+}
+
+.agent-split[hidden] {
+  display: none;
 }
 
 .agent-split.is-single-col .agent-split-cfg {

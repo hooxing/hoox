@@ -73,6 +73,20 @@ function isRunActiveStatus(status: string | undefined): boolean {
   return status === "queued" || status === "running" || status === "waiting";
 }
 
+function canonicalizeJsonValue(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonicalizeJsonValue);
+  if (value !== null && typeof value === "object") {
+    const sorted: Record<string, unknown> = {};
+    for (const [key, entry] of Object.entries(value as Record<string, unknown>).sort(([a], [b]) =>
+      a < b ? -1 : a > b ? 1 : 0,
+    )) {
+      sorted[key] = canonicalizeJsonValue(entry);
+    }
+    return sorted;
+  }
+  return value;
+}
+
 function extractRecordText(record: RunTimelineRecordDto): string {
   const detail = record.detail;
   if (detail && typeof detail === "object") {
@@ -419,7 +433,7 @@ export function AgentPlaygroundPanel({
   readonly onToggleExpand: () => void;
   readonly onOpenMocks: () => void;
   readonly onBeforeSend: () => Promise<PlaygroundSendResolution>;
-  readonly onRefreshConflict?: (() => void) | undefined;
+  readonly onRefreshConflict?: ((onResolved: () => void) => void) | undefined;
   readonly onOpenRun?: ((tenantId: string, runId: string) => void) | undefined;
 }) {
   const { t } = useAdminCopy();
@@ -524,6 +538,7 @@ export function AgentPlaygroundPanel({
         resolved.revisionId,
         threadId ?? "",
         text,
+        canonicalizeJsonValue(parsedMocks),
       ]);
       if (pendingKeyRef.current?.signature !== signature) {
         pendingKeyRef.current = { signature, key: crypto.randomUUID() };
@@ -682,8 +697,7 @@ export function AgentPlaygroundPanel({
                 type="button"
                 className="admin-btn admin-btn-outline admin-btn-sm"
                 onClick={() => {
-                  setConflictDetected(false);
-                  onRefreshConflict();
+                  onRefreshConflict(() => setConflictDetected(false));
                 }}
               >
                 {t("refreshLatest")}

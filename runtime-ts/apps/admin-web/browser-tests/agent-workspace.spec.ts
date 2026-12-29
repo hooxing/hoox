@@ -544,6 +544,12 @@ test("Agent 卡片列表、共用顶栏、左配置右试跑自动存草稿续�
   expect(state.playgroundRequests).toHaveLength(2);
   expect((state.playgroundRequests[1] as { threadId?: string }).threadId).toBe("thread_pg_live");
 
+  // 切到「评测」与「发布与交付」再切回「配置」，试跑对话完整保留
+  await page.getByRole("tab", { name: "评测" }).click();
+  await page.getByRole("tab", { name: "发布与交付" }).click();
+  await page.getByRole("tab", { name: "配置" }).click();
+  await expect(page.locator(".agent-chat-msgs")).toContainText("已按要求补充值班带班领导电话");
+
   // 5. 他人先改过（409）：提示冲突，不发送试跑
   state.setForceConflict(true);
   await page.getByRole("textbox", { name: "显示名称" }).fill("并发冲突修改名");
@@ -552,10 +558,17 @@ test("Agent 卡片列表、共用顶栏、左配置右试跑自动存草稿续�
   await expect(page.locator(".agent-chat-alert")).toBeVisible();
   expect(state.playgroundRequests).toHaveLength(2);
 
-  // 6. 有未保存改动时离开弹出确认，取消留在当前页，确认返回列表
+  // 6. 有未保存改动时，页内返回与浏览器后退都走同一个离开确认
   await page.getByRole("button", { name: "返回 Agent 列表" }).click();
   await expect(page.getByRole("dialog")).toContainText("有未保存的改动");
   await page.getByRole("button", { name: "继续编辑" }).click();
+  await expect(page.getByRole("textbox", { name: "显示名称" })).toHaveValue("并发冲突修改名");
+
+  // 浏览器后退：先弹确认，取消留在详情且保留未保存编辑
+  await page.goBack();
+  await expect(page.getByRole("dialog")).toContainText("有未保存的改动");
+  await page.getByRole("button", { name: "继续编辑" }).click();
+  await expect(page).toHaveURL(/\/agent-definitions\/agent_policy_writer/u);
   await expect(page.getByRole("textbox", { name: "显示名称" })).toHaveValue("并发冲突修改名");
 
   // 切换到深色 + 英文验证核心界面无异常
@@ -567,4 +580,10 @@ test("Agent 卡片列表、共用顶栏、左配置右试跑自动存草稿续�
     "Evaluations",
     "Publish & deliver",
   ]);
+
+  // 再次浏览器后退并确认放弃离开，回到列表页
+  await page.goBack();
+  await expect(page.getByRole("dialog")).toContainText("Unsaved changes");
+  await page.getByRole("button", { name: "Discard & leave" }).click();
+  await expect(page).toHaveURL(/\/agent-definitions$/u);
 });

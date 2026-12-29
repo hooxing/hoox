@@ -229,10 +229,7 @@ async function adminAndCli(browser) {
       .fill(named("agent_web_import", "网页导入检查"));
     await page.getByRole("button", { name: "校验配置" }).click();
     await page.getByRole("button", { name: "确认导入为草稿" }).click();
-    await page
-      .getByRole("cell", { name: new RegExp(`网页导入检查 ${suffix}`, "u") })
-      .first()
-      .waitFor();
+    await page.locator(".agent-card", { hasText: `网页导入检查 ${suffix}` }).waitFor();
 
     login = startLogin();
     const link = new URL(await login.link);
@@ -249,10 +246,7 @@ async function adminAndCli(browser) {
     const pushed = await hoox("push", file);
     assert(pushed.code === 0 && pushed.ok, `写操作失败：${pushed.error?.code}`);
     await page.goto(`${app}/admin/agent-definitions`);
-    await page
-      .getByRole("cell", { name: new RegExp(`命令行写入检查 ${suffix}`, "u") })
-      .first()
-      .waitFor();
+    await page.locator(".agent-card", { hasText: `命令行写入检查 ${suffix}` }).waitFor();
 
     // 留一份令牌副本，证明退出后服务端也拒绝它，而不只是本机删掉了文件。
     const saved = await readFile(join(work, "cli", Buffer.from(app).toString("base64url")), "utf8");

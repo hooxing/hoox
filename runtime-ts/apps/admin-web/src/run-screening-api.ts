@@ -1,6 +1,7 @@
 import {
   adminRunScreeningPath,
   type RunScreeningBatch,
+  type RunScreeningBatchListQuery,
   type RunScreeningBatchPage,
   type RunScreeningDetail,
   type RunScreeningGroup,
@@ -35,7 +36,7 @@ export interface RunScreeningApiContract {
     confirmation: string,
     idempotencyKey: string,
   ): Promise<RunScreeningGroup>;
-  listGroups(query?: RunScreeningPageQuery): Promise<RunScreeningGroupPage>;
+  listGroups(query?: RunScreeningBatchListQuery): Promise<RunScreeningGroupPage>;
   getGroup(groupId: string): Promise<RunScreeningGroup>;
   listGroupResults(
     groupId: string,
@@ -43,7 +44,7 @@ export interface RunScreeningApiContract {
   ): Promise<RunScreeningGroupResultPage>;
   cancelGroup(groupId: string): Promise<RunScreeningGroup>;
   launch(scope: RunScreeningScope, idempotencyKey?: string): Promise<RunScreeningBatch>;
-  listBatches(tenantId: string, query?: RunScreeningPageQuery): Promise<RunScreeningBatchPage>;
+  listBatches(tenantId: string, query?: RunScreeningBatchListQuery): Promise<RunScreeningBatchPage>;
   getBatch(tenantId: string, batchId: string): Promise<RunScreeningBatch>;
   listResults(
     tenantId: string,
@@ -76,11 +77,12 @@ function messageFor(status: number, serverMessage?: string): string {
   return legacy("adminServiceUnavailableRetry");
 }
 
-function pageQueryString(query?: RunScreeningPageQuery): string {
+function pageQueryString(query?: RunScreeningBatchListQuery): string {
   if (!query) return "";
   const params = new URLSearchParams();
   if (query.cursor !== undefined) params.set("cursor", query.cursor);
   if (query.limit !== undefined) params.set("limit", String(query.limit));
+  if (query.agentDefinitionId) params.set("agentDefinitionId", query.agentDefinitionId);
   const encoded = params.toString();
   return encoded ? `?${encoded}` : "";
 }
@@ -132,7 +134,7 @@ export class RunScreeningApi implements RunScreeningApiContract {
     });
   }
 
-  listGroups(query?: RunScreeningPageQuery): Promise<RunScreeningGroupPage> {
+  listGroups(query?: RunScreeningBatchListQuery): Promise<RunScreeningGroupPage> {
     return this.request(`/groups${pageQueryString(query)}`);
   }
 
@@ -162,7 +164,10 @@ export class RunScreeningApi implements RunScreeningApiContract {
     });
   }
 
-  listBatches(tenantId: string, query?: RunScreeningPageQuery): Promise<RunScreeningBatchPage> {
+  listBatches(
+    tenantId: string,
+    query?: RunScreeningBatchListQuery,
+  ): Promise<RunScreeningBatchPage> {
     return this.request(`/${encodeURIComponent(tenantId)}/batches${pageQueryString(query)}`);
   }
 

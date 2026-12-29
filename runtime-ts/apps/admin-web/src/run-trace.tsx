@@ -252,7 +252,10 @@ export function RunTrace({
   const full = trace !== undefined && trace.projected.records.length > 0;
   const steps = useMemo(() => {
     if (!detail) return [];
-    if (full) return stepsFromTrajectory(trace.projected.records, isActiveRun(detail.run.status));
+    if (full) {
+      const { status, userInput } = detail.run;
+      return stepsFromTrajectory(trace.projected.records, isActiveRun(status), userInput);
+    }
     return stepsFromTimeline(detail, (record) => eventSummary(record, detail.contentAccess, t));
   }, [detail, trace, full, t]);
   const loading = progress !== undefined && !trace;
@@ -530,7 +533,7 @@ export function RunTrace({
       <header className="trace-head">
         {!embedded && onBack && (
           <Button type="text" size="small" icon={<LeftOutlined />} onClick={onBack}>
-            {backLabel ?? t("navRuns")}
+            {backLabel ?? t("runsBackToList")}
           </Button>
         )}
         {!embedded && (

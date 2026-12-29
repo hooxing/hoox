@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import "./testing/track-query-clients.js";
 
+import { UNTRUSTED_TOOL_RESULT_NOTICE } from "@hoox/protocol";
 import type { InternalTrajectoryEventV1 } from "@hoox/trajectory";
 import { UiLocaleProvider } from "@hoox/ui-theme/locale";
 import { act } from "react";
@@ -229,6 +230,27 @@ describe("运行轨迹", () => {
     expect(view.querySelector(".trace-side")?.textContent).toContain(secret);
   });
 
+  it("工具结果行跳过给模型看的不可信提示，直接显示结果", async () => {
+    const events = sampleEvents().map((event) =>
+      event.type === "tool_execution_end"
+        ? ev(4, {
+            type: "tool_execution_end",
+            toolName: "bash",
+            toolCallId: "call_1",
+            isError: false,
+            result: {
+              content: [{ type: "text", text: `${UNTRUSTED_TOOL_RESULT_NOTICE}\n库存 12 件` }],
+            },
+          })
+        : event,
+    );
+    const view = trace(apiFor(detail(true), events));
+    await settle();
+    const text = rows(view).map((item) => item.textContent ?? "");
+    expect(text.some((row) => row.includes("库存 12 件"))).toBe(true);
+    expect(text.some((row) => row.includes("不可信"))).toBe(false);
+  });
+
   it("失败运行默认停在出错步骤，可只看出错", async () => {
     const view = trace(
       apiFor(detail(true, { status: "failed", failedToolCalls: 1 }), sampleEvents(true)),
@@ -364,8 +386,8 @@ describe("运行轨迹", () => {
     expect(rows(view).length).toBeGreaterThan(0);
   });
 
-  it("管理台路由挂载运行详情", async () => {
-    const api = apiFor(detail(false));
+  it("没有所属 Agent 的运行，旧直达网址原地打开详情，左侧高亮 Agent", async () => {
+    const api = apiFor(detail(false, { agentDefinitionId: null }));
     const view = render(
       <App
         apiClient={{} as SkillAdminApiContract}
@@ -379,7 +401,8 @@ describe("运行轨迹", () => {
     await settle();
     expect(api.getRun).toHaveBeenCalledWith("tenant_a", "run_1", undefined);
     expect(view.querySelector(".run-trace")).not.toBeNull();
-    expect(view.querySelector(".ant-menu-item-selected")?.textContent).toContain("运行记录");
+    expect(view.querySelector(".ant-menu-item-selected")?.textContent).toContain("Agent");
+    expect(view.textContent).toContain("返回 Agent 列表");
   });
 });
 
@@ -619,6 +642,18 @@ describe("轨迹数据", () => {
     });
     expect(capped.limited).toBe(true);
     expect(capped.events).toHaveLength(2);
+  });
+
+  it("输入行只显示用户原话，运行时前置块不挤掉它，原始内容保留全文", () => {
+    const block = (name: string, body: string) => `[${name} schema=1]\n${body}\n[/${name}]\n`;
+    const full = `${block("RUNTIME_REQUEST_TIME", "{}")}以下是记忆\n生成月报`;
+    const records = projectTrace([ev(1, { type: "prompt", text: full })]).records;
+    const [step] = stepsFromTrajectory(records, false, "生成月报");
+    expect(step?.kind === "input" && step.text).toBe("生成月报");
+    expect(JSON.stringify(step?.raw)).toContain("RUNTIME_REQUEST_TIME");
+    // 不知道用户原话时只去掉运行时块。
+    const [unknown] = stepsFromTrajectory(records, false);
+    expect(unknown?.kind === "input" && unknown.text).toBe("以下是记忆\n生成月报");
   });
 
   it("主、子 Agent 分 Session 投影并按时间排序，同毫秒保持原顺序", () => {

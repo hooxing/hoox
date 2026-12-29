@@ -7,6 +7,7 @@ import type {
   RunScreeningResultPage,
   RunScreeningSettings,
 } from "@hoox/protocol";
+import type { RunExplorerApiContract } from "../run-explorer-api.js";
 import type { RunScreeningApiContract } from "../run-screening-api.js";
 import { agentId } from "./admin-data.js";
 
@@ -153,3 +154,41 @@ export const screeningApi: RunScreeningApiContract = {
   cancelBatch: noWrite,
   reviewRun: noWrite,
 };
+
+/** 「运行记录」页签列出的就是这批被筛查的运行。 */
+export const screenedRunApi = {
+  listRuns: async () => ({
+    contentAccess: true,
+    items: results.map(({ runId, run, screening }) => ({
+      tenantId,
+      runId,
+      threadId: `thread_${runId}`,
+      threadTitle: run?.threadTitle ?? "",
+      userInput: run?.userInput ?? "",
+      userDisplayName: run?.userDisplayName ?? "",
+      status: "succeeded",
+      createdAt: run?.createdAt ?? batch.createdAt,
+      updatedAt: run?.createdAt ?? batch.createdAt,
+      agentDefinitionId: agentId,
+      agentRevisionId: null,
+      agentRevisionNumber: 3,
+      agentRevisionStatus: "published",
+      origin: "normal",
+      attemptCount: 1,
+      durationMs: 18_260,
+      modelCalls: 2,
+      toolCalls: 1,
+      failedToolCalls: screening.category === "tool" ? 1 : 0,
+      errorCount: 0,
+      usage: {
+        inputTokens: 4_130,
+        outputTokens: 1_960,
+        cacheReadTokens: 600,
+        generationDurationMs: 9_400,
+      },
+      screening,
+    })),
+  }),
+  getRun: noWrite,
+  readRunContent: noWrite,
+} satisfies RunExplorerApiContract;

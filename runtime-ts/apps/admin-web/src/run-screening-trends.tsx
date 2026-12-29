@@ -6,7 +6,6 @@ import type {
 import { Alert, Button, Empty, Segmented, Select, Spin } from "antd";
 import { useEffect, useState } from "react";
 import { adminErrorMessage } from "./admin-error-message.js";
-import { type AgentOption, agentOptionLabel, historyAgentOptions } from "./agent-options.js";
 import { type AdminTranslate, useAdminCopy } from "./i18n/copy.js";
 import type { RunScreeningApiContract } from "./run-screening-api.js";
 import { screeningCategoryLabel } from "./run-screening-catalog.js";
@@ -206,16 +205,18 @@ function DailyTrend({
 export function RunScreeningTrendsPanel({
   tenantId,
   api,
-  agentOptions,
+  agentDefinitionId,
+  agentName: ownerName,
 }: {
   tenantId: string;
   api: Pick<RunScreeningApiContract, "trends">;
-  agentOptions: readonly AgentOption[];
+  /** 只看这个 Agent 的各版本。 */
+  agentDefinitionId: string;
+  agentName: string;
 }) {
   const { t, locale } = useAdminCopy();
   const [filters, setFilters] = useState({
     days: 30,
-    agentDefinitionId: null as string | null,
     origin: null as NonNullable<RunScreeningTrendQuery["origin"]> | null,
     questionSetVersion: "full-context-v3" as NonNullable<
       RunScreeningTrendQuery["questionSetVersion"]
@@ -229,12 +230,12 @@ export function RunScreeningTrendsPanel({
     let active = true;
     setData(undefined);
     setError(undefined);
-    const { days, agentDefinitionId, origin, questionSetVersion } = filters;
+    const { days, origin, questionSetVersion } = filters;
     void api
       .trends(tenantId, {
         days,
         questionSetVersion,
-        ...(agentDefinitionId ? { agentDefinitionId } : {}),
+        agentDefinitionId,
         ...(origin ? { origin } : {}),
       })
       .then((result) => {
@@ -246,7 +247,7 @@ export function RunScreeningTrendsPanel({
     return () => {
       active = false;
     };
-  }, [api, filters, t, tenantId]);
+  }, [agentDefinitionId, api, filters, t, tenantId]);
 
   const versions = data?.versions ?? [];
   const selected = versions.find((item) => keyOf(item) === versionKey) ?? versions[0];
@@ -261,22 +262,6 @@ export function RunScreeningTrendsPanel({
             options={[7, 30, 90].map((value) => ({
               value,
               label: t("screeningTrendLastDays", value),
-            }))}
-          />
-          <Select<string>
-            aria-label={t("agents")}
-            placeholder={t("screeningAllAgentsScope")}
-            allowClear
-            value={filters.agentDefinitionId}
-            onChange={(agentDefinitionId) =>
-              setFilters((current) => ({
-                ...current,
-                agentDefinitionId: agentDefinitionId ?? null,
-              }))
-            }
-            options={historyAgentOptions(agentOptions).map((item) => ({
-              value: item.id,
-              label: agentOptionLabel(item, t),
             }))}
           />
           <Select<"normal" | "api">
@@ -342,10 +327,7 @@ export function RunScreeningTrendsPanel({
               <tbody>
                 {versions.map((version) => {
                   const { counts } = version;
-                  const name =
-                    version.agentName ||
-                    agentOptions.find((agent) => agent.id === version.agentDefinitionId)?.name ||
-                    t("agentNameUnavailable");
+                  const name = version.agentName || ownerName;
                   const revision = version.revision
                     ? t("screeningTrendRevision", version.revision)
                     : t("screeningTrendUnknownRevision");

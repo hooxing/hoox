@@ -7,11 +7,11 @@ import {
   ExportOutlined,
   GlobalOutlined,
   IdcardOutlined,
-  LineChartOutlined,
   LogoutOutlined,
   MenuFoldOutlined,
   MenuUnfoldOutlined,
   RobotOutlined,
+  SafetyCertificateOutlined,
   SettingOutlined,
   ShareAltOutlined,
   StopOutlined,
@@ -63,6 +63,8 @@ import {
   useAdminTheme,
 } from "./admin-theme.js";
 import { AgentBreadcrumbTarget, AgentDefinitionsPage } from "./agent-definitions.js";
+import { AgentRunsTab, useRunsBack } from "./agent-runs-tab.js";
+import { agentPath, agentRunPath, runBackLabel, writeRunsView } from "./agent-runs-view.js";
 import { AgentWorkspaceShellContext, type LeaveGuardFn } from "./agent-workspace-shell.js";
 import type { AgentOnboardingApi } from "./agent-next-step.js";
 import {
@@ -114,11 +116,10 @@ import { IntegrationWebhooksPage } from "./integration-webhooks.js";
 import { buildPinnedModelCatalog } from "./model-config-helpers.js";
 import { PlatformBuildInfo } from "./platform-build-info.js";
 import { PlaygroundPage } from "./playground.js";
-import { RunExplorerList } from "./run-explorer.js";
 import { RunExplorerApi, type RunExplorerApiContract } from "./run-explorer-api.js";
-import { writeRunFilterParams } from "./run-explorer-url.js";
 import { defaultRunScreeningApi, type RunScreeningApiContract } from "./run-screening-api.js";
-import { RunScreeningDetailPage, RunScreeningListPage } from "./run-screening-pages.js";
+import { RunScreeningDetailPage } from "./run-screening-pages.js";
+import { RunScreeningSettingsPage } from "./run-screening-settings-page.js";
 import { RunTrace } from "./run-trace.js";
 import { RuntimeConfigTransfer } from "./runtime-config-transfer.js";
 import { SandboxConfigurationPanel } from "./sandbox-configuration-panel.js";
@@ -1175,6 +1176,7 @@ const PLATFORM_MENU_KEYS = new Set([
   "/external-tools",
   "/settings",
   "/operations",
+  "/run-screening",
   "/access-tokens",
 ]);
 
@@ -1214,7 +1216,6 @@ function buildAdminNavigation(
       icon: <ShareAltOutlined aria-hidden="true" />,
       label: t("apiAccessTitle"),
     },
-    { key: "/runs", icon: <LineChartOutlined aria-hidden="true" />, label: t("navRuns") },
     {
       key: PLATFORM_SUBMENU_KEY,
       icon: <SettingOutlined aria-hidden="true" />,
@@ -1237,6 +1238,11 @@ function buildAdminNavigation(
           label: t("navOperations"),
         },
         {
+          key: "/run-screening",
+          icon: <SafetyCertificateOutlined aria-hidden="true" />,
+          label: t("screeningNavSettings"),
+        },
+        {
           key: "/access-tokens",
           icon: <IdcardOutlined aria-hidden="true" />,
           label: t("navAdminCredentials"),
@@ -1255,7 +1261,8 @@ const pageTitles = (t: AdminTranslate = zh): Readonly<Record<string, string>> =>
   "/playground": "Playground",
   "/evaluations": t("evaluations"),
   "/agent-definitions": t("agents"),
-  "/runs": t("navRuns"),
+  "/runs": t("runsTab"),
+  "/run-screening": t("screeningSettingsTitle"),
   "/access-tokens": t("adminAccessTokens"),
   "/models": t("navModels"),
   "/memory": t("navMemory"),
@@ -1272,7 +1279,7 @@ function pageKey(pathname: string): string {
 
 function menuKey(pathname: string, controlAccess: boolean): string {
   const page = pageKey(pathname);
-  if (page === "/playground") return "/agent-definitions";
+  if (page === "/playground" || page === "/runs") return "/agent-definitions";
   if (page === "/memory" || page === "/sandboxes" || page === "/runtime-config") return "/settings";
   if (page === "/web-tools" || (page === "/skills" && controlAccess)) return "/external-tools";
   return page;
@@ -1322,8 +1329,7 @@ function AdminSectionNav({
           key={path}
           to={{ pathname: path, search: search === "?setup=1" ? search : "" }}
           end={
-            path !== "/evaluations/screening" &&
-            (path !== "/external-tools" || links.some(([href]) => href === "/external-tools/http"))
+            path !== "/external-tools" || links.some(([href]) => href === "/external-tools/http")
           }
         >
           {title}
@@ -1463,7 +1469,7 @@ function EvaluationSuiteDetailRoute({
       onOpenAgent={(id) => openAgent(id, { suiteId })}
       onCompare={(id, compare) => openAgent(id, { suiteId, compare })}
       onOpenRun={(tenantId, runId) =>
-        navigate(`/runs/${encodeURIComponent(tenantId)}/${encodeURIComponent(runId)}`)
+        navigate(runPath(tenantId, runId), { state: { runBack: t("runsBackToCase") } })
       }
       onTabChange={(next) =>
         navigate(suitePath(suiteId, next === "records" ? "/records" : ""), { replace: true })
@@ -1512,34 +1518,11 @@ function EvaluationLaunchRoute({
   );
 }
 
-function RunScreeningListRoute({
-  screeningApi,
-  agentApi,
-  tenantApi,
-}: {
-  readonly screeningApi: RunScreeningApiContract;
-  readonly agentApi: AgentDefinitionApiContract;
-  readonly tenantApi?: Pick<IntegrationApi, "listTenants"> | undefined;
-}) {
-  const navigate = useNavigate();
-  return (
-    <RunScreeningListPage
-      screeningApi={screeningApi}
-      agentApi={agentApi}
-      {...(tenantApi === undefined ? {} : { tenantApi })}
-      onOpenBatch={(tenantId, batchId) =>
-        navigate(
-          `/evaluations/screening/${encodeURIComponent(tenantId)}/${encodeURIComponent(batchId)}`,
-        )
-      }
-      onOpenGroup={(groupId) =>
-        navigate(`/evaluations/screening/groups/${encodeURIComponent(groupId)}`)
-      }
-    />
-  );
-}
+const runPath = (tenantId: string, runId: string) =>
+  `/runs/${encodeURIComponent(tenantId)}/${encodeURIComponent(runId)}`;
 
-function RunScreeningDetailRoute({
+/** 旧筛查批次网址：批次限定了 Agent 时转到该 Agent 的运行记录，否则原地显示。 */
+function LegacyScreeningBatchRoute({
   screeningApi,
   runApi,
   agentApi,
@@ -1554,15 +1537,45 @@ function RunScreeningDetailRoute({
   readonly tenantApi?: Pick<IntegrationApi, "listTenants"> | undefined;
   readonly canPublishSkills: boolean;
 }) {
+  const { t } = useAdminCopy();
   const navigate = useNavigate();
   const { tenantId, batchId, groupId } = useParams();
-  const target =
-    groupId !== undefined
-      ? { groupId }
-      : tenantId !== undefined && batchId !== undefined
-        ? { tenantId, batchId }
-        : undefined;
-  if (target === undefined) return <Navigate to="/evaluations/screening" replace />;
+  const target = useMemo(
+    () =>
+      groupId !== undefined
+        ? { groupId }
+        : tenantId !== undefined && batchId !== undefined
+          ? { tenantId, batchId }
+          : undefined,
+    [batchId, groupId, tenantId],
+  );
+  const [owner, setOwner] = useState<{ readonly id: string | undefined }>();
+  useEffect(() => {
+    if (!target) return;
+    let active = true;
+    void (
+      target.groupId !== undefined
+        ? screeningApi.getGroup(target.groupId)
+        : screeningApi.getBatch(target.tenantId, target.batchId)
+    )
+      .then((batch) => {
+        if (active) setOwner({ id: batch.scope.agentDefinitionIds?.[0] });
+      })
+      // 读不到时原地显示，由详情页说明原因。
+      .catch(() => {
+        if (active) setOwner({ id: undefined });
+      });
+    return () => {
+      active = false;
+    };
+  }, [screeningApi, target]);
+
+  if (target === undefined) return <Navigate to="/agent-definitions" replace />;
+  if (!owner) return <Spin aria-label={t("loading")} />;
+  if (owner.id) {
+    const search = writeRunsView(new URLSearchParams(), { screening: true, batch: target });
+    return <Navigate to={`${agentPath(owner.id)}?${search}`} replace />;
+  }
   return (
     <RunScreeningDetailPage
       key={groupId ?? `${tenantId}/${batchId}`}
@@ -1573,11 +1586,12 @@ function RunScreeningDetailRoute({
       agentApi={agentApi}
       evaluationApi={evaluationApi}
       {...(tenantApi === undefined ? {} : { tenantApi })}
-      onBack={() => navigate("/evaluations/screening")}
+      parent={{ label: t("backToAgentList"), onBack: () => navigate("/agent-definitions") }}
       onOpenRun={(tid, rid) =>
-        navigate(`/runs/${encodeURIComponent(tid)}/${encodeURIComponent(rid)}`)
+        navigate(runPath(tid, rid), { state: { runBack: t("runsBackToScreening") } })
       }
-      onOpenAgent={(defId) => navigate(`/agent-definitions/${encodeURIComponent(defId)}`)}
+      onOpenAgent={(defId) => navigate(agentPath(defId))}
+      onOpenSettings={() => navigate("/run-screening")}
       onOpenSuite={(id) => navigate(`/evaluations/${encodeURIComponent(id)}/cases`)}
       onOpenSandboxes={() => navigate("/sandboxes")}
       {...(canPublishSkills ? { onOpenSkills: () => navigate("/skills") } : {})}
@@ -1585,65 +1599,22 @@ function RunScreeningDetailRoute({
   );
 }
 
-function RunExplorerListRoute({
-  api,
-  agentApi,
-  screeningApi,
-  evaluationApi,
-  tenantApi,
-  canPublishSkills,
-}: {
-  readonly api: RunExplorerApiContract;
-  readonly agentApi: AgentDefinitionApiContract;
-  readonly screeningApi: RunScreeningApiContract;
-  readonly evaluationApi: EvaluationRedesignApiContract;
-  readonly tenantApi?: Pick<IntegrationApi, "listTenants"> | undefined;
-  readonly canPublishSkills: boolean;
-}) {
-  const navigate = useNavigate();
+/** 旧运行记录列表网址：带 Agent 时转到它的运行记录，保留其余筛选。 */
+function LegacyRunsRoute() {
   const { search } = useLocation();
-  const [, setSearchParams] = useSearchParams();
-  const writtenSearch = useRef(search);
-  const [visit, setVisit] = useState(0);
-  // 网址被别处改动（例如点侧栏回到无条件的列表）时重建页面，让表单与网址一致。
-  useEffect(() => {
-    if (search === writtenSearch.current) return;
-    writtenSearch.current = search;
-    setVisit((current) => current + 1);
-  }, [search]);
-  return (
-    <RunExplorerList
-      key={visit}
-      initialSearch={search}
-      onFiltersApplied={(filters, range) => {
-        const next = writeRunFilterParams(search, filters, range);
-        writtenSearch.current = next;
-        setSearchParams(new URLSearchParams(next), { replace: true });
-      }}
-      api={api}
-      agentApi={agentApi}
-      screeningApi={screeningApi}
-      evaluationApi={evaluationApi}
-      {...(tenantApi === undefined ? {} : { tenantApi })}
-      onOpen={(run) =>
-        // 详情网址带着列表条件，返回时原样带回。
-        navigate(
-          `/runs/${encodeURIComponent(run.tenantId)}/${encodeURIComponent(run.runId)}${search}`,
-        )
-      }
-      onOpenScreening={() => navigate("/evaluations/screening")}
-      onOpenGroup={(groupId) =>
-        navigate(`/evaluations/screening/groups/${encodeURIComponent(groupId)}`)
-      }
-      onOpenAgent={(defId) => navigate(`/agent-definitions/${encodeURIComponent(defId)}`)}
-      onOpenSuite={(id) => navigate(`/evaluations/${encodeURIComponent(id)}/cases`)}
-      onOpenSandboxes={() => navigate("/sandboxes")}
-      {...(canPublishSkills ? { onOpenSkills: () => navigate("/skills") } : {})}
-    />
-  );
+  const params = new URLSearchParams(search);
+  const definitionId = params.get("agentDefinitionId");
+  if (!definitionId) return <Navigate replace to="/agent-definitions" />;
+  params.delete("agentDefinitionId");
+  params.set("tab", "runs");
+  return <Navigate replace to={`${agentPath(definitionId)}?${params}`} />;
 }
 
-function RunExplorerDetailRoute({
+/**
+ * 只知道运行、不知道 Agent 的入口都走这里：读到所属 Agent 就转过去，
+ * 没有所属 Agent 的运行原地显示详情。
+ */
+function RunOwnerRoute({
   api,
   agentApi,
   screeningApi,
@@ -1660,30 +1631,50 @@ function RunExplorerDetailRoute({
   const { t } = useAdminCopy();
   const { search, state } = useLocation();
   const { tenantId, runId } = useParams();
-  const fromCase = (state as { fromCase?: boolean } | null)?.fromCase === true;
-  if (tenantId === undefined || runId === undefined) return <Navigate to="/runs" replace />;
+  const [owner, setOwner] = useState<{ readonly key: string; readonly id: string | undefined }>();
+  const key = `${tenantId}/${runId}`;
+  useEffect(() => {
+    if (tenantId === undefined || runId === undefined) return;
+    let active = true;
+    const settle = (id: string | undefined) => {
+      if (active) setOwner({ key: `${tenantId}/${runId}`, id });
+    };
+    void api
+      .getRun(tenantId, runId)
+      .then((detail) => settle(detail.run.agentDefinitionId ?? undefined))
+      // 读不到时原地显示，由详情页说明原因。
+      .catch(() => settle(undefined));
+    return () => {
+      active = false;
+    };
+  }, [api, runId, tenantId]);
+
+  if (tenantId === undefined || runId === undefined) {
+    return <Navigate to="/agent-definitions" replace />;
+  }
+  if (owner?.key !== key) return <Spin aria-label={t("loading")} />;
+  if (owner.id) {
+    return (
+      <Navigate
+        replace
+        to={agentRunPath(owner.id, tenantId, runId, new URLSearchParams(search))}
+        state={state}
+      />
+    );
+  }
+  const backLabel = runBackLabel(state);
   return (
     <RunTrace
-      key={`${tenantId}/${runId}`}
+      key={key}
       api={api}
       agentApi={agentApi}
       screeningApi={screeningApi}
       evaluationApi={evaluationApi}
       tenantId={tenantId}
       runId={runId}
-      onBack={() => (fromCase ? navigate(-1) : navigate(`/runs${search}`))}
-      {...(fromCase ? { backLabel: t("evrBackToRun") } : {})}
-      onOpenAgent={(definitionId, revisionId) => {
-        const query = new URLSearchParams();
-        if (revisionId) {
-          query.set("tab", "versions");
-          query.set("revisionId", revisionId);
-        }
-        const suffix = query.toString();
-        navigate(
-          `/agent-definitions/${encodeURIComponent(definitionId)}${suffix ? `?${suffix}` : ""}`,
-        );
-      }}
+      onBack={() => (backLabel ? navigate(-1) : navigate("/agent-definitions"))}
+      backLabel={backLabel ?? t("backToAgentList")}
+      onOpenAgent={(definitionId) => navigate(agentPath(definitionId))}
       onOpenSuite={(id) => navigate(`/evaluations/${encodeURIComponent(id)}/cases`)}
       onOpenSandboxes={() => navigate("/sandboxes")}
       {...(canPublishSkills ? { onOpenSkills: () => navigate("/skills") } : {})}
@@ -1758,7 +1749,16 @@ function AgentDefinitionsRoute({
   canPublishSkills,
   userAppSettings,
   onUpdateUserApp,
+  runs,
 }: {
+  /** 「运行记录」页签用的接口；只有详情页需要。 */
+  readonly runs?:
+    | {
+        readonly api: RunExplorerApiContract;
+        readonly screeningApi: RunScreeningApiContract;
+        readonly tenantApi?: Pick<IntegrationApi, "listTenants"> | undefined;
+      }
+    | undefined;
   readonly api: AgentDefinitionApiContract;
   readonly playgroundRunApi?: RunExplorerApiContract | undefined;
   readonly kind: "list" | "create" | "detail";
@@ -1776,6 +1776,8 @@ function AgentDefinitionsRoute({
   const location = useLocation();
   const { definitionId } = useParams();
   const [searchParams, setSearchParams] = useSearchParams();
+  const runsBack = useRunsBack();
+  const { t } = useAdminCopy();
   const base = "/agent-definitions";
   if (kind === "detail" && definitionId === undefined) return <Navigate to={base} replace />;
   const rawTab = searchParams.get("tab");
@@ -1783,6 +1785,7 @@ function AgentDefinitionsRoute({
     rawTab === "overview" ||
     rawTab === "config" ||
     rawTab === "verify" ||
+    rawTab === "runs" ||
     rawTab === "delivery" ||
     rawTab === "tools" ||
     rawTab === "versions" ||
@@ -1874,6 +1877,32 @@ function AgentDefinitionsRoute({
       }
       evaluationRedesignApi={evaluationRedesignApi}
       evaluationNav={evaluationNav}
+      runsNav={
+        runs === undefined || definitionId === undefined
+          ? undefined
+          : {
+              back: runsBack,
+              render: (agent) => (
+                <AgentRunsTab
+                  key={definitionId}
+                  api={runs.api}
+                  screeningApi={runs.screeningApi}
+                  tenantApi={runs.tenantApi}
+                  agentApi={api}
+                  evaluationApi={evaluationRedesignApi}
+                  definitionId={definitionId}
+                  canPublishSkills={canPublishSkills === true}
+                  {...agent}
+                />
+              ),
+            }
+      }
+      onTabChange={(tab) => {
+        if (kind !== "detail") return;
+        const next = new URLSearchParams(searchParams);
+        next.set("tab", tab);
+        setSearchParams(next, { replace: true, state: location.state });
+      }}
       loadPlatformDefaults={loadPlatformDefaults}
       loadPinnedModelCatalog={loadPinnedModelCatalog}
       loadWebToolsConfiguration={loadWebToolsConfiguration}
@@ -1905,12 +1934,24 @@ function AgentDefinitionsRoute({
       playgroundRunApi={playgroundRunApi}
       onOpenApiKeys={() => navigate("/integrations")}
       onOpenSuite={(suiteId) => navigate(suitePath(suiteId))}
-      onOpenRun={(tenantId, runId) =>
-        navigate(`/runs/${encodeURIComponent(tenantId)}/${encodeURIComponent(runId)}`, {
-          // 从某一题进运行详情时，详情页返回到这道题。
-          state: { fromCase: initialTab === "verify" && evaluationView.caseId !== undefined },
-        })
-      }
+      onOpenRun={(tenantId, runId) => {
+        const runBack = t(
+          evaluationView.caseId !== undefined && initialTab === "verify"
+            ? "evrBackToRun"
+            : initialTab === "verify"
+              ? "runsBackToEvaluation"
+              : "runsBackToConversation",
+        );
+        // 对比页里的运行可能属于别的 Agent；其余都是本 Agent 的，直接打开才不丢试跑对话。
+        const own =
+          definitionId !== undefined && !(initialTab === "verify" && evaluationView.compare);
+        navigate(
+          own
+            ? agentRunPath(definitionId, tenantId, runId, searchParams)
+            : runPath(tenantId, runId),
+          { state: { runBack } },
+        );
+      }}
     />
   );
 }
@@ -2035,6 +2076,18 @@ function AdminPlatform({
       currentLocation.search === nextLocation.search
     ) {
       return false;
+    }
+    // Agent 页内换页签、打开运行时页面不卸载，草稿还在；换查看的版本才需要确认。
+    if (
+      currentLocation.pathname === nextLocation.pathname &&
+      /^\/agent-definitions\/[^/]+$/.test(currentLocation.pathname)
+    ) {
+      const revision = new URLSearchParams(nextLocation.search).get("revisionId");
+      if (
+        revision === null ||
+        revision === new URLSearchParams(currentLocation.search).get("revisionId")
+      )
+        return false;
     }
     return leaveGuardRef.current !== null;
   });
@@ -2495,119 +2548,27 @@ function AdminPlatform({
                           canPublishSkills={publicationAccess}
                           userAppSettings={userAppSettings}
                           onUpdateUserApp={updateUserApp}
+                          runs={{ api: runApi, screeningApi: runScreeningApi, tenantApi }}
                         />
                       }
                     />
                     <Route
+                      path="/evaluations"
                       element={
-                        <AdminSectionLayout
-                          label={t("navEvaluationsTop")}
-                          links={[
-                            ["/evaluations", t("navEvaluationSets")],
-                            ["/evaluations/screening", t("navRunScreening")],
-                          ]}
-                        />
+                        <EvaluationSuitesListRoute api={evaluationRedesignApi} agents={agentApi} />
                       }
-                    >
-                      <Route
-                        path="/evaluations"
-                        element={
-                          <EvaluationSuitesListRoute
-                            api={evaluationRedesignApi}
-                            agents={agentApi}
-                          />
-                        }
-                      />
-                      <Route
-                        path="/evaluations/screening"
-                        element={
-                          <RunScreeningListRoute
-                            screeningApi={runScreeningApi}
-                            agentApi={agentApi}
-                            tenantApi={tenantApi}
-                          />
-                        }
-                      />
-                      <Route
-                        path="/evaluations/screening/groups/:groupId"
-                        element={
-                          <RunScreeningDetailRoute
-                            screeningApi={runScreeningApi}
-                            runApi={runApi}
-                            agentApi={agentApi}
-                            evaluationApi={evaluationRedesignApi}
-                            tenantApi={tenantApi}
-                            canPublishSkills={publicationAccess}
-                          />
-                        }
-                      />
-                      <Route
-                        path="/evaluations/screening/:tenantId/:batchId"
-                        element={
-                          <RunScreeningDetailRoute
-                            screeningApi={runScreeningApi}
-                            runApi={runApi}
-                            agentApi={agentApi}
-                            evaluationApi={evaluationRedesignApi}
-                            tenantApi={tenantApi}
-                            canPublishSkills={publicationAccess}
-                          />
-                        }
-                      />
-                      <Route
-                        path="/evaluations/launch"
-                        element={
-                          <EvaluationLaunchRoute api={evaluationRedesignApi} agents={agentApi} />
-                        }
-                      />
-                      <Route
-                        path="/evaluations/:suiteId"
-                        element={
-                          <EvaluationSuiteDetailRoute
-                            api={evaluationRedesignApi}
-                            agents={agentApi}
-                            tab="cases"
-                          />
-                        }
-                      />
-                      <Route
-                        path="/evaluations/:suiteId/cases"
-                        element={
-                          <EvaluationSuiteDetailRoute
-                            api={evaluationRedesignApi}
-                            agents={agentApi}
-                            tab="cases"
-                          />
-                        }
-                      />
-                      <Route
-                        path="/evaluations/:suiteId/records"
-                        element={
-                          <EvaluationSuiteDetailRoute
-                            api={evaluationRedesignApi}
-                            agents={agentApi}
-                            tab="records"
-                          />
-                        }
-                      />
-                      <Route
-                        path="/evaluations/:suiteId/launch"
-                        element={
-                          <EvaluationLaunchRoute api={evaluationRedesignApi} agents={agentApi} />
-                        }
-                      />
-                    </Route>
-                    <Route
-                      path="/playground"
-                      element={<PlaygroundPage agentApi={agentApi} runApi={runApi} />}
                     />
                     <Route
-                      path="/runs"
+                      path="/evaluations/screening"
+                      element={<Navigate replace to="/agent-definitions" />}
+                    />
+                    <Route
+                      path="/evaluations/screening/groups/:groupId"
                       element={
-                        <RunExplorerListRoute
-                          api={runApi}
-                          agentApi={agentApi}
+                        <LegacyScreeningBatchRoute
                           screeningApi={runScreeningApi}
+                          runApi={runApi}
+                          agentApi={agentApi}
                           evaluationApi={evaluationRedesignApi}
                           tenantApi={tenantApi}
                           canPublishSkills={publicationAccess}
@@ -2615,15 +2576,81 @@ function AdminPlatform({
                       }
                     />
                     <Route
+                      path="/evaluations/screening/:tenantId/:batchId"
+                      element={
+                        <LegacyScreeningBatchRoute
+                          screeningApi={runScreeningApi}
+                          runApi={runApi}
+                          agentApi={agentApi}
+                          evaluationApi={evaluationRedesignApi}
+                          tenantApi={tenantApi}
+                          canPublishSkills={publicationAccess}
+                        />
+                      }
+                    />
+                    <Route
+                      path="/evaluations/launch"
+                      element={
+                        <EvaluationLaunchRoute api={evaluationRedesignApi} agents={agentApi} />
+                      }
+                    />
+                    <Route
+                      path="/evaluations/:suiteId"
+                      element={
+                        <EvaluationSuiteDetailRoute
+                          api={evaluationRedesignApi}
+                          agents={agentApi}
+                          tab="cases"
+                        />
+                      }
+                    />
+                    <Route
+                      path="/evaluations/:suiteId/cases"
+                      element={
+                        <EvaluationSuiteDetailRoute
+                          api={evaluationRedesignApi}
+                          agents={agentApi}
+                          tab="cases"
+                        />
+                      }
+                    />
+                    <Route
+                      path="/evaluations/:suiteId/records"
+                      element={
+                        <EvaluationSuiteDetailRoute
+                          api={evaluationRedesignApi}
+                          agents={agentApi}
+                          tab="records"
+                        />
+                      }
+                    />
+                    <Route
+                      path="/evaluations/:suiteId/launch"
+                      element={
+                        <EvaluationLaunchRoute api={evaluationRedesignApi} agents={agentApi} />
+                      }
+                    />
+                    <Route
+                      path="/playground"
+                      element={<PlaygroundPage agentApi={agentApi} runApi={runApi} />}
+                    />
+                    <Route path="/runs" element={<LegacyRunsRoute />} />
+                    <Route
                       path="/runs/:tenantId/:runId"
                       element={
-                        <RunExplorerDetailRoute
+                        <RunOwnerRoute
                           api={runApi}
                           agentApi={agentApi}
                           screeningApi={runScreeningApi}
                           evaluationApi={evaluationRedesignApi}
                           canPublishSkills={publicationAccess}
                         />
+                      }
+                    />
+                    <Route
+                      path="/run-screening"
+                      element={
+                        <RunScreeningSettingsPage api={runScreeningApi} agentApi={agentApi} />
                       }
                     />
                     <Route

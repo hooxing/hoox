@@ -744,8 +744,8 @@ const mainPages = [
   ["evaluations/suite_locale/cases", "Evaluations"],
   ["evaluations/suite_locale/launch", "Evaluations"],
   ["playground", "Playground"],
-  ["runs", "Runs"],
-  ["runs/tenant_locale/run_locale", "Runs"],
+  ["agent-definitions/agent_locale?tab=runs", "Agents"],
+  ["agent-definitions/agent_locale?tab=runs&trace=run_locale&traceSpace=tenant_locale", "Agents"],
   ["user-app", "User app"],
   ["user-app?tab=auth", "User app"],
   ["user-app?tab=features", "User app"],
@@ -807,7 +807,7 @@ test("main pages fit 1280px and 1470px with long tool names", async ({ page }) =
     ["evaluations/suite_locale/cases", ".eval-redesign-table tbody tr"],
     ["agent-definitions", ".agent-card"],
     ["evaluations", ".eval-redesign-table tbody tr"],
-    ["runs", ".run-table tbody tr"],
+    ["agent-definitions/agent_locale?tab=runs", ".runs-table tbody tr"],
     ["access-tokens", ".ant-table-row"],
   ] as const;
   for (const width of [1280, 1470]) {
@@ -1522,7 +1522,7 @@ test.describe("Admin trim batch 4", () => {
         await expect(page).toHaveURL(/\/admin\/agent-definitions$/u);
         await expect(page.locator("html")).toHaveAttribute("lang", locale);
         await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
-        await expect(sidebar.locator(":scope > .ant-menu-item")).toHaveCount(5);
+        await expect(sidebar.locator(":scope > .ant-menu-item")).toHaveCount(4);
         await expect(platform).toHaveAttribute("aria-expanded", "false");
         await expect(card.getByRole("heading")).toHaveText(
           zh ? "先配置一个模型，才能新建 Agent" : "Add a model before creating your first agent",
@@ -1583,7 +1583,7 @@ test.describe("Admin trim batch 4", () => {
         await expect(page.locator(".agent-card", { hasText: name })).toBeVisible();
         await expect(card).toHaveCount(0);
         await platform.click();
-        await expect(sidebar.locator(".ant-menu-sub > .ant-menu-item")).toHaveCount(5);
+        await expect(sidebar.locator(".ant-menu-sub > .ant-menu-item")).toHaveCount(6);
         const operations = sidebar.getByRole("menuitem", {
           name: zh ? "运营" : "Operations",
           exact: true,
@@ -1799,6 +1799,7 @@ test.describe("Admin trim batch 3", () => {
       const configuration = zh ? "配置" : "Configuration";
       const verify = zh ? "评测" : "Evaluations";
       const delivery = zh ? "发布与交付" : "Publish & deliver";
+      const runs = zh ? "运行记录" : "Runs";
       const shot = (name: string) =>
         capture(page, info, `trim-b3-${theme}-${name}`, false, language);
 
@@ -1807,7 +1808,7 @@ test.describe("Admin trim batch 3", () => {
       await expect(header).toContainText(name);
       await expect(header).not.toContainText(agent.id);
       await expect(header).not.toContainText("Reviews incidents and prepares updates");
-      await expect(page.getByRole("tab")).toHaveText([configuration, verify, delivery]);
+      await expect(page.getByRole("tab")).toHaveText([configuration, verify, runs, delivery]);
       await expect(page.locator(".agent-adv-card")).not.toHaveAttribute("open", "");
       await shot("configuration");
       await header.getByRole("button", { name: zh ? "更多操作" : "More actions" }).click();
@@ -2161,7 +2162,7 @@ test.describe("Admin language", () => {
             await expect(
               page.getByRole("textbox", { name: `Test case name ${caseName}` }),
             ).toHaveValue(caseName);
-          if (route === "runs/tenant_locale/run_locale") {
+          if (route.includes("trace=run_locale")) {
             await expect(page.getByText("模型服务不可用，内部诊断。", { exact: true })).toHaveCount(
               0,
             );

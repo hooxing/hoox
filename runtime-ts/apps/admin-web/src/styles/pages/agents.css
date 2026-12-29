@@ -3326,7 +3326,8 @@ html[lang="en"] .agent-cap-label {
   gap: 8px;
 }
 
-.agent-drawer-stack > div > .agent-drawer-opt + .agent-drawer-opt,
+/* 并排的两张卡片靠网格间距分开，不加上边距，否则右边那张会低一截。 */
+.agent-drawer-stack > div:not(.agent-drawer-seg) > .agent-drawer-opt + .agent-drawer-opt,
 .agent-drawer-stack > div > .agent-drawer-heading + .agent-drawer-opt,
 .agent-drawer-stack > div > .agent-drawer-banner + .agent-drawer-opt {
   margin-top: 8px;

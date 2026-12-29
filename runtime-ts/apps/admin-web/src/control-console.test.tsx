@@ -1420,7 +1420,11 @@ describe("统一平台管理导航", () => {
         cost: 0,
       },
     ];
-    vi.mocked(api.agentMetrics).mockResolvedValue(metricRows);
+    // 第二行没有所属 Agent，不给运行记录链接。
+    vi.mocked(api.agentMetrics).mockResolvedValue([
+      ...metricRows,
+      ...metricRows.map((row) => ({ ...row, agentDefinitionId: null, origin: "playground" })),
+    ]);
     act(() => metricForm.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
     await settle();
     expect(metricForm.closest(".platform-agent-metrics")?.textContent).toContain("6 分 37 秒");
@@ -1483,10 +1487,15 @@ describe("统一平台管理导航", () => {
     ).toContain("第 3 版 · 增加预报");
     expect(container.querySelector(".metric-row-details")?.textContent).toContain("林晓的个人空间");
     const runBrowserLink = container.querySelector<HTMLAnchorElement>(
-      '.platform-agent-metrics a[href*="/runs?"]',
+      '.platform-agent-metrics a[href*="/agent-definitions/"]',
     );
     if (runBrowserLink === null) throw new Error("指标下钻链接缺失");
+    expect(container.querySelectorAll(".metric-row-toggle")).toHaveLength(2);
+    expect(
+      container.querySelectorAll('.platform-agent-metrics a[href*="/agent-definitions/"]'),
+    ).toHaveLength(1);
     const runBrowserQuery = new URLSearchParams(runBrowserLink.search);
+    expect(runBrowserQuery.get("tab")).toBe("runs");
     expect(runBrowserQuery.get("createdFrom")).toBe(new Date("2026-11-19T00:30").toISOString());
     expect(runBrowserQuery.get("createdTo")).toBe("2026-11-19T00:59:59.999Z");
     const appliedCallCount = vi.mocked(api.agentMetrics).mock.calls.length;

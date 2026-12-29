@@ -6,13 +6,16 @@ import type {
   RunScreeningResultPage,
   RunScreeningSettings,
 } from "@hoox/protocol";
+import { DownOutlined, RightOutlined, SafetyCertificateOutlined } from "@ant-design/icons";
 import { Alert, Button, Empty, Input, Segmented, Select, Space, Spin } from "antd";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { Fragment, type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
 import { AddRunsToSuiteModal, type SuiteRun } from "./add-runs-to-suite-modal.js";
 import { adminErrorMessage } from "./admin-error-message.js";
 import { type AgentOption, toAgentOption } from "./agent-options.js";
+import { formatRelativeAgentTime, VersionBadge, versionKindFor } from "./agent-ui.js";
 import type { AgentDefinitionApiContract } from "./control-api.js";
 import type { EvaluationRedesignApiContract } from "./evaluation-redesign-api.js";
+import type { AgentRevisionSummaryItem } from "./evaluation-revision-labels.js";
 import { type AdminTranslate, localeOf, useAdminCopy, zh } from "./i18n/copy.js";
 import {
   type IntegrationApi,
@@ -22,6 +25,7 @@ import {
 import type { RunExplorerApiContract } from "./run-explorer-api.js";
 import type { RunScreeningApiContract } from "./run-screening-api.js";
 import {
+  formatScreeningConfidence,
   formatScreeningCostUsd,
   formatScreeningTokens,
   isIssueCategory,
@@ -34,7 +38,6 @@ import {
 } from "./run-screening-catalog.js";
 import { RunScreeningEvidenceDrawer } from "./run-screening-evidence-drawer.js";
 import { RunScreeningLaunchDrawer } from "./run-screening-launch-drawer.js";
-import { RunScreeningSettingsDrawer } from "./run-screening-settings-drawer.js";
 import { RunScreeningTrendsPanel } from "./run-screening-trends.js";
 import { runUserName, workspaceOptions, workspacePopupClassNames } from "./workspace-label.js";
 import { WorkspacePageHead } from "./workspace-page-head.js";
@@ -116,85 +119,273 @@ function describeSpaces(
   );
 }
 
+/** 批次的条数按整批算；范围不止当前 Agent 时要写明。 */
+export function isWholeBatch(batch: ScreeningSummary, definitionId: string): boolean {
+  const ids = batch.scope.agentDefinitionIds;
+  return !(ids?.length === 1 && ids[0] === definitionId);
+}
+
+const isActiveBatch = (batch: ScreeningSummary) =>
+  batch.status === "queued" || batch.status === "running";
+
+interface BatchRow {
+  readonly batch: ScreeningSummary;
+  readonly spaces: string;
+}
+
+/** 展开一行看本批次检出的问题运行。 */
+function BatchIssueRuns({
+  batch,
+  screeningApi,
+  definitionId,
+  agentNameById,
+  revisions,
+  onlineRevisionId,
+  onOpenRun,
+  onAddToSuite,
+}: {
+  readonly batch: ScreeningSummary;
+  readonly screeningApi: RunScreeningApiContract;
+  readonly definitionId: string;
+  readonly agentNameById: ReadonlyMap<string, string>;
+  readonly revisions: readonly AgentRevisionSummaryItem[];
+  readonly onlineRevisionId: string | undefined;
+  readonly onOpenRun: OpenScreenedRun;
+  readonly onAddToSuite: (run: SuiteRun) => void;
+}) {
+  const { t } = useAdminCopy();
+  const [page, setPage] = useState<{
+    readonly items: readonly BatchResultItem[];
+    readonly more: boolean;
+  }>();
+  const [error, setError] = useState<string>();
+  const tenantId = "tenantId" in batch ? batch.tenantId : undefined;
+  const { id, processed } = batch;
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: processed 变化表示有新结果。
+  useEffect(() => {
+    let active = true;
+    const load = async () => {
+      if (tenantId === undefined) {
+        const next = await screeningApi.listGroupResults(id, { limit: 100 });
+        return { items: next.items, more: next.nextCursor !== undefined };
+      }
+      const next = await screeningApi.listResults(tenantId, id, { limit: 100 });
+      return {
+        items: next.items.map((item) => ({ ...item, tenantId })),
+        more: next.nextCursor !== undefined,
+      };
+    };
+    void load()
+      .then((next) => {
+        if (!active) return;
+        setPage(next);
+        setError(undefined);
+      })
+      .catch((caught) => {
+        if (active) setError(adminErrorMessage(caught, t));
+      });
+    return () => {
+      active = false;
+    };
+  }, [id, processed, screeningApi, t, tenantId]);
+
+  if (error) return <Alert type="error" showIcon title={error} />;
+  if (!page) return <Spin aria-label={t("loadingEllipsis2")} />;
+  const issues = page.items.filter((item) => isIssueCategory(item.screening.category));
+  return (
+    <>
+      <p className="screening-issues-title">{t("screeningIssueRuns", issues.length)}</p>
+      {page.more && <p className="screening-form-hint">{t("screeningIssueRunsPartial")}</p>}
+      <ul className="screening-issues">
+        {issues.map((item) => {
+          const question = item.run?.userInput || item.run?.threadTitle || t("screeningUnnamedRun");
+          const owner = item.run?.agentDefinitionId ?? undefined;
+          const revision = revisions.find((entry) => entry.id === item.run?.agentRevisionId);
+          const confidence = formatScreeningConfidence(item.screening);
+          const reason = screeningReasonTextLocalized(item.screening, t);
+          const category = item.screening.category;
+          return (
+            <li key={`${item.tenantId}/${item.runId}`}>
+              <div className="screening-issue-copy">
+                <div className="screening-issue-tags">
+                  {owner === definitionId && revision ? (
+                    <VersionBadge
+                      revision={revision.revision}
+                      kind={versionKindFor(revision, onlineRevisionId)}
+                    />
+                  ) : (
+                    owner !== definitionId && (
+                      <span className="screening-sub-tag">
+                        {item.run?.agentDisplayName ??
+                          agentNameById.get(owner ?? "") ??
+                          t("agentNameUnavailable")}
+                      </span>
+                    )
+                  )}
+                  {category && (
+                    <span className={`screening-pill is-${screeningCategoryTone(category)}`}>
+                      {screeningCategoryLabel(category, t)}
+                      {item.screening.label && ` · ${screeningSubLabel(item.screening.label, t)}`}
+                    </span>
+                  )}
+                  {confidence && (
+                    <span className="screening-conf">
+                      {t("screeningCategoryConfidence", confidence)}
+                    </span>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  className="screening-issue-open"
+                  onClick={() => onOpenRun(item.tenantId, item.runId, owner)}
+                >
+                  {question}
+                  <RightOutlined aria-hidden="true" />
+                </button>
+                {reason && <p className="screening-form-hint">{reason}</p>}
+              </div>
+              <Button
+                size="small"
+                onClick={() => onAddToSuite({ tenantId: item.tenantId, runId: item.runId })}
+              >
+                {t("screeningAddToSuite")}
+              </Button>
+            </li>
+          );
+        })}
+      </ul>
+    </>
+  );
+}
+
 function ScreeningBatchTable({
   rows,
   agentNameById,
+  definitionId,
   onOpen,
   onCancel,
+  renderIssues,
 }: {
-  readonly rows: readonly { readonly batch: ScreeningSummary; readonly spaces: string }[];
+  readonly rows: readonly BatchRow[];
   readonly agentNameById: ReadonlyMap<string, string>;
+  readonly definitionId: string;
   readonly onOpen: (batch: ScreeningSummary) => void;
   readonly onCancel: (batch: ScreeningSummary) => void;
+  readonly renderIssues: (batch: ScreeningSummary) => ReactNode;
 }) {
   const { t } = useAdminCopy();
   const locale = localeOf(t);
+  const [expanded, setExpanded] = useState<string>();
   return (
-    <div className="eval-redesign-table-wrap">
-      <table className="admin-table">
+    <div className="runs-table-wrap">
+      <table className="runs-table screening-batch-table">
         <thead>
           <tr>
             <th>{t("screeningColScope")}</th>
             <th>{t("screeningColMode")}</th>
             <th>{t("screeningColProgress")}</th>
             <th>{t("screeningColIssues")}</th>
-            <th>{t("screeningColTokens")}</th>
             <th>{t("screeningColStatus")}</th>
-            <th>{t("screeningColActions")}</th>
+            <th className="runs-cell-time">{t("runsColTime")}</th>
+            <th className="runs-cell-open" />
           </tr>
         </thead>
         <tbody>
           {rows.map(({ batch, spaces }) => {
+            const open = expanded === batch.id;
+            const toggle = () => setExpanded(open ? undefined : batch.id);
+            const scope = describeBatchAgents(batch, agentNameById, t);
             const issueRate =
               batch.processed > 0 ? `${((batch.issues / batch.processed) * 100).toFixed(1)}%` : "—";
+            const panelId = `screening-batch-${batch.id}`;
             return (
-              <tr key={batch.id}>
-                <td className="screening-scope-cell">
-                  <div className="screening-cell-title">
-                    {describeBatchAgents(batch, agentNameById, t)}
-                  </div>
-                  <div className="screening-cell-meta">
-                    <span className="screening-cell-spaces">{spaces}</span>
-                    <span>
-                      {formatDateRange(batch.scope.createdFrom, batch.scope.createdTo, locale)}
+              <Fragment key={batch.id}>
+                <tr
+                  className="runs-row is-clickable"
+                  onClick={(event) => {
+                    if (!(event.target as Element).closest("button")) toggle();
+                  }}
+                >
+                  <td>
+                    <div className="runs-question">{scope}</div>
+                    <div className="runs-sub">
+                      <span className="screening-cell-spaces">{spaces}</span>
+                      <span>
+                        {formatDateRange(batch.scope.createdFrom, batch.scope.createdTo, locale)}
+                      </span>
+                      <span>
+                        {t("screeningColTokens")} {formatScreeningTokens(batch.inputTokens, t)}
+                      </span>
+                      {isWholeBatch(batch, definitionId) && (
+                        <span className="screening-sub-tag">{t("screeningWholeBatch")}</span>
+                      )}
+                    </div>
+                  </td>
+                  <td>{batchSelectionLabel(batch.scope.selection, t)}</td>
+                  <td>
+                    <span className="screening-progress">
+                      <progress
+                        aria-label={t("screeningColProgress")}
+                        max={Math.max(batch.total, 1)}
+                        value={batch.processed}
+                      />
+                      <span className="tnum">
+                        {batch.processed}/{batch.total}
+                      </span>
                     </span>
-                  </div>
-                </td>
-                <td>{batchSelectionLabel(batch.scope.selection, t)}</td>
-                <td className="eval-mono">
-                  {batch.processed} / {batch.total}
-                </td>
-                <td>
-                  <strong className={batch.issues > 0 ? "run-failure-note" : undefined}>
-                    {batch.issues}
-                  </strong>{" "}
-                  <span className="eval-redesign-muted-line">({issueRate})</span>
-                </td>
-                <td className="eval-mono">{formatScreeningTokens(batch.inputTokens, t)}</td>
-                <td>
-                  <span
-                    className={`screening-pill ${
-                      batch.status === "running" || batch.status === "queued"
-                        ? "is-lime"
-                        : "is-muted"
-                    }`}
-                  >
-                    {batchStatusLabel(batch.status, t)}
-                  </span>
-                </td>
-                <td>
-                  <Space size={8}>
-                    <Button size="small" onClick={() => onOpen(batch)}>
-                      {t("screeningViewDetail")}
-                    </Button>
-                    {(batch.status === "queued" || batch.status === "running") && (
-                      <Button size="small" danger onClick={() => onCancel(batch)}>
-                        {t("screeningCancelBatch")}
-                      </Button>
+                  </td>
+                  <td>
+                    {batch.issues > 0 ? (
+                      <span className="screening-pill is-alert">
+                        {t("screeningIssueCount", batch.issues, issueRate)}
+                      </span>
+                    ) : (
+                      <span className="runs-muted">{t("screeningIssueCount", 0, issueRate)}</span>
                     )}
-                  </Space>
-                </td>
-              </tr>
+                  </td>
+                  <td>
+                    <span
+                      className={`screening-pill ${isActiveBatch(batch) ? "is-lime" : "is-muted"}`}
+                    >
+                      {batchStatusLabel(batch.status, t)}
+                    </span>
+                  </td>
+                  <td className="runs-cell-time">{formatRelativeAgentTime(batch.createdAt, t)}</td>
+                  <td className="runs-cell-open">
+                    <button
+                      type="button"
+                      aria-expanded={open}
+                      aria-controls={open ? panelId : undefined}
+                      aria-label={t("screeningToggleBatch", scope)}
+                      onClick={toggle}
+                    >
+                      {open ? (
+                        <DownOutlined aria-hidden="true" />
+                      ) : (
+                        <RightOutlined aria-hidden="true" />
+                      )}
+                    </button>
+                  </td>
+                </tr>
+                {open && (
+                  <tr className="screening-batch-panel">
+                    <td colSpan={7} id={panelId}>
+                      {renderIssues(batch)}
+                      <div className="screening-batch-actions">
+                        {isActiveBatch(batch) && (
+                          <Button size="small" danger onClick={() => onCancel(batch)}>
+                            {t("screeningCancelBatch")}
+                          </Button>
+                        )}
+                        <Button size="small" onClick={() => onOpen(batch)}>
+                          {t("screeningViewDetail")}
+                        </Button>
+                      </div>
+                    </td>
+                  </tr>
+                )}
+              </Fragment>
             );
           })}
         </tbody>
@@ -203,21 +394,40 @@ function ScreeningBatchTable({
   );
 }
 
-export interface RunScreeningListPageProps {
+export interface AgentScreeningListProps {
   readonly screeningApi: RunScreeningApiContract;
   readonly agentApi: AgentDefinitionApiContract;
-  readonly tenantApi?: Pick<IntegrationApi, "listTenants">;
+  readonly evaluationApi: EvaluationRedesignApiContract;
+  readonly tenantApi?: Pick<IntegrationApi, "listTenants"> | undefined;
+  readonly definitionId: string;
+  readonly agentName: string;
+  readonly revisions: readonly AgentRevisionSummaryItem[];
+  readonly onlineRevisionId: string | undefined;
+  readonly subtabs?: ReactNode;
   readonly onOpenBatch: (tenantId: string, batchId: string) => void;
   readonly onOpenGroup: (groupId: string) => void;
+  readonly onOpenRun: OpenScreenedRun;
+  readonly onOpenSuite?: ((suiteId: string) => void) | undefined;
+  readonly onOpenSettings: () => void;
 }
 
-export function RunScreeningListPage({
+/** 只列含这个 Agent 运行的批次；发起时预选它。 */
+export function AgentScreeningList({
   screeningApi,
   agentApi,
+  evaluationApi,
   tenantApi = integrationApi,
+  definitionId,
+  agentName,
+  revisions,
+  onlineRevisionId,
+  subtabs,
   onOpenBatch,
   onOpenGroup,
-}: RunScreeningListPageProps) {
+  onOpenRun,
+  onOpenSuite,
+  onOpenSettings,
+}: AgentScreeningListProps) {
   const { t } = useAdminCopy();
 
   const [tenants, setTenants] = useState<readonly IntegrationTenantDto[]>([]);
@@ -234,7 +444,7 @@ export function RunScreeningListPage({
   const [notice, setNotice] = useState<string>();
 
   const [launchOpen, setLaunchOpen] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [suiteRun, setSuiteRun] = useState<SuiteRun>();
   const [activeView, setActiveView] = useState<"batches" | "trends">("batches");
 
   useEffect(() => {
@@ -276,7 +486,7 @@ export function RunScreeningListPage({
     try {
       const [loadedSettings, page] = await Promise.all([
         screeningApi.getSettings(),
-        screeningApi.listGroups({ limit: 20 }),
+        screeningApi.listGroups({ limit: 20, agentDefinitionId: definitionId }),
       ]);
       setSettings(loadedSettings);
       setGroups(page.items);
@@ -286,20 +496,24 @@ export function RunScreeningListPage({
     } finally {
       setLoading(false);
     }
-  }, [screeningApi, t]);
+  }, [definitionId, screeningApi, t]);
 
   const loadSpace = useCallback(
     async (target: string) => {
       setSpaceLoading(true);
       try {
-        setBatches((await screeningApi.listBatches(target, { limit: 50 })).items);
+        const page = await screeningApi.listBatches(target, {
+          limit: 50,
+          agentDefinitionId: definitionId,
+        });
+        setBatches(page.items);
       } catch (caught) {
         setError(adminErrorMessage(caught, t));
       } finally {
         setSpaceLoading(false);
       }
     },
-    [screeningApi, t],
+    [definitionId, screeningApi, t],
   );
 
   useEffect(() => {
@@ -318,15 +532,16 @@ export function RunScreeningListPage({
   );
   const singleBatches = batches.filter((batch) => !groupedBatchIds.has(batch.id));
 
-  const hasActive = [...groups, ...batches].some(
-    (batch) => batch.status === "queued" || batch.status === "running",
-  );
+  const hasActive = [...groups, ...batches].some(isActiveBatch);
   const groupCount = groups.length;
   useEffect(() => {
     if (!hasActive) return;
     const timer = window.setInterval(() => {
       void screeningApi
-        .listGroups({ limit: Math.min(100, Math.max(20, groupCount)) })
+        .listGroups({
+          limit: Math.min(100, Math.max(20, groupCount)),
+          agentDefinitionId: definitionId,
+        })
         .then((page) => {
           setGroups(page.items);
           setGroupCursor(page.nextCursor);
@@ -334,17 +549,21 @@ export function RunScreeningListPage({
         .catch(() => undefined);
       if (tenantId)
         void screeningApi
-          .listBatches(tenantId, { limit: 50 })
+          .listBatches(tenantId, { limit: 50, agentDefinitionId: definitionId })
           .then((page) => setBatches(page.items))
           .catch(() => undefined);
     }, 3000);
     return () => window.clearInterval(timer);
-  }, [groupCount, hasActive, screeningApi, tenantId]);
+  }, [definitionId, groupCount, hasActive, screeningApi, tenantId]);
 
   async function handleLoadMoreGroups() {
     if (!groupCursor) return;
     try {
-      const page = await screeningApi.listGroups({ cursor: groupCursor, limit: 20 });
+      const page = await screeningApi.listGroups({
+        cursor: groupCursor,
+        limit: 20,
+        agentDefinitionId: definitionId,
+      });
       setGroups((current) => [...current, ...page.items]);
       setGroupCursor(page.nextCursor);
     } catch (caught) {
@@ -389,19 +608,29 @@ export function RunScreeningListPage({
     </Space>
   );
 
+  const renderIssues = (batch: ScreeningSummary) => (
+    <BatchIssueRuns
+      batch={batch}
+      screeningApi={screeningApi}
+      definitionId={definitionId}
+      agentNameById={agentNameById}
+      revisions={revisions}
+      onlineRevisionId={onlineRevisionId}
+      onOpenRun={onOpenRun}
+      onAddToSuite={setSuiteRun}
+    />
+  );
+
   return (
-    <div className="admin-page agent-page-wide workspace-page screening-page">
-      <WorkspacePageHead
-        title={t("screeningTitle")}
-        actions={
-          <Space wrap>
-            <Button onClick={() => setSettingsOpen(true)}>{t("screeningSettingsBtn")}</Button>
-            <Button type="primary" onClick={() => setLaunchOpen(true)}>
-              {t("screeningLaunchBtn")}
-            </Button>
-          </Space>
-        }
-      />
+    <div className="runs-section">
+      <div className="runs-subbar">
+        {subtabs}
+        <div className="runs-subbar-actions">
+          <Button icon={<SafetyCertificateOutlined />} onClick={() => setLaunchOpen(true)}>
+            {t("screeningLaunchBtn")}
+          </Button>
+        </div>
+      </div>
 
       {notice && (
         <Alert
@@ -414,17 +643,10 @@ export function RunScreeningListPage({
       )}
       {error && <Alert type="error" showIcon title={error} />}
 
-      <section className="screening-status-strip">
-        <div className="screening-status-left">
+      <div className="runs-card">
+        <div className="runs-filters screening-bar">
           {settings && (
             <div className="screening-status-pills">
-              <span
-                className={`screening-pill ${settings.credentialConfigured ? "is-lime" : "is-muted"}`}
-              >
-                {settings.credentialConfigured
-                  ? t("screeningApiKeyConfigured")
-                  : t("screeningApiKeyMissing")}
-              </span>
               <span
                 className={`screening-pill ${settings.automatic.enabled ? "is-pine" : "is-muted"}`}
               >
@@ -435,108 +657,129 @@ export function RunScreeningListPage({
                     : t("screeningAutoAllAgents")
                   : ""}
               </span>
+              {!settings.credentialConfigured && (
+                <span className="screening-pill is-muted">{t("screeningApiKeyMissing")}</span>
+              )}
               {settings.automatic.enabled && settings.automatic.allSpaces === false && (
                 <span className="screening-pill is-muted">{t("screeningAutoLegacyPill")}</span>
               )}
             </div>
           )}
-        </div>
-        {activeView === "batches" && (
-          <Button
-            size="small"
-            loading={loading || spaceLoading}
-            onClick={() => {
-              void loadGroups();
-              if (tenantId) void loadSpace(tenantId);
-            }}
-          >
-            {t("refresh")}
+          <Button size="small" onClick={onOpenSettings}>
+            {t("screeningSettingsInPlatform")} <RightOutlined aria-hidden="true" />
           </Button>
-        )}
-      </section>
+          <span className="screening-bar-end">
+            {activeView === "batches" && (
+              <Button
+                size="small"
+                loading={loading || spaceLoading}
+                onClick={() => {
+                  void loadGroups();
+                  if (tenantId) void loadSpace(tenantId);
+                }}
+              >
+                {t("refresh")}
+              </Button>
+            )}
+            <Segmented<"batches" | "trends">
+              aria-label={t("screeningTitle")}
+              value={activeView}
+              onChange={setActiveView}
+              options={[
+                { value: "batches", label: t("screeningBatchesHeading") },
+                { value: "trends", label: t("screeningTrendTab") },
+              ]}
+            />
+          </span>
+        </div>
 
-      <div>
-        <Segmented<"batches" | "trends">
-          aria-label={t("screeningTitle")}
-          value={activeView}
-          onChange={setActiveView}
-          options={[
-            { value: "batches", label: t("screeningBatchesHeading") },
-            { value: "trends", label: t("screeningTrendTab") },
-          ]}
-        />
-      </div>
-      {activeView === "trends" && tenantId && (
-        <>
-          {spacePicker}
-          <RunScreeningTrendsPanel
-            key={tenantId}
-            tenantId={tenantId}
-            api={screeningApi}
-            agentOptions={agentOptions}
-          />
-        </>
-      )}
-      <section className="eval-redesign-panel" hidden={activeView !== "batches"}>
-        {tenantsLoading || (loading && groups.length === 0) ? (
-          <div className="eval-redesign-state">
-            <Spin aria-label={t("loadingEllipsis2")} />
-          </div>
-        ) : groups.length === 0 ? (
-          <div className="eval-redesign-state">
-            <Empty description={t("screeningNoBatches")} />
+        {activeView === "trends" && tenantId ? (
+          <div className="screening-trends">
+            {spacePicker}
+            <RunScreeningTrendsPanel
+              key={tenantId}
+              tenantId={tenantId}
+              api={screeningApi}
+              agentDefinitionId={definitionId}
+              agentName={agentName}
+            />
           </div>
         ) : (
-          <ScreeningBatchTable
-            rows={groups.map((group) => ({
-              batch: group,
-              spaces: describeSpaces(
-                group.spaces.map((space) => space.tenantId),
-                spaceNames,
-                t,
-              ),
-            }))}
-            agentNameById={agentNameById}
-            onOpen={(group) => onOpenGroup(group.id)}
-            onCancel={(group) => void handleCancelGroup(group.id)}
-          />
-        )}
-        {groupCursor && (
-          <div className="eval-redesign-footer">
-            <Button onClick={() => void handleLoadMoreGroups()}>{t("loadMore")}</Button>
-          </div>
-        )}
-      </section>
+          <>
+            {tenantsLoading || (loading && groups.length === 0) ? (
+              <div className="eval-redesign-state">
+                <Spin aria-label={t("loadingEllipsis2")} />
+              </div>
+            ) : groups.length === 0 ? (
+              <div className="eval-redesign-state">
+                <Empty description={t("screeningNoBatches")} />
+              </div>
+            ) : (
+              <ScreeningBatchTable
+                rows={groups.map((group) => ({
+                  batch: group,
+                  spaces: describeSpaces(
+                    group.spaces.map((space) => space.tenantId),
+                    spaceNames,
+                    t,
+                  ),
+                }))}
+                agentNameById={agentNameById}
+                definitionId={definitionId}
+                onOpen={(group) => onOpenGroup(group.id)}
+                onCancel={(group) => void handleCancelGroup(group.id)}
+                renderIssues={renderIssues}
+              />
+            )}
+            {groupCursor && (
+              <div className="eval-redesign-footer">
+                <Button onClick={() => void handleLoadMoreGroups()}>{t("loadMore")}</Button>
+              </div>
+            )}
 
-      {!tenantsLoading && tenantId && (
-        <section className="eval-redesign-panel" hidden={activeView !== "batches"}>
-          <div className="eval-redesign-toolbar screening-single-toolbar">
-            <div>
-              <strong>{t("screeningSingleSpaceHeading")}</strong>
-              <p className="screening-form-hint">{t("screeningSingleSpaceHint")}</p>
-            </div>
-            {spacePicker}
-          </div>
-          {spaceLoading && singleBatches.length === 0 ? (
-            <div className="eval-redesign-state">
-              <Spin aria-label={t("loadingEllipsis2")} />
-            </div>
-          ) : singleBatches.length === 0 ? (
-            <div className="eval-redesign-state">
-              <Empty description={t("screeningNoSingleBatches")} />
-            </div>
-          ) : (
-            <ScreeningBatchTable
-              rows={singleBatches.map((batch) => ({
-                batch,
-                spaces: describeSpaces([batch.tenantId], spaceNames, t),
-              }))}
-              agentNameById={agentNameById}
-              onOpen={(batch) => onOpenBatch(tenantId, batch.id)}
-              onCancel={(batch) => void handleCancelBatch(batch)}
-            />
-          )}
-        </section>
+            {!tenantsLoading && tenantId && (
+              <section className="screening-single">
+                <div className="eval-redesign-toolbar screening-single-toolbar">
+                  <div>
+                    <strong>{t("screeningSingleSpaceHeading")}</strong>
+                    <p className="screening-form-hint">{t("screeningSingleSpaceHint")}</p>
+                  </div>
+                  {spacePicker}
+                </div>
+                {spaceLoading && singleBatches.length === 0 ? (
+                  <div className="eval-redesign-state">
+                    <Spin aria-label={t("loadingEllipsis2")} />
+                  </div>
+                ) : singleBatches.length === 0 ? (
+                  <div className="eval-redesign-state">
+                    <Empty description={t("screeningNoSingleBatches")} />
+                  </div>
+                ) : (
+                  <ScreeningBatchTable
+                    rows={singleBatches.map((batch) => ({
+                      batch,
+                      spaces: describeSpaces([batch.tenantId], spaceNames, t),
+                    }))}
+                    agentNameById={agentNameById}
+                    definitionId={definitionId}
+                    onOpen={(batch) => onOpenBatch(tenantId, batch.id)}
+                    onCancel={(batch) => void handleCancelBatch(batch)}
+                    renderIssues={renderIssues}
+                  />
+                )}
+              </section>
+            )}
+          </>
+        )}
+      </div>
+
+      {suiteRun && (
+        <AddRunsToSuiteModal
+          runs={[suiteRun]}
+          api={evaluationApi}
+          onClose={() => setSuiteRun(undefined)}
+          onOpenSuite={onOpenSuite}
+        />
       )}
 
       <RunScreeningLaunchDrawer
@@ -544,26 +787,13 @@ export function RunScreeningListPage({
         workspaces={spaceOptions}
         api={screeningApi}
         agentOptions={agentOptions}
+        prefill={{ agentDefinitionId: definitionId }}
         onClose={() => setLaunchOpen(false)}
-        onOpenSettings={() => {
-          setLaunchOpen(false);
-          setSettingsOpen(true);
-        }}
+        onOpenSettings={onOpenSettings}
         onLaunched={(group) => {
           setGroups((current) => [group, ...current.filter((item) => item.id !== group.id)]);
           setNotice(t("screeningLaunchedNotice"));
           onOpenGroup(group.id);
-        }}
-      />
-
-      <RunScreeningSettingsDrawer
-        open={settingsOpen}
-        api={screeningApi}
-        agentOptions={agentOptions}
-        onClose={() => setSettingsOpen(false)}
-        onSaved={(updated) => {
-          setSettings(updated);
-          setNotice(t("screeningSettingsSaved"));
         }}
       />
     </div>
@@ -574,14 +804,25 @@ type DetailTarget =
   | { readonly tenantId: string; readonly batchId: string; readonly groupId?: never }
   | { readonly groupId: string; readonly tenantId?: never; readonly batchId?: never };
 
+/** 打开某条运行；知道所属 Agent 时直接进它的运行记录。 */
+export type OpenScreenedRun = (
+  tenantId: string,
+  runId: string,
+  definitionId?: string | undefined,
+) => void;
+
 export type RunScreeningDetailPageProps = DetailTarget & {
+  /** 在某个 Agent 里看时传入。 */
+  readonly definitionId?: string | undefined;
   readonly screeningApi: RunScreeningApiContract;
   readonly runApi: RunExplorerApiContract;
   readonly agentApi: AgentDefinitionApiContract;
   readonly evaluationApi: EvaluationRedesignApiContract;
   readonly tenantApi?: Pick<IntegrationApi, "listTenants">;
-  readonly onBack: () => void;
-  readonly onOpenRun: (tenantId: string, runId: string) => void;
+  /** 页面自带返回时传入；Agent 页里由顶栏返回。 */
+  readonly parent?: { readonly label: string; readonly onBack: () => void } | undefined;
+  readonly onOpenRun: OpenScreenedRun;
+  readonly onOpenSettings?: (() => void) | undefined;
   readonly onOpenAgent: (definitionId: string) => void;
   readonly onOpenSuite: (suiteId: string) => void;
   readonly onOpenSandboxes?: () => void;
@@ -596,13 +837,15 @@ export function RunScreeningDetailPage({
   tenantId,
   batchId,
   groupId,
+  definitionId,
   screeningApi,
   runApi,
   agentApi,
   evaluationApi,
   tenantApi = integrationApi,
-  onBack,
+  parent,
   onOpenRun,
+  onOpenSettings,
   onOpenAgent,
   onOpenSuite,
   onOpenSandboxes,
@@ -812,7 +1055,7 @@ export function RunScreeningDetailPage({
       .catch(() => undefined);
   }
 
-  const rerunAgentId = batch?.scope.agentDefinitionIds?.[0];
+  const rerunAgentId = definitionId ?? batch?.scope.agentDefinitionIds?.[0];
   const rerunTenantId = batch?.scope.tenantId;
   const rerunPrefill = useMemo(
     () => ({
@@ -843,7 +1086,7 @@ export function RunScreeningDetailPage({
             ? `${describeBatchAgents(batch, agentNameById, t)} · ${t("screeningDetailHeading")}`
             : t("screeningDetailHeading")
         }
-        parent={{ label: t("screeningBackToBatches"), onBack }}
+        parent={parent}
         description={
           batch ? (
             <>
@@ -862,6 +1105,12 @@ export function RunScreeningDetailPage({
               <span>{batchSelectionLabel(batch.scope.selection, t)}</span>
               {" · "}
               <span>{batchStatusLabel(batch.status, t)}</span>
+              {definitionId && isWholeBatch(batch, definitionId) && (
+                <>
+                  {" · "}
+                  <span>{t("screeningWholeBatch")}</span>
+                </>
+              )}
             </>
           ) : undefined
         }
@@ -1195,7 +1444,10 @@ export function RunScreeningDetailPage({
           setActiveIndex((i) => (i !== undefined && i < filteredResults.length - 1 ? i + 1 : i))
         }
         onClose={() => setActiveIndex(undefined)}
-        onOpenFullRun={onOpenRun}
+        onOpenFullRun={(tid, rid) => {
+          const item = results.find((entry) => entry.tenantId === tid && entry.runId === rid);
+          onOpenRun(tid, rid, item?.run?.agentDefinitionId ?? undefined);
+        }}
         onOpenAgent={onOpenAgent}
         onOpenSandboxes={onOpenSandboxes}
         onOpenSkills={onOpenSkills}
@@ -1219,10 +1471,11 @@ export function RunScreeningDetailPage({
         agentOptions={agentOptions}
         prefill={rerunPrefill}
         onClose={() => setLaunchOpen(false)}
+        {...(onOpenSettings ? { onOpenSettings } : {})}
         onLaunched={(group) => {
           setNotice(t("screeningLaunchedNotice"));
           if (onOpenGroup) onOpenGroup(group.id);
-          else onBack();
+          else parent?.onBack();
         }}
       />
     </div>

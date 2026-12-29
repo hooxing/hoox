@@ -26,6 +26,7 @@ const pages = [
   "/user-app",
   "/integrations",
   "/runs",
+  "/run-screening",
   "/models",
   "/sandboxes",
 ];

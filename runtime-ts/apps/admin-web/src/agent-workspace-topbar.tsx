@@ -29,7 +29,7 @@ import { AgentAvatar, formatRelativeAgentTime, VersionBadge, versionKindFor } fr
 import { AgentWorkspaceShellContext } from "./agent-workspace-shell.js";
 import { useAdminCopy } from "./i18n/copy.js";
 
-export type WorkspaceTabKey = "config" | "verify" | "delivery";
+export type WorkspaceTabKey = "config" | "verify" | "runs" | "delivery";
 
 export function AgentWorkspaceTopbar({
   agentName,
@@ -197,6 +197,7 @@ export function AgentWorkspaceTopbar({
   const tabs: readonly { key: WorkspaceTabKey; label: string }[] = [
     { key: "config", label: t("configuration") },
     { key: "verify", label: t("tabEval") },
+    { key: "runs", label: t("runsTab") },
     { key: "delivery", label: t("agentPublishDelivery") },
   ];
 

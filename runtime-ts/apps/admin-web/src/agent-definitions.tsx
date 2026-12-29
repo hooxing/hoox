@@ -116,6 +116,7 @@ import {
   buildRevisionLabelMap,
   lookupRevisionLabel,
   RevisionLabel,
+  type AgentRevisionSummaryItem,
 } from "./evaluation-revision-labels.js";
 import { formatTimestamp } from "./format-time.js";
 import { type AdminTranslate, localeOf, useAdminCopy, zh } from "./i18n/copy.js";
@@ -176,8 +177,20 @@ export type AgentDetailLinkTab =
   | "versions"
   | "evaluations";
 
+/** 由路由接管的「运行记录」页签：内容跟着网址走，页面只提供本 Agent 的名称与版本。 */
+export interface AgentRunsNav {
+  readonly back: { readonly label: string; readonly onClick: () => void } | undefined;
+  readonly render: (agent: {
+    readonly agentName: string;
+    readonly revisions: readonly AgentRevisionSummaryItem[];
+    readonly onlineRevisionId: string | undefined;
+  }) => React.ReactNode;
+}
+
 function resolveDetailTab(tab: AgentDetailLinkTab | undefined): WorkspaceTabKey {
   switch (tab) {
+    case "runs":
+      return "runs";
     case "evaluations":
     case "verify":
       return "verify";
@@ -234,6 +247,9 @@ type AgentDefinitionsPageProps = {
   readonly evaluationRedesignApi?: EvaluationRedesignApiContract | undefined;
   /** 由路由接管「评测」页签的位置；缺省时就地记在页面状态里。 */
   readonly evaluationNav?: EvaluationNav | undefined;
+  readonly runsNav?: AgentRunsNav | undefined;
+  /** 用户切换页签时同步到网址。 */
+  readonly onTabChange?: ((tab: WorkspaceTabKey) => void) | undefined;
   readonly skillApi?: SkillAdminApiContract | undefined;
   readonly onboardingApi?: AgentOnboardingApi | undefined;
   readonly loadPlatformDefaults?:
@@ -315,6 +331,8 @@ function SessionAgentDefinitionsPage({
   session,
   sessionToken,
   evaluationNav,
+  runsNav,
+  onTabChange,
 }: AgentDefinitionsPageProps & {
   readonly evaluationRedesignApi: EvaluationRedesignApiContract;
   readonly session: string;
@@ -616,6 +634,8 @@ function SessionAgentDefinitionsPage({
         }}
         evaluationRedesignApi={evaluationRedesignApi}
         evaluationNav={evaluationNav}
+        runsNav={runsNav}
+        onTabChange={onTabChange}
         userAppSettings={userAppSettings}
         onUpdateUserApp={onUpdateUserApp}
         onOpenUserAppSettings={onOpenUserAppSettings}
@@ -1744,8 +1764,12 @@ function AgentHistory({
   onOpenSuite,
   onOpenRun,
   evaluationNav,
+  runsNav,
+  onTabChange,
 }: {
   readonly evaluationNav?: EvaluationNav | undefined;
+  readonly runsNav?: AgentRunsNav | undefined;
+  readonly onTabChange?: ((tab: WorkspaceTabKey) => void) | undefined;
   readonly api: AgentDefinitionApiContract;
   readonly session: string;
   readonly access: AgentAccess;
@@ -1860,10 +1884,17 @@ function AgentHistory({
     previousLink.initialRevisionId !== initialRevisionId
   ) {
     setPreviousLink({ initialTab, initialRevisionId });
-    setActiveTab(resolveDetailTab(initialTab));
-    setViewingRevisionId(initialRevisionId);
-    setDeliverySelectedId(initialRevisionId);
+    if (previousLink.initialTab !== initialTab) setActiveTab(resolveDetailTab(initialTab));
+    // 只换页签时保留正在查看的版本。
+    if (previousLink.initialRevisionId !== initialRevisionId) {
+      setViewingRevisionId(initialRevisionId);
+      setDeliverySelectedId(initialRevisionId);
+    }
   }
+  const selectTab = (tab: WorkspaceTabKey) => {
+    setActiveTab(tab);
+    onTabChange?.(tab);
+  };
 
   const [localView, setLocalView] = useState<EvaluationView>({});
   const evaluationView = evaluationNav?.view ?? localView;
@@ -2154,9 +2185,6 @@ function AgentHistory({
 
   const guardedOpenSuite = onOpenSuite
     ? (suiteId: string) => guardNavigation(() => onOpenSuite(suiteId))
-    : undefined;
-  const guardedOpenRun = onOpenRun
-    ? (tenantId: string, runId: string) => guardNavigation(() => onOpenRun(tenantId, runId))
     : undefined;
 
   const refreshDetail = useCallback(async () => {
@@ -2546,7 +2574,7 @@ function AgentHistory({
       setDeliverySelectedId(targetRevisionId);
       setDraftSeedRevisionId(undefined);
       setDraftSeedGeneration(undefined);
-      setActiveTab("config");
+      selectTab("config");
     });
   };
 
@@ -2564,7 +2592,7 @@ function AgentHistory({
     setDraftSeedRevisionId(defaultEditableRevisionId);
     setDraftSeedGeneration(definition?.generation);
     access.setDraftDirty(differentFromDefault);
-    setActiveTab("config");
+    selectTab("config");
   };
 
   const viewingRevisionSummary = isViewingSpecificVersion
@@ -2670,17 +2698,19 @@ function AgentHistory({
         }}
         onBack={() => guardNavigation(onBack)}
         backOverride={
-          activeTab !== "verify"
-            ? undefined
-            : (evaluationNav?.back ??
-              (isEvaluationSubview(evaluationView)
-                ? { label: t("evrBackToHistory"), onClick: () => setEvaluationView({}) }
-                : undefined))
+          activeTab === "runs"
+            ? runsNav?.back
+            : activeTab !== "verify"
+              ? undefined
+              : (evaluationNav?.back ??
+                (isEvaluationSubview(evaluationView)
+                  ? { label: t("evrBackToHistory"), onClick: () => setEvaluationView({}) }
+                  : undefined))
         }
-        onSelectTab={setActiveTab}
+        onSelectTab={selectTab}
         onToggleNarrowChat={setNarrowChatOpen}
         onSelectVersion={selectVersionFromMenu}
-        onOpenAllVersions={() => setActiveTab("delivery")}
+        onOpenAllVersions={() => selectTab("delivery")}
         onSave={handleTopbarSave}
         publishButton={publishButton}
         onCopyId={() => {
@@ -2896,7 +2926,7 @@ function AgentHistory({
             onOpenMocks={() => setActivePanel("mocks")}
             onBeforeSend={handlePlaygroundBeforeSend}
             onRefreshConflict={(onResolved) => reloadLatestVersion(onResolved)}
-            onOpenRun={guardedOpenRun}
+            onOpenRun={onOpenRun}
           />
         )}
       </div>
@@ -2919,11 +2949,19 @@ function AgentHistory({
                 onOpenSuite={(suiteId) => guardedOpenSuite?.(suiteId)}
                 onOpenAgent={(next, view) => evaluationNav?.onOpenAgent(next, view)}
                 onPublish={isRevoked ? undefined : requestPublish}
-                onOpenRun={guardedOpenRun}
+                onOpenRun={onOpenRun}
               />
             ) : (
               <Alert type="info" showIcon title={t("agentVerificationAdminsOnly")} />
             )}
+          </div>
+        </div>
+      )}
+
+      {activeTab === "runs" && runsNav && (
+        <div className="agent-tab-scroll" role="tabpanel" aria-label={t("runsTab")}>
+          <div className="agent-tab-page">
+            {runsNav.render({ agentName: displayedName, revisions: items, onlineRevisionId })}
           </div>
         </div>
       )}
@@ -2982,7 +3020,7 @@ function AgentHistory({
                     {t("viewDiff")}
                   </Button>
                   {canManage && (
-                    <Button size="small" onClick={() => setActiveTab("verify")}>
+                    <Button size="small" onClick={() => selectTab("verify")}>
                       {t("runEvaluation")}
                     </Button>
                   )}
@@ -3710,7 +3748,7 @@ function AgentHistory({
             setViewingRevisionId(undefined);
             setDeliverySelectedId(publishTarget.revisionId);
             setComparison(undefined);
-            setActiveTab("delivery");
+            selectTab("delivery");
             setNotice(undefined);
             setPublishedSuccess({
               revision: publishedItem?.revision,
@@ -3751,7 +3789,7 @@ function AgentHistory({
             });
             setViewingRevisionId(undefined);
             setDeliverySelectedId(restoredRevision.id);
-            setActiveTab("delivery");
+            selectTab("delivery");
           }}
         />
       )}

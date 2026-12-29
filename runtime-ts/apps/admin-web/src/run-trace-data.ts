@@ -192,10 +192,21 @@ const milestonesOf = (text: string) => [...text.matchAll(MILESTONE)].map((match)
 /** 节点行已经作为分隔条显示，正文里不再重复；整段只有节点行时保留原文。 */
 const withoutMilestones = (text: string) => text.replace(MILESTONE, "").trim() || text;
 
+// 运行时为模型加在用户原话前面的块；只在展示时略过，原始内容不动。
+const RUNTIME_BLOCK = /^\[(RUNTIME_[A-Z_]+) [^\]\n]*\]\n[\s\S]*?\n\[\/\1\]\n/u;
+
+/** 列表和内容区显示的用户原话。主会话里记忆、技能文字也排在原话前面，一并略过。 */
+function userWords(text: string, userInput: string | undefined): string {
+  let rest = text;
+  while (RUNTIME_BLOCK.test(rest)) rest = rest.replace(RUNTIME_BLOCK, "");
+  return userInput && rest.endsWith(userInput) ? userInput : rest;
+}
+
 /** 完整轨迹记录 → 页面步骤。`active` 为 Run 仍在执行。 */
 export function stepsFromTrajectory(
   records: readonly RunTrajectoryRecordDto[],
   active: boolean,
+  userInput?: string | undefined,
 ): TraceStep[] {
   return records.map((record) => {
     const detail = object(record.detail);
@@ -215,7 +226,11 @@ export function stepsFromTrajectory(
     if (record.kind === "user") {
       const text =
         string(detail?.text) || contentText(object(detail?.message) ?? detail) || record.summary;
-      return { ...base, kind: "input", text };
+      return {
+        ...base,
+        kind: "input",
+        text: userWords(text, record.sessionLabel === "" ? userInput : undefined),
+      };
     }
     if (record.kind === "assistant" || record.kind === "reasoning") {
       const message = object(detail?.message);

@@ -48,7 +48,7 @@ async function expectIsolated(page: Page) {
 for (const runOrigin of ["playground", "evaluation"] as const) {
   test(`示例后台用本地应答隐藏 ${runOrigin} 的空产物列表`, async ({ page }) => {
     const observed = await watch(page);
-    await page.goto(`${base}/runs?lang=zh-CN`);
+    await page.goto(`${base}/agent-definitions/rider-support?tab=runs&lang=zh-CN`);
     await expect(page.locator(".sample-badge")).toBeVisible();
     const replies = await page.evaluateHandle(
       ({ run, runOrigin }) => {
@@ -121,9 +121,11 @@ const pages: ReadonlyArray<readonly [path: string, zh: string, en: string]> = [
   ["evaluations", "共享单车复盘报告核验", "Bike-share review checks"],
   ["evaluations/report-checks", "注册用户对增量的贡献", "Growth from registered riders"],
   ["evaluations/report-checks/records", "跑过", "Runs"],
-  ["evaluations/screening", "城市运营部", "City operations"],
+  ["agent-definitions/rider-support?tab=runs", "还车", "returning a bike"],
+  [`${agent}?tab=runs&screen=1`, "城市运营部", "City operations"],
+  // 旧批次网址转到所属 Agent 里的详情。
   ["evaluations/screening/city-operations/screening-week-49", "问题分类分布", "Category breakdown"],
-  ["runs", "还车", "returning a bike"],
+  ["run-screening", "全平台一份", "One setting for the whole platform"],
   [run, "订单显示只扣费一次", "The trip was charged once"],
   ["user-app", "绑定 Agent", "Connected agent"],
   ["user-app?tab=auth", "邮箱密码", "Email and password"],
@@ -167,7 +169,8 @@ test("写操作只给出说明，筛选可用，未开放页面不进导航", as
   await expect(page.getByText("查询车辆可用时间", { exact: true })).toBeVisible();
   await expect(page.locator(".admin-section-nav")).not.toContainText("MCP");
 
-  await menu.getByRole("menuitem", { name: "运行记录" }).click();
+  await expect(menu.getByRole("menuitem", { name: "运行记录" })).toHaveCount(0);
+  await page.goto(`${base}/agent-definitions/rider-support?tab=runs&lang=zh-CN`);
   await page.getByRole("button", { name: "全部有问题" }).click();
   await expect(page.locator(".platform-content")).toContainText("还车后");
   await expect(page.locator(".platform-content")).not.toContainText("押金什么时候");
@@ -302,22 +305,19 @@ const writes: readonly Write[] = [
   },
   {
     name: "发起筛查",
-    path: "evaluations/screening",
+    path: `${agent}?tab=runs&screen=1`,
     prepare: async (page, say) => {
-      await pick(page, say("所属空间", "Workspace"));
       await button(page, say("发起筛查", "Start screening")).click();
       return button(page.locator(".ant-drawer"), say("开始筛查", "Start screening"));
     },
   },
   {
     name: "保存筛查配置",
-    path: "evaluations/screening",
+    path: "run-screening",
     prepare: async (page, say) => {
-      await pick(page, say("所属空间", "Workspace"));
-      await button(page, say("筛查配置", "Screening settings")).click();
       // 保存按钮不等费用估算。
-      await expect(page.locator(".ant-drawer .screening-estimate-grid")).toBeVisible();
-      return button(page.locator(".ant-drawer"), say("保存配置", "Save settings"));
+      await expect(page.locator(".screening-estimate-grid")).toBeVisible();
+      return button(page, say("保存配置", "Save settings"));
     },
   },
   {

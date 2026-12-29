@@ -472,10 +472,18 @@ export class PiWorkerSessionFactory implements AgentSessionFactoryPort {
     const effectAuthorizationRequested = new Set<string>();
     const sandboxPreparationRequested = new Set<string>();
     const durableToolCalls = new Set<string>();
+    const configuredToolCalls = new Set<string>();
     const rejectedToolReceipts = new Map<
       string,
       { readonly completed: Promise<void>; readonly resolve: () => void }
     >();
+    const awaitRejectedToolReceipt = (callId: string) => {
+      let resolve: () => void = () => undefined;
+      const completed = new Promise<void>((done) => {
+        resolve = done;
+      });
+      rejectedToolReceipts.set(callId, { completed, resolve });
+    };
     let observationRecorder:
       | ReturnType<PiWorkerSessionFactory["createObservationRecorder"]>
       | undefined;
@@ -640,11 +648,7 @@ export class PiWorkerSessionFactory implements AgentSessionFactoryPort {
           { toolCallId: call.callId, toolName: call.toolName },
         );
       } catch (error) {
-        let resolve: () => void = () => undefined;
-        const completed = new Promise<void>((done) => {
-          resolve = done;
-        });
-        rejectedToolReceipts.set(call.callId, { completed, resolve });
+        awaitRejectedToolReceipt(call.callId);
         throw error;
       }
     };
@@ -908,6 +912,8 @@ export class PiWorkerSessionFactory implements AgentSessionFactoryPort {
                     identityRootKey ? { identityRootKey } : {},
                   ).invoke(call),
           };
+    const configuredEvaluationTools =
+      input.origin === "evaluation" ? input.configuredEvaluationTools : undefined;
     const externalToolFactory =
       externalSnapshots.length === 0 || externalTransport === undefined
         ? undefined
@@ -922,6 +928,31 @@ export class PiWorkerSessionFactory implements AgentSessionFactoryPort {
               : {}),
             runOrigin: input.origin,
             playgroundMocks: input.origin === "playground" ? input.playgroundMocks : {},
+            ...(configuredEvaluationTools && {
+              configuredEvaluationTools: {
+                responses: configuredEvaluationTools.responses,
+                check: async (call) => {
+                  if (
+                    !durableToolCalls.has(call.callId) ||
+                    invalidToolCalls.has(call.callId) ||
+                    effectAuthorizationRequested.has(call.callId) ||
+                    startedToolCalls.get(call.callId) !== call.toolName
+                  )
+                    throw new Error("EXTERNAL_EFFECT_NOT_AUTHORIZED");
+                  effectAuthorizationRequested.add(call.callId);
+                  try {
+                    await configuredEvaluationTools.check({
+                      ...call,
+                      callId: runtimeCallId(call.callId),
+                    });
+                  } catch (error) {
+                    awaitRejectedToolReceipt(call.callId);
+                    throw error;
+                  }
+                  configuredToolCalls.add(call.callId);
+                },
+              },
+            }),
             getCallContext: () => ({
               tenantId: input.scope.tenantId,
               threadId: input.scope.threadId,
@@ -1641,7 +1672,11 @@ export class PiWorkerSessionFactory implements AgentSessionFactoryPort {
         }
       },
       subscribe: (listener) =>
-        controller.subscribe((event) => {
+        controller.subscribe((received) => {
+          const event =
+            received.type === "tool.completed" && configuredToolCalls.has(received.callId)
+              ? { ...received, configured: true as const }
+              : received;
           if (
             input.origin !== "playground" &&
             (event.type === "tool.started" ||
@@ -1681,6 +1716,7 @@ export class PiWorkerSessionFactory implements AgentSessionFactoryPort {
         effectAuthorizationRequested.clear();
         sandboxPreparationRequested.clear();
         durableToolCalls.clear();
+        configuredToolCalls.clear();
         rejectedToolReceipts.clear();
         controller.dispose();
         if (trajectoryRecorder !== undefined)

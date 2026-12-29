@@ -59,6 +59,7 @@ export type RuntimeAgentEvent =
       name: string;
       isError: boolean;
       executionMode?: "playground_mock";
+      configured?: true;
       failure?: ToolFailure;
     }
   | { type: "finalization.started"; callId: string }

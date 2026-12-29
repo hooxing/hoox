@@ -57,10 +57,25 @@ export const EvaluationRedesignAssertionSchema = Type.Union([
 ]);
 export type EvaluationRedesignAssertion = Static<typeof EvaluationRedesignAssertionSchema>;
 const Assertions = Type.Array(EvaluationRedesignAssertionSchema, { maxItems: 64 });
+export const evaluationToolResponsesMaxBytes = 64 * 1024;
+const ToolResponse = Type.Object(
+  {
+    toolName: EvaluationToolCalledArgsAssertionSchema.properties.toolName,
+    status: Type.Integer({ minimum: 100, maximum: 599 }),
+    body: Type.String({ maxLength: evaluationToolResponsesMaxBytes }),
+  },
+  strict,
+);
+export type EvaluationToolResponse = Static<typeof ToolResponse>;
+const EvaluationToolResponsesSchema = Type.Array(ToolResponse, { maxItems: 64 });
+export function isEvaluationToolResponses(value: unknown): value is EvaluationToolResponse[] {
+  return Value.Check(EvaluationToolResponsesSchema, value);
+}
 const caseInput = {
   name: EvaluationCaseSchema.properties.name,
   inputText: EvaluationCaseSchema.properties.inputText,
   assertions: Assertions,
+  toolResponses: Type.Optional(EvaluationToolResponsesSchema),
 };
 export const EvaluationPortableCaseSchema = Type.Object(caseInput, strict);
 export type EvaluationPortableCase = Static<typeof EvaluationPortableCaseSchema>;
@@ -107,6 +122,7 @@ const CaseContent = Type.Object(
     judgement: Type.Optional(EvaluationCaseJudgementSchema),
     inputText: caseInput.inputText,
     assertions: Assertions,
+    toolResponses: caseInput.toolResponses,
     attachments: EvaluationCaseSchema.properties.attachments,
     source: Type.Optional(
       Type.Object(
@@ -324,7 +340,7 @@ const CaseFileQuery = Type.Union([ValidFileQuery, CommitFileQuery]);
 const CaseFileIssue = Type.Object(
   {
     row: Type.Integer({ minimum: 1, maximum: 1001 }),
-    field: literals("row", "name", "inputText", "assertions"),
+    field: literals("row", "name", "inputText", "assertions", "toolResponses"),
     path: Type.Optional(Type.String({ maxLength: 512 })),
     message: Type.Optional(Type.String({ maxLength: 500 })),
     code: literals(
@@ -1006,6 +1022,17 @@ export const EvaluationRedesignErrorEnvelopeSchema = Type.Union([
     "INVALID_REQUEST",
     Type.Object({ kind: Type.Literal("invalid_case_file"), report: CaseFileReport }, strict),
   ),
+  detailedError(
+    "INVALID_REQUEST",
+    Type.Object(
+      {
+        kind: Type.Literal("invalid_tool_response_target"),
+        toolName: ToolResponse.properties.toolName,
+        bodyByteLimit: Type.Optional(Count),
+      },
+      strict,
+    ),
+  ),
   Type.Object(ErrorEnvelopeSchema.properties, strict),
 ]);
 export type EvaluationRedesignErrorEnvelope = Static<typeof EvaluationRedesignErrorEnvelopeSchema>;
@@ -1064,7 +1091,25 @@ const LocalGraderEvidence = Type.Object(
     name: Type.String(),
     input: Type.String(),
     finalReply: Type.String(),
-    toolCalls: Type.Array(LocalGraderToolCall),
+    toolCalls: Type.Array(
+      Type.Union([
+        LocalGraderToolCall,
+        Type.Object(
+          {
+            tool: LocalGraderToolCall.properties.tool,
+            configured: Type.Literal(true),
+            request: Type.Optional(
+              Type.Object({ arguments: Type.Record(Type.String(), Type.Unknown()) }, strict),
+            ),
+            response: Type.Object(
+              { status: ToolResponse.properties.status, body: Type.String() },
+              strict,
+            ),
+          },
+          strict,
+        ),
+      ]),
+    ),
   },
   strict,
 );

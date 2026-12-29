@@ -39,6 +39,72 @@ const consumePermit = async ({ toolVersionId }: { readonly toolVersionId: string
 });
 
 describe("外部工具运行骨架", () => {
+  it("MCP 指定正文按纯文本处理，只让未指定的工具出站", async () => {
+    const { httpMethod: _httpMethod, ...shared } = toolVersion;
+    const mcp: ExternalToolVersion = {
+      ...shared,
+      source: "mcp",
+      endpoint: "https://tools.invalid/mcp",
+      modelToolName: "mcp__catalog__lookup",
+      remoteToolName: "lookup",
+      resultPolicy: "content",
+    };
+    const body = '{ "message": "保留纯文本" }';
+    const invoke = vi.fn<ExternalToolExecutionPorts["transport"]["invoke"]>(
+      async ({ arguments: args }) => ({
+        body: Buffer.from(body),
+        contentType: "text/plain",
+        ...(args.value === "500" ? { rejectedStatus: 500 } : {}),
+      }),
+    );
+    const check = vi.fn(async () => undefined);
+    const ports = {
+      runOrigin: "evaluation",
+      resolveAddresses: vi.fn(async () => ["8.8.8.8"]),
+      getCallContext: () => ({ tenantId: "tenant", threadId: "thread", runId: "run" }),
+      persistStarted: async () => undefined,
+      authorizeAndConsume: vi.fn(consumePermit),
+      transport: { invoke },
+      recordReceipt: vi.fn<ExternalToolExecutionPorts["recordReceipt"]>(async () => undefined),
+      requireRecovery: vi.fn(async () => undefined),
+    } satisfies ExternalToolExecutionPorts;
+    const configured = (status: number, toolName = mcp.modelToolName) =>
+      createExternalToolAgentTool(mcp, {
+        ...ports,
+        configuredEvaluationTools: {
+          responses: [{ toolName, status, body }],
+          check,
+        },
+      });
+    const success = configured(200);
+    const first = await success.execute("configured-first", { value: "first" });
+    expect(await success.execute("configured-repeat", { value: "second" })).toEqual(first);
+    await expect(success.execute("invalid-args", {})).resolves.toMatchObject({
+      details: { error: "EXTERNAL_TOOL_INVALID_ARGUMENTS" },
+    });
+    expect(check).toHaveBeenCalledTimes(2);
+    const rejected = await configured(500).execute("configured-failed", { value: "500" });
+    const redirect = await configured(302).execute("configured-redirect", { value: "302" });
+    expect(redirect).toMatchObject({
+      details: { httpStatus: 302 },
+      content: [{ text: expect.stringContaining(body) }],
+    });
+    expect(ports.recordReceipt).toHaveBeenCalledWith({
+      callId: "configured-failed",
+      receipt: encodeControlledToolReceipt(mcp.modelToolName, "failed"),
+    });
+    expect(ports.resolveAddresses).not.toHaveBeenCalled();
+    expect(ports.authorizeAndConsume).not.toHaveBeenCalled();
+    expect(invoke).not.toHaveBeenCalled();
+
+    const unconfigured = configured(201, "http__other");
+    expect(await unconfigured.execute("remote-success", { value: "200" })).toEqual(first);
+    expect(await unconfigured.execute("remote-failed", { value: "500" })).toEqual(rejected);
+    expect(ports.authorizeAndConsume).toHaveBeenCalledTimes(2);
+    expect(invoke).toHaveBeenCalledTimes(2);
+    expect(ports.requireRecovery).not.toHaveBeenCalled();
+  });
+
   it("只有领取快照标记为 Playground 才短路外部请求并写入 Mock 回执", async () => {
     const invoke = vi.fn(async () => ({
       body: new TextEncoder().encode("real"),

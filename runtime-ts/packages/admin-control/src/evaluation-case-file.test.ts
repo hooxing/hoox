@@ -28,6 +28,39 @@ describe("评测批量文件", () => {
       report: { valid: true, rowCount: 1, issues: [], hasMoreIssues: false },
     });
   });
+  it.each(["csv", "jsonl"] as const)("%s 往返保留指定工具返回，不丢弃重复配置", (format) => {
+    const toolResponses = [
+      { toolName: "http__orders", status: 500, body: '{"error":"繁忙"}\n' },
+      { toolName: "mcp__orders__status", status: 200, body: "=订单尚未提交" },
+    ];
+    const item = { ...fixture, toolResponses };
+    expect(parse(format, renderEvaluationCaseFile(format, [item])).cases).toEqual([item]);
+    expect(
+      parse(
+        format,
+        renderEvaluationCaseFile(format, [
+          { ...item, toolResponses: [toolResponses[0]!, toolResponses[0]!] },
+        ]),
+      ).report,
+    ).toMatchObject({
+      valid: false,
+      issues: [{ field: "toolResponses", path: "/toolResponses/1/toolName" }],
+    });
+  });
+  it("按 UTF-8 字节限制一题配置的正文总量", () => {
+    const item = {
+      ...fixture,
+      toolResponses: ["http__one", "http__two"].map((toolName) => ({
+        toolName,
+        status: 500,
+        body: "错".repeat(11000),
+      })),
+    };
+    expect(parse("jsonl", JSON.stringify(item)).report).toMatchObject({
+      valid: false,
+      issues: [{ field: "toolResponses", path: "/toolResponses" }],
+    });
+  });
   it.each([
     '{"name":"原文","name":"替换","inputText":"","assertions":[]}',
     '{"name":"用例","inputText":"","assertions":[],"source":{"tenantId":"fake"}}',

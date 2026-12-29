@@ -5,6 +5,7 @@ import {
   type EvaluationRedesignErrorEnvelope,
   type EvaluationRedesignRequest,
   evaluationCaseFileLimits,
+  evaluationToolResponsesMaxBytes,
 } from "@hoox/protocol";
 import { Value } from "@sinclair/typebox/value";
 import { compileEvaluationPattern, EvaluationPatternError } from "./evaluation-regex.js";
@@ -64,6 +65,29 @@ export function validateEvaluationAssertions(
 }
 
 const csvHeader = ["name_json", "input_text_json", "assertions_json"] as const;
+const csvToolResponsesHeader = "tool_responses_json";
+
+export function validateEvaluationToolResponses(
+  responses: EvaluationPortableCase["toolResponses"],
+  prefix: string,
+): void {
+  const seen = new Set<string>();
+  let totalBytes = 0;
+  for (const [index, { toolName, body }] of (responses ?? []).entries()) {
+    if (seen.has(toolName) || !toolName.isWellFormed() || toolName.includes("\0"))
+      throw evaluationFieldError(
+        `${prefix}/${index}/toolName`,
+        "INVALID_VALUE",
+        "工具名称必须有效，同一题不能重复指定同一个工具",
+      );
+    seen.add(toolName);
+    if (!body.isWellFormed() || body.includes("\0"))
+      throw evaluationFieldError(`${prefix}/${index}/body`, "INVALID_VALUE", "正文须为有效文本");
+    totalBytes += Buffer.byteLength(body);
+    if (totalBytes > evaluationToolResponsesMaxBytes)
+      throw evaluationFieldError(prefix, "INVALID_VALUE", "每题指定返回的正文合计不能超过 64 KiB");
+  }
+}
 const forbiddenKeys = new Set(["constructor", "prototype", "__proto__"]);
 const numericJson = /^(-?)(0|[1-9][0-9]*)(?:\.([0-9]+))?(?:[eE]([+-]?[0-9]+))?$/;
 
@@ -274,11 +298,13 @@ export function parseEvaluationCaseFile(format: EvaluationCaseFileFormat, bytes:
     return result();
   }
   const csv = format === "csv" ? csvRows(text) : undefined;
+  let hasToolResponses = false;
   if (csv) {
     const header = csv.next().value;
+    hasToolResponses = Array.isArray(header) && header[3] === csvToolResponsesHeader;
     if (
       !Array.isArray(header) ||
-      header.length !== csvHeader.length ||
+      header.length !== csvHeader.length + Number(hasToolResponses) ||
       !csvHeader.every((item, i) => item === header[i])
     ) {
       issue(1, "row", "INVALID_HEADER");
@@ -291,7 +317,10 @@ export function parseEvaluationCaseFile(format: EvaluationCaseFileFormat, bytes:
       throw new EvaluationRedesignError("PAYLOAD_TOO_LARGE");
     const line = rowCount + (csv ? 1 : 0);
     try {
-      if (csv && (!Array.isArray(row) || row.length !== 3)) {
+      if (
+        csv &&
+        (!Array.isArray(row) || row.length !== csvHeader.length + Number(hasToolResponses))
+      ) {
         issue(line, "row", "INVALID_ROW");
         continue;
       }
@@ -303,6 +332,7 @@ export function parseEvaluationCaseFile(format: EvaluationCaseFileFormat, bytes:
                 name: parseJson(row[0] ?? ""),
                 inputText: parseJson(row[1] ?? ""),
                 assertions: parseJson(row[2] ?? ""),
+                ...(hasToolResponses ? { toolResponses: parseJson(row[3] ?? "") } : {}),
               }
             : undefined;
       if (!Value.Check(EvaluationPortableCaseSchema, value)) {
@@ -311,6 +341,7 @@ export function parseEvaluationCaseFile(format: EvaluationCaseFileFormat, bytes:
       }
       assertEvaluationArguments(value);
       validateEvaluationAssertions(value.assertions, "/assertions");
+      validateEvaluationToolResponses(value.toolResponses, "/toolResponses");
       if (Buffer.byteLength(value.name) > 200) {
         issue(line, "name", "INVALID_FIELD");
         continue;
@@ -325,7 +356,7 @@ export function parseEvaluationCaseFile(format: EvaluationCaseFileFormat, bytes:
       if (field)
         issue(
           line,
-          "assertions",
+          field.path.startsWith("/toolResponses") ? "toolResponses" : "assertions",
           field.code === "REGEX_INVALID" ? "REGEX_INVALID" : "INVALID_FIELD",
           { path: field.path, message: field.message },
         );
@@ -343,8 +374,14 @@ export function renderEvaluationCaseFile(
 ): string {
   if (format === "jsonl") return cases.map((item) => `${JSON.stringify(item)}\n`).join("");
   const cell = (value: unknown) => `"${JSON.stringify(value).replaceAll('"', '""')}"`;
+  const hasToolResponses = cases.some((item) => item.toolResponses !== undefined);
+  const header = hasToolResponses ? [...csvHeader, csvToolResponsesHeader] : csvHeader;
   // CSV 解释完引号后仍是 JSON 字面量，不会执行以 =、+、-、@ 等开头的正文。
-  return `${csvHeader.join(",")}\r\n${cases
-    .map((item) => `${cell(item.name)},${cell(item.inputText)},${cell(item.assertions)}\r\n`)
+  return `${header.join(",")}\r\n${cases
+    .map((item) => {
+      const values = [cell(item.name), cell(item.inputText), cell(item.assertions)];
+      if (hasToolResponses) values.push(cell(item.toolResponses ?? []));
+      return `${values.join(",")}\r\n`;
+    })
     .join("")}`;
 }

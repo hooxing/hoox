@@ -67,7 +67,7 @@ export const zh = {
   commandFailed: "命令执行失败",
   plannedRuns: (total: number) => `计划启动 ${total} 次评测运行。`,
   graderBatch: (suiteId: string, batchId: string) =>
-    `评测批次 ${batchId}。在后台评测集查看，或运行 hoox eval results ${suiteId} --query batchIds=${batchId}。`,
+    `评测批次 ${batchId}。在后台的 Agent 评测记录查看，或运行 hoox eval results ${suiteId} --query batchIds=${batchId}。`,
   graderNoRevision: "Agent 没有当前发布版本，请用 --revision 指定要评测的版本。",
   graderNoEvidence: (caseName: string) => `${caseName} · 无法读取脚本评分材料`,
   graderFailed: (

@@ -533,7 +533,7 @@ describe("多轮对话评测后台界面", () => {
     });
 
     const debugBtn = Array.from(document.body.querySelectorAll("button")).find((btn) =>
-      btn.textContent?.includes("在运行记录中调试"),
+      btn.textContent?.includes("看执行过程"),
     );
     expect(debugBtn).toBeDefined();
     act(() => debugBtn?.click());

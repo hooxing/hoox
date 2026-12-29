@@ -1,4 +1,12 @@
-import { CopyOutlined, RightOutlined, StopOutlined } from "@ant-design/icons";
+import {
+  CheckOutlined,
+  ClockCircleOutlined,
+  CopyOutlined,
+  FileDoneOutlined,
+  LoadingOutlined,
+  RightOutlined,
+  StopOutlined,
+} from "@ant-design/icons";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Alert, Button, Spin } from "antd";
 import { displayError } from "./admin-error-message.js";
@@ -9,13 +17,18 @@ import {
   batchStatusLabels,
   batchWaitText,
   evaluationRedesignKey,
-  useEvaluationSessionIdentity,
   evaluationRedesignReauthorize,
   formatLatencyMs,
   formatUsageCosts,
   formatUsageTokens,
   isBatchActive,
+  useEvaluationSessionIdentity,
 } from "./evaluation-redesign-session.js";
+import {
+  type AgentRevisionSummaryItem,
+  buildRevisionLabelMap,
+  lookupRevisionLabel,
+} from "./evaluation-revision-labels.js";
 import {
   CaseDrawer,
   type MatrixRow,
@@ -28,11 +41,6 @@ import {
   useRevokeOnDenied,
   useRevokeOnDowngrade,
 } from "./evaluation-view-shared.js";
-import {
-  type AgentRevisionSummaryItem,
-  buildRevisionLabelMap,
-  lookupRevisionLabel,
-} from "./evaluation-revision-labels.js";
 import { useAdminCopy } from "./i18n/copy.js";
 
 /** 未通过排最前，其次是没有结论的，最后是通过。 */
@@ -183,6 +191,9 @@ function SessionEvaluationRunPage({
           />
         )}
         <button type="button" className="ev-link-chip" onClick={() => onOpenSuite(suiteId)}>
+          <span className="ev-suite-icon" aria-hidden="true">
+            <FileDoneOutlined />
+          </span>
           {suite.data.name} <RightOutlined />
         </button>
         <span className="ev-spacer" />
@@ -200,8 +211,14 @@ function SessionEvaluationRunPage({
         )}
       </div>
       <div className="ev-meta">
-        <span className="ev-pill">{batchStatusLabels(t)[run.status]}</span>
+        <span className="ev-pill">
+          {run.status === "completed" && <CheckOutlined aria-hidden="true" />}
+          {isBatchActive(run.status) && <LoadingOutlined aria-hidden="true" />}
+          {run.status === "cancelled" && <StopOutlined aria-hidden="true" />}
+          {batchStatusLabels(t)[run.status]}
+        </span>
         <time className="ev-pill" dateTime={run.createdAt}>
+          <ClockCircleOutlined aria-hidden="true" />
           {formatRelativeAgentTime(run.createdAt, t)}
         </time>
         {contentChanged && <span className="ev-pill is-warning">{t("evrSuiteChanged")}</span>}
@@ -245,7 +262,14 @@ function SessionEvaluationRunPage({
                   aria-current={sample.batchId === batchId}
                   onClick={() => onOpenBatch(sample.batchId)}
                 >
-                  <span>{t("evrNth", index + 1)}</span>
+                  <span className="ev-sample-head">
+                    {t("evrNth", index + 1)}
+                    {sample.batchId === batchId ? (
+                      <small>{t("evrViewing")}</small>
+                    ) : (
+                      <RightOutlined aria-hidden="true" />
+                    )}
+                  </span>
                   <Score passed={sample.passedCases} total={sample.totalCases} />
                   <ScoreBar
                     passed={sample.passedCases}
@@ -284,6 +308,7 @@ function SessionEvaluationRunPage({
                 {multiTurn && <th>{t("evrMultiTurn")}</th>}
                 {samples && <th>{t("evrRepeats", samples.length)}</th>}
                 <th>{t("evrScore")}</th>
+                <td />
               </tr>
             </thead>
             <tbody>
@@ -326,6 +351,9 @@ function SessionEvaluationRunPage({
                       </td>
                     )}
                     <td>{cell?.score === undefined ? "" : cell.score.toFixed(2)}</td>
+                    <td className="ev-row-chevron" aria-hidden="true">
+                      <RightOutlined />
+                    </td>
                   </tr>
                 );
               })}

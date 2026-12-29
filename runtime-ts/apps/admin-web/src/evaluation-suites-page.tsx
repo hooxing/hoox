@@ -181,7 +181,6 @@ function SessionSuitesPage({
           <Space wrap>
             {canCreate && (
               <>
-                <Button onClick={() => onOpenLaunch()}>{t("startRun")}</Button>
                 <Button type="primary" onClick={() => setCreateOpen(true)}>
                   {t("newEvaluationSuite")}
                 </Button>
@@ -350,7 +349,7 @@ function SessionSuitesPage({
                                   ? [
                                       {
                                         key: "launch",
-                                        label: t("startRun"),
+                                        label: t("evrLaunch"),
                                         disabled: suite.caseCount === 0,
                                         onClick: () => onOpenLaunch(suite.suiteId),
                                       },

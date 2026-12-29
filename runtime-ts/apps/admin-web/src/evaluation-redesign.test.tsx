@@ -482,7 +482,7 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
     expect(root.textContent).not.toContain("k = 1");
     expect(root.textContent).not.toContain("覆盖为：");
 
-    act(() => button(root, "发起评测运行（1 个目标）").click());
+    act(() => button(root, "开始运行").click());
     await settle();
     expect(api.launchBatches).toHaveBeenCalledWith("suite_refund", {
       expectedContentVersion: 7,
@@ -523,7 +523,7 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
     );
     await settle();
     expect(launchRoot.textContent).toContain("退款回归：评审模型供应商尚未发布。");
-    expect(button(launchRoot, "发起评测运行（1 个目标）").disabled).toBe(true);
+    expect(button(launchRoot, "开始运行").disabled).toBe(true);
     act(() => button(launchRoot, "去评审设置").click());
     expect(onOpenSuite).toHaveBeenCalledWith("suite_refund");
 
@@ -553,7 +553,7 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
     await settle();
     expect(readonlyRoot.textContent).toContain("退款回归：评审模型供应商尚未发布。");
     expect(readonlyRoot.textContent).not.toContain("去评审设置");
-    expect(button(readonlyRoot, "发起评测运行（1 个目标）").disabled).toBe(true);
+    expect(button(readonlyRoot, "开始运行").disabled).toBe(true);
   });
 
   it.each(["令牌切换", "同令牌降权", "离开发起页"])(
@@ -609,7 +609,7 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
               queryKey[2] === "launch-suite-detail" && queryKey[3] === "suite_refund",
           )?.queryKey;
         if (!suiteKey) throw new Error("未找到发起页的权限查询");
-        act(() => button(root, "发起评测运行（1 个目标）").click());
+        act(() => button(root, "开始运行").click());
         await settle();
         expect(api.launchBatches).toHaveBeenCalledTimes(1);
 
@@ -996,7 +996,7 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
     expect(drawer.textContent).toContain("关键步骤 (1)");
     expect(drawer.textContent).toContain("含流式增量 (2)");
     // 跳转到运行记录调试（点击后会自动关闭抽屉）
-    act(() => button(document.body, "在运行记录中调试 ↗").click());
+    act(() => button(document.body, "看执行过程").click());
     expect(onOpenRun).toHaveBeenCalledWith("tenant_acme", "run_eval_42");
     await settle();
 
@@ -1402,7 +1402,7 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
     await settle();
     expect(writeText).toHaveBeenCalledWith(expectedCommand);
 
-    act(() => button(document.body, "在运行记录中调试 ↗").click());
+    act(() => button(document.body, "看执行过程").click());
     expect(onOpenRun).toHaveBeenCalledWith("tenant_acme", "run_eval_waiting");
   });
 });

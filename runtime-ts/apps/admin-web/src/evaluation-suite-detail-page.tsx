@@ -219,7 +219,7 @@ function SessionSuiteDetail({
                 title={suite.caseCount === 0 ? t("addCaseBeforeRun") : undefined}
                 onClick={() => onOpenLaunch(suite.suiteId)}
               >
-                {t("startRun")}
+                {t("evrLaunch")}
               </Button>
             )}
           </Space>

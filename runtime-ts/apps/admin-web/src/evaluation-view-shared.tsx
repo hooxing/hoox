@@ -68,7 +68,8 @@ export function OutcomeTag({
   const Icon = outcomeIcon[outcome] ?? MinusOutlined;
   return (
     <span className={`ev-tag is-${outcome}`}>
-      <Icon aria-hidden="true" /> {outcomeLabels(t)[outcome]}
+      <Icon aria-hidden="true" />{" "}
+      {outcome === "failed" ? t("evrNotPassed") : outcomeLabels(t)[outcome]}
     </span>
   );
 }

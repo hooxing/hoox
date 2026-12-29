@@ -268,8 +268,8 @@ const writes: readonly Write[] = [
     name: "Agent 页内发起评测",
     path: `${agent}?tab=verify&suite=report-checks&launch=1`,
     prepare: async (page, say) => {
-      await expect(page.locator(".eval-summary-dl")).toBeVisible();
-      return page.getByRole("button", { name: say("发起评测运行", "Start evaluation run") });
+      await expect(page.locator(".ev-launch-pills")).toBeVisible();
+      return page.getByRole("button", { name: say("开始运行", "Start") });
     },
   },
   {
@@ -280,8 +280,8 @@ const writes: readonly Write[] = [
       await pick(page, say("目标版本", "Target version"));
       await button(page, say("+ 加入目标", "+ Add target")).click();
       // 只跑一次时发起按钮不等预检，预检结果出来后页面才不再变化。
-      await expect(page.locator(".eval-summary-dl")).toBeVisible();
-      return page.getByRole("button", { name: say("发起评测运行", "Start evaluation run") });
+      await expect(page.locator(".ev-launch-pills")).toBeVisible();
+      return page.getByRole("button", { name: say("开始运行", "Start") });
     },
   },
   {
@@ -291,13 +291,13 @@ const writes: readonly Write[] = [
       await pick(page, say("目标 Agent", "Target agent"));
       await pick(page, say("目标版本", "Target version"));
       await button(page, say("+ 加入目标", "+ Add target")).click();
-      await page.getByText(say("高级执行参数", "Advanced execution settings")).click();
+      await page.getByText(say("高级设置", "Advanced settings")).click();
       await page
         .getByRole("spinbutton", { name: say("每题运行次数", "Runs per test case") })
         .fill("3");
       // 预检按次数算出总运行数后才能发起。
-      await expect(page.locator("dd.eval-mono").filter({ hasText: /^9$/u })).toBeVisible();
-      return page.getByRole("button", { name: say("发起评测运行", "Start evaluation run") });
+      await expect(page.locator(".ev-launch-summary .ev-big strong")).toHaveText("9");
+      return page.getByRole("button", { name: say("开始运行", "Start") });
     },
   },
   {

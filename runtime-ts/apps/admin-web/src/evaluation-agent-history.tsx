@@ -1,10 +1,12 @@
 import {
   FileDoneOutlined,
   FileTextOutlined,
+  LoadingOutlined,
   RedoOutlined,
   RightOutlined,
   StopOutlined,
 } from "@ant-design/icons";
+import type { EvaluationRedesignResponse } from "@hoox/protocol";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Alert, Button, Checkbox, Spin } from "antd";
 import { useState } from "react";
@@ -15,13 +17,12 @@ import {
   VersionBadge,
   versionKindFor,
 } from "./agent-ui.js";
-import type { EvaluationRedesignResponse } from "@hoox/protocol";
 import type { EvaluationRedesignApiContract } from "./evaluation-redesign-api.js";
 import {
   batchStatusLabels,
   evaluationRedesignKey,
-  useEvaluationSessionIdentity,
   isBatchActive,
+  useEvaluationSessionIdentity,
 } from "./evaluation-redesign-session.js";
 import type { AgentRevisionSummaryItem } from "./evaluation-revision-labels.js";
 import {
@@ -137,6 +138,7 @@ function SessionAgentEvaluationHistory({
     <div className="ev-page">
       <div className="ev-toolbar">
         <AdminDropdownSelect
+          fullWidth={false}
           ariaLabel={t("evrSuiteFilter")}
           value={suiteId ?? ""}
           options={[
@@ -154,6 +156,7 @@ function SessionAgentEvaluationHistory({
           }
         />
         <AdminDropdownSelect
+          fullWidth={false}
           ariaLabel={t("evrVersionFilter")}
           value={revisionId ?? ""}
           options={[
@@ -186,7 +189,7 @@ function SessionAgentEvaluationHistory({
           {t("evrCompare")}
         </Button>
         <Button type="primary" onClick={onLaunch}>
-          {t("startRun")}
+          {t("evrLaunch")}
         </Button>
       </div>
 
@@ -284,7 +287,10 @@ function HistoryRow({
         <ScoreBar passed={batch.passedCases} failed={batch.failedCases} total={batch.totalCases} />
         <span className="ev-row-status">
           {isBatchActive(batch.status) ? (
-            `${batchStatusLabels(t)[batch.status]} ${done}/${batch.totalCases}`
+            <>
+              <LoadingOutlined aria-hidden="true" /> {batchStatusLabels(t)[batch.status]} {done}/
+              {batch.totalCases}
+            </>
           ) : batch.status !== "completed" ? (
             <span className="ev-pill">{batchStatusLabels(t)[batch.status]}</span>
           ) : batch.unknownCases > 0 ? (

@@ -1,9 +1,14 @@
-import { RightOutlined, SwapOutlined } from "@ant-design/icons";
+import {
+  ArrowRightOutlined,
+  FileDoneOutlined,
+  RightOutlined,
+  SwapOutlined,
+} from "@ant-design/icons";
 import { useQuery } from "@tanstack/react-query";
 import { Alert, Button, Segmented, Spin } from "antd";
 import { useState } from "react";
 import { displayError } from "./admin-error-message.js";
-import { formatRelativeAgentTime, VersionBadge, versionKindFor } from "./agent-ui.js";
+import { AgentAvatar, formatRelativeAgentTime, VersionBadge, versionKindFor } from "./agent-ui.js";
 import type { EvaluationRedesignApiContract } from "./evaluation-redesign-api.js";
 import {
   evaluationRedesignKey,
@@ -173,10 +178,25 @@ function SessionEvaluationComparePage({
   return (
     <div className="ev-page">
       <div className="ev-crumbs">
+        {badge(base)}
+        <ArrowRightOutlined aria-hidden="true" />
+        {badge(other)}
+      </div>
+      <div className="ev-crumbs">
         <button type="button" className="ev-link-chip" onClick={() => onOpenSuite(suiteId)}>
+          <span className="ev-suite-icon" aria-hidden="true">
+            <FileDoneOutlined />
+          </span>
           {suite.data.name} <RightOutlined />
         </button>
-        <span className="ev-muted">{names.filter(Boolean).join(" · ")}</span>
+        {names.map(
+          (name) =>
+            name && (
+              <span className="ev-pill" key={name}>
+                <AgentAvatar name={name} size="sm" /> {name}
+              </span>
+            ),
+        )}
         {other.suiteVersionDiffers && (
           <span className="ev-pill is-warning">{t("evrSuiteChanged")}</span>
         )}

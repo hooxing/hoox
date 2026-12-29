@@ -917,7 +917,7 @@ for (const locale of ["zh-CN", "en"] as const) {
       `/admin/evaluations/suite_locale/launch?definitionId=${agent.id}&revisionId=${revisionId}`,
     );
     const zh = locale === "zh-CN";
-    await page.getByText(zh ? "高级执行参数" : "Advanced execution settings").click();
+    await page.getByText(zh ? "高级设置" : "Advanced settings").click();
     const repeats = page.getByRole("spinbutton", {
       name: zh ? "每题运行次数" : "Runs per test case",
     });
@@ -926,7 +926,7 @@ for (const locale of ["zh-CN", "en"] as const) {
     const summary = page.getByRole("complementary", {
       name: zh ? "运行预检与预估" : "Preflight and estimate",
     });
-    await expect(summary.getByText("42", { exact: true })).toBeVisible();
+    await expect(summary.locator(".ev-big strong")).toHaveText("42");
     await expect(page.locator(".platform-content")).not.toContainText(
       /agent_locale|suite_locale|revision_locale/,
     );
@@ -1209,6 +1209,7 @@ for (const locale of ["zh-CN", "en"] as const) {
         .click();
       const dialog = page.getByRole("dialog");
       await expect(dialog.getByRole("region", { name: label })).toContainText(body);
+      await dialog.locator(".ev-trace > summary").click();
       const marker = dialog
         .locator(".eval-traj-ledger")
         .getByRole("button", { name: /tool\.completed/u });
@@ -1838,14 +1839,14 @@ test.describe("Admin trim batch 3", () => {
 
       await page.goto(`${detail}?tab=evaluations&revisionId=${revisionId}`);
       await expect(page.getByRole("tab", { selected: true })).toHaveText(verify);
-      await page.getByRole("button", { name: zh ? "发起运行" : "Start run" }).click();
-      const launchForm = page.locator(".eval-launch-card").filter({ has: page.locator("summary") });
+      await page.getByRole("button", { name: zh ? "发起评测" : "Start evaluation" }).click();
+      const launchForm = page.locator(".ev-launch-advanced");
       const concurrency = launchForm.getByRole("spinbutton", {
         name: zh ? "单批次最大并发" : "Max concurrency per batch",
         includeHidden: true,
       });
       const advanced = launchForm.locator("summary");
-      await expect(advanced).toHaveText(zh ? "高级执行参数" : "Advanced execution settings");
+      await expect(advanced).toHaveText(zh ? "高级设置" : "Advanced settings");
       await expect(concurrency).toBeHidden();
       await shot("verification");
       await advanced.press("Enter");
@@ -2150,7 +2151,7 @@ test.describe("Admin language", () => {
           }
           if (route === "evaluations/launch")
             await expect(
-              page.getByText(/preflight|pre-check|evaluation run/i).first(),
+              page.getByRole("heading", { name: /start evaluation|发起评测/i }),
             ).toBeVisible();
           if (route === "agent-definitions")
             await expect(page.getByText(name, { exact: true })).toBeVisible();

@@ -273,7 +273,7 @@ test("评测预检失败带评测集名、禁用发起并直达评测集页面",
 
   const preflight = page.getByLabel("预检与预估");
   await expect(preflight).toContainText(`${suiteBroken.name}：评审模型供应商尚未发布。`);
-  await expect(page.getByRole("button", { name: /发起评测运行/u })).toBeDisabled();
+  await expect(page.getByRole("button", { name: /开始运行/u })).toBeDisabled();
   await preflight.getByRole("button", { name: "去评审设置" }).click();
   await expect(page).toHaveURL(new RegExp(`/evaluations/${suiteBroken.suiteId}`));
 });

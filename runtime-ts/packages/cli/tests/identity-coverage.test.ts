@@ -62,7 +62,7 @@ const otherKeys = new Set([
 /** `name`、`displayName` 是否指人因接口而异，按完整路径归类。 */
 const objectNames: Readonly<Record<string, readonly string[]>> = {
   listModelProviders: ["items[].configuration.displayName", "items[].configuration.models[].name"],
-  listExternalTools: ["batches[].displayName", "drafts[].displayName"],
+  listExternalTools: ["batches[].displayName", "drafts[].displayName", "httpDrafts[].displayName"],
   createMcpToolDraft: ["displayName"],
   updateMcpToolDraft: ["displayName"],
   publishMcpToolDraft: ["displayName"],

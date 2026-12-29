@@ -11,7 +11,9 @@ import {
   evaluationRedesignRoutes,
 } from "./admin-evaluation-redesign.js";
 import {
+  AdminCreateHttpDraftSchema,
   AdminExternalToolGenerationSchema,
+  AdminUpdateHttpDraftSchema,
   AdminUpdateMcpDraftSchema,
   CliCreateMcpDraftSchema,
 } from "./admin-external-tool.js";
@@ -43,6 +45,8 @@ const screeningTenant = `${adminRunScreeningPath}/:tenantId`;
 const screeningBatch = `${screeningTenant}/batches/:batchId`;
 const tools = `${control}/external-tools`;
 const toolDraft = `${tools}/mcp-drafts/:draftId`;
+const httpDrafts = `${tools}/http-drafts`;
+const httpDraft = `${httpDrafts}/:draftId`;
 const skillSubmissions = "/v1/admin/skill-submissions";
 
 type OperationOptions = {
@@ -217,6 +221,9 @@ export const adminOperations = {
   listScreeningResults: operation("GET", `${screeningBatch}/results`, "screening:read"),
   cancelScreeningBatch: operation("POST", `${screeningBatch}/cancel`, "screening:run"),
   getScreeningTrends: operation("GET", `${screeningTenant}/trends`, "screening:read"),
+  createHttpToolDraft: operation("POST", httpDrafts, "external-tools:write", created),
+  updateHttpToolDraft: operation("PUT", httpDraft, "external-tools:write", keyed),
+  publishHttpToolDraft: operation("POST", `${httpDraft}/publish`, "external-tools:write", created),
 } as const;
 
 // 试跑走运行时 API，它的 400 不带字段路径，命令行在发送前按同样的字段约束检查。
@@ -241,6 +248,9 @@ const cliInputSchemas = {
   updateMcpToolDraft: AdminUpdateMcpDraftSchema,
   probeMcpToolDraft: AdminExternalToolGenerationSchema,
   publishMcpToolDraft: AdminExternalToolGenerationSchema,
+  createHttpToolDraft: AdminCreateHttpDraftSchema,
+  updateHttpToolDraft: AdminUpdateHttpDraftSchema,
+  publishHttpToolDraft: AdminExternalToolGenerationSchema,
   createSkillSubmission: CreateSkillSubmissionRequestSchema,
   publishSkillSubmission: PublishSkillSubmissionRequestSchema,
   draftEvaluationImportCases: evaluationRedesignRoutes.draftImportCases.body,

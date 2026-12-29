@@ -652,8 +652,43 @@ describe("Agent 卡片列表、共用顶栏与左配置右试跑", () => {
     expect(onBack).toHaveBeenCalledOnce();
   });
 
-  it("6. 只读角色隐藏右侧试跑面板且配置只读", async () => {
-    const { api } = makeAgentApi({ canManage: false });
+  it("6. 只读角色隐藏右侧试跑面板且配置只读，并从版本内容显示已固定的模型名", async () => {
+    const pinnedRev7 = makeRevision({
+      id: "rev_7",
+      revision: 7,
+      status: "published",
+      content: {
+        ...makeRevision().content,
+        model: {
+          mode: "pinned",
+          providerKey: "openai",
+          providerRevision: 2,
+          modelId: "gpt-4.1",
+        },
+      },
+    });
+    const { api } = makeAgentApi({
+      canManage: false,
+      revisions: [toSummary(pinnedRev7, true)],
+      revisionContents: { rev_7: pinnedRev7 },
+    });
+    vi.mocked(api.listAgentDefinitions).mockResolvedValueOnce({
+      canManage: false,
+      defaultHarnessPrompt: "平台默认规则",
+      builtinToolLimit: [],
+      pinnedModelOptions: [],
+      externalToolOptions: [],
+      skillOptions: [],
+      items: [
+        {
+          definition: makeDefinition({ currentRevisionId: "rev_7" }),
+          revision: toSummary(pinnedRev7),
+          description: pinnedRev7.content.description,
+          pendingDraftRevisionId: null,
+          pendingDraftRevision: null,
+        },
+      ] as unknown as AdminAgentDefinitionList["items"],
+    });
     const view = render(
       <AntApp>
         <AgentDefinitionsPage
@@ -672,5 +707,543 @@ describe("Agent 卡片列表、共用顶栏与左配置右试跑", () => {
     expect(
       view.querySelector<HTMLTextAreaElement>('textarea[aria-label="Agent 指令"]')?.readOnly,
     ).toBe(true);
+    expect(
+      view.querySelector<HTMLButtonElement>('button[aria-label="模型"]')?.textContent,
+    ).toContain("gpt-4.1 · openai");
+  });
+
+  it("7. 冲突后点「刷新最新版本」先确认丢弃本地未保存改动；取消不覆盖他人修改，确认后载入他人最新内容", async () => {
+    const rev8 = makeRevision({
+      id: "rev_8",
+      revision: 8,
+      status: "draft",
+      content: { ...makeRevision().content, operatorInstructions: "原始第 8 版指令" },
+    });
+    const rev9FromOther = makeRevision({
+      id: "rev_9_other",
+      revision: 9,
+      status: "draft",
+      versionNotes: "乙保存的新指令",
+      content: { ...rev8.content, operatorInstructions: "乙保存的新指令内容" },
+    });
+    let currentDef = makeDefinition({ generation: 8 });
+    let currentRevisions = [toSummary(rev8, false)];
+    const revisionContents: Record<string, AgentRevisionDto> = {
+      rev_8: rev8,
+      rev_9_other: rev9FromOther,
+    };
+
+    const { api } = makeAgentApi({
+      definition: currentDef,
+      revisions: currentRevisions,
+      revisionContents,
+    });
+    vi.mocked(api.listAgentRevisions).mockImplementation(async () => ({
+      definition: currentDef,
+      items: currentRevisions,
+    }));
+    vi.mocked(api.saveAgentRevision).mockImplementation(async (_id, input) => {
+      if (input.expectedGeneration !== currentDef.generation) {
+        throw new AdminApiError("conflict", 409, false);
+      }
+      return makeRevision({
+        id: input.revisionId,
+        revision: 10,
+        status: "draft",
+        content: input.content,
+      });
+    });
+
+    const startRun = vi.fn(
+      async (_input: PlaygroundInput, _key: string): Promise<PlaygroundReceipt> => ({
+        tenantId: "t_1",
+        threadId: "thread_conflict",
+        runId: "run_after_refresh",
+      }),
+    );
+
+    const view = render(
+      <AntApp>
+        <AgentDefinitionsPage
+          api={api}
+          evaluationRedesignApi={makeEvalApi()}
+          destination={{ kind: "detail", id: "agent_gw" }}
+          playgroundRunApi={makeRunApi()}
+          playgroundStartRun={startRun}
+          onOpen={vi.fn()}
+          onBack={vi.fn()}
+        />
+      </AntApp>,
+    );
+    await settle();
+
+    // 甲修改名称；与此同时乙已把后端推进到 generation=9 与 rev_9_other
+    enter(view.querySelector<HTMLInputElement>('input[aria-label="显示名称"]')!, "甲改的名称");
+    currentDef = makeDefinition({ generation: 9 });
+    currentRevisions = [toSummary(rev9FromOther, false), toSummary(rev8, false)];
+
+    const chatInput = view.querySelector<HTMLTextAreaElement>('textarea[aria-label="用户消息"]')!;
+    const sendBtn = () => view.querySelector<HTMLButtonElement>('button[aria-label="发送"]')!;
+    enter(chatInput, "测试冲突");
+    act(() => sendBtn().click());
+    await settle();
+
+    // 首次发送收到 409，保留输入且未发送
+    expect(api.saveAgentRevision).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(api.saveAgentRevision).mock.calls[0]?.[1].expectedGeneration).toBe(8);
+    expect(startRun).not.toHaveBeenCalled();
+    expect(view.textContent).toContain("别人先改过这个 Agent，消息未发送");
+
+    // 点击「刷新最新版本」应先弹出确认；点击「继续编辑」取消后不丢本地改动，再次发送仍带旧 generation=8，绝不覆盖乙的修改
+    act(() => button(view, "刷新最新版本").click());
+    await settle();
+    expect(document.body.textContent).toContain("放弃未保存的改动并刷新");
+    act(() => button(document.body, "继续编辑").click());
+    await settle();
+    expect(view.querySelector<HTMLInputElement>('input[aria-label="显示名称"]')?.value).toBe(
+      "甲改的名称",
+    );
+    act(() => sendBtn().click());
+    await settle();
+    expect(api.saveAgentRevision).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(api.saveAgentRevision).mock.calls[1]?.[1].expectedGeneration).toBe(8);
+    expect(startRun).not.toHaveBeenCalled();
+
+    // 再次点击「刷新最新版本」并确认「放弃并刷新」：左栏换成乙的最新内容，随后发送直接跑第 9 版而不覆盖乙
+    act(() => button(view, "刷新最新版本").click());
+    await settle();
+    act(() => button(document.body, "放弃并刷新").click());
+    await settle();
+
+    expect(
+      view.querySelector<HTMLTextAreaElement>('textarea[aria-label="Agent 指令"]')?.value,
+    ).toBe("乙保存的新指令内容");
+    enter(chatInput, "刷新后发送");
+    act(() => sendBtn().click());
+    await settle();
+    expect(api.saveAgentRevision).toHaveBeenCalledTimes(2);
+    expect(startRun).toHaveBeenCalledTimes(1);
+    expect(startRun.mock.calls[0]?.[0].revisionId).toBe("rev_9_other");
+  });
+
+  it("8. 新建 Agent 自动保存返回时只更新版本号和 generation，不覆盖请求期间继续修改的输入", async () => {
+    const { api } = makeAgentApi();
+    const pendingCreate =
+      Promise.withResolvers<
+        Awaited<ReturnType<AgentDefinitionApiContract["createAgentDefinition"]>>
+      >();
+    const pendingSave =
+      Promise.withResolvers<Awaited<ReturnType<AgentDefinitionApiContract["saveAgentRevision"]>>>();
+    vi.mocked(api.createAgentDefinition).mockImplementationOnce(() => pendingCreate.promise);
+    vi.mocked(api.saveAgentRevision).mockImplementationOnce(() => pendingSave.promise);
+
+    const startRun = vi.fn(
+      async (): Promise<PlaygroundReceipt> => ({
+        tenantId: "t_1",
+        threadId: "thread_create",
+        runId: `run_${startRun.mock.calls.length}`,
+      }),
+    );
+
+    const view = render(
+      <AntApp>
+        <AgentDefinitionsPage
+          api={api}
+          evaluationRedesignApi={makeEvalApi()}
+          destination={{ kind: "create" }}
+          playgroundRunApi={makeRunApi()}
+          playgroundStartRun={startRun}
+          onOpen={vi.fn()}
+          onBack={vi.fn()}
+        />
+      </AntApp>,
+    );
+    await settle();
+
+    const nameInput = view.querySelector<HTMLInputElement>('input[aria-label="显示名称"]')!;
+    const descInput = view.querySelector<HTMLTextAreaElement>('textarea[aria-label="简介"]')!;
+    const instrInput = view.querySelector<HTMLTextAreaElement>(
+      'textarea[aria-label="Agent 指令"]',
+    )!;
+    enter(nameInput, "初版名称");
+    enter(descInput, "初版简介");
+    enter(instrInput, "初版指令");
+
+    // 首次发送触发 createAgentDefinition；在响应返回前继续修改名称
+    const chatInput = view.querySelector<HTMLTextAreaElement>('textarea[aria-label="用户消息"]')!;
+    enter(chatInput, "第一句");
+    act(() => view.querySelector<HTMLButtonElement>('button[aria-label="发送"]')!.click());
+    await settle();
+    expect(api.createAgentDefinition).toHaveBeenCalledTimes(1);
+
+    enter(nameInput, "请求期间改的新名称");
+    const createPayload = vi.mocked(api.createAgentDefinition).mock.calls[0]?.[0];
+    if (!createPayload) throw new Error("缺少创建载荷");
+    pendingCreate.resolve({
+      definition: makeDefinition({ id: createPayload.id, status: "draft", generation: 1 }),
+      revision: makeRevision({
+        id: createPayload.revisionId,
+        definitionId: createPayload.id,
+        revision: 1,
+        content: createPayload.content,
+      }),
+    });
+    await settle();
+
+    // 响应返回后，请求期间输入的新名称完好保留
+    expect(nameInput.value).toBe("请求期间改的新名称");
+    expect(startRun).toHaveBeenCalledTimes(1);
+
+    // 再次发送触发 saveAgentRevision（带 generation=1），在途再次改名也不被响应覆盖
+    enter(chatInput, "第二句");
+    act(() => view.querySelector<HTMLButtonElement>('button[aria-label="发送"]')!.click());
+    await settle();
+    expect(api.saveAgentRevision).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(api.saveAgentRevision).mock.calls[0]?.[1].expectedGeneration).toBe(1);
+    expect(vi.mocked(api.saveAgentRevision).mock.calls[0]?.[1].content.displayName).toBe(
+      "请求期间改的新名称",
+    );
+
+    enter(nameInput, "第二次在途名称");
+    const savePayload = vi.mocked(api.saveAgentRevision).mock.calls[0]?.[1];
+    if (!savePayload) throw new Error("缺少保存载荷");
+    pendingSave.resolve(
+      makeRevision({
+        id: savePayload.revisionId,
+        definitionId: createPayload.id,
+        revision: 2,
+        content: savePayload.content,
+      }),
+    );
+    await settle();
+    expect(nameInput.value).toBe("第二次在途名称");
+  });
+
+  it("9. 切版本时若目标版本详情尚未载入完，左栏显示载入中且禁止发送试跑", async () => {
+    const rev8 = makeRevision({
+      id: "rev_8",
+      revision: 8,
+      status: "draft",
+      content: { ...makeRevision().content, operatorInstructions: "第 8 版指令内容" },
+    });
+    const rev5 = makeRevision({
+      id: "rev_5",
+      revision: 5,
+      status: "published",
+      content: { ...rev8.content, operatorInstructions: "第 5 版指令内容" },
+    });
+    const pendingRev5 = Promise.withResolvers<AgentRevisionDto>();
+    const { api } = makeAgentApi({
+      revisions: [toSummary(rev8, false), toSummary(rev5, true)],
+      revisionContents: { rev_8: rev8, rev_5: rev5 },
+    });
+    vi.mocked(api.readAgentRevision).mockImplementation(async (_id, revId) => {
+      if (revId === "rev_5") return pendingRev5.promise;
+      return rev8;
+    });
+
+    const startRun = vi.fn(
+      async (_input: PlaygroundInput, _key: string): Promise<PlaygroundReceipt> => ({
+        tenantId: "t_1",
+        threadId: "thread_rev5",
+        runId: "run_rev5",
+      }),
+    );
+
+    const view = render(
+      <AntApp>
+        <AgentDefinitionsPage
+          api={api}
+          evaluationRedesignApi={makeEvalApi()}
+          destination={{ kind: "detail", id: "agent_gw" }}
+          playgroundRunApi={makeRunApi()}
+          playgroundStartRun={startRun}
+          onOpen={vi.fn()}
+          onBack={vi.fn()}
+        />
+      </AntApp>,
+    );
+    await settle();
+    expect(
+      view.querySelector<HTMLTextAreaElement>('textarea[aria-label="Agent 指令"]')?.value,
+    ).toBe("第 8 版指令内容");
+
+    // 切换到第 5 版：详情请求仍挂起时，左栏显示载入中（不展示第 8 版指令），且发送按钮禁用
+    const verBtn = view.querySelector<HTMLButtonElement>(".agent-ebar-versions button.agent-ver")!;
+    act(() => verBtn.click());
+    const verMenu = document.querySelector<HTMLElement>(".agent-ver-menu")!;
+    const rev5Option = [...verMenu.querySelectorAll<HTMLButtonElement>("button")].find((el) =>
+      el.textContent?.includes("第 5 版"),
+    )!;
+    act(() => rev5Option.click());
+    await settle();
+
+    expect(view.querySelector('textarea[aria-label="Agent 指令"]')).toBeNull();
+    expect(view.querySelector(".agent-split-cfg .ant-spin")).not.toBeNull();
+    const chatInput = view.querySelector<HTMLTextAreaElement>('textarea[aria-label="用户消息"]')!;
+    const sendBtn = view.querySelector<HTMLButtonElement>('button[aria-label="发送"]')!;
+    enter(chatInput, "加载期间尝试发送");
+    expect(sendBtn.disabled).toBe(true);
+    act(() => sendBtn.click());
+    await settle();
+    expect(startRun).not.toHaveBeenCalled();
+
+    // 第 5 版详情返回后，左栏渲染第 5 版指令且可正常发送第 5 版试跑
+    pendingRev5.resolve(rev5);
+    await settle();
+    expect(
+      view.querySelector<HTMLTextAreaElement>('textarea[aria-label="Agent 指令"]')?.value,
+    ).toBe("第 5 版指令内容");
+    expect(sendBtn.disabled).toBe(false);
+    act(() => sendBtn.click());
+    await settle();
+    expect(startRun).toHaveBeenCalledTimes(1);
+    expect(startRun.mock.calls[0]?.[0].revisionId).toBe("rev_5");
+  });
+
+  it("10. 切到「评测」或「发布与交付」页签再切回「配置」，不清空已开始的试跑对话且续聊保留 threadId", async () => {
+    const { api } = makeAgentApi();
+    const startRun = vi.fn(
+      async (_input: PlaygroundInput, _key: string): Promise<PlaygroundReceipt> => ({
+        tenantId: "t_1",
+        threadId: "thread_keep_1",
+        runId: `run_${startRun.mock.calls.length}`,
+      }),
+    );
+
+    const view = render(
+      <AntApp>
+        <AgentDefinitionsPage
+          api={api}
+          evaluationRedesignApi={makeEvalApi()}
+          destination={{ kind: "detail", id: "agent_gw" }}
+          playgroundRunApi={makeRunApi("已回复第一轮")}
+          playgroundStartRun={startRun}
+          onOpen={vi.fn()}
+          onBack={vi.fn()}
+        />
+      </AntApp>,
+    );
+    await settle();
+
+    const chatInput = view.querySelector<HTMLTextAreaElement>('textarea[aria-label="用户消息"]')!;
+    const sendBtn = () => view.querySelector<HTMLButtonElement>('button[aria-label="发送"]')!;
+    enter(chatInput, "第一轮对话");
+    act(() => sendBtn().click());
+    await settle();
+    expect(view.querySelector(".agent-chat-msgs")?.textContent).toContain("第一轮对话");
+
+    // 切到「评测」再切到「发布与交付」，最后切回「配置」
+    const tab = (label: string) =>
+      [...view.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(
+        (el) => el.textContent?.trim() === label,
+      )!;
+    act(() => tab("评测").click());
+    await settle();
+    act(() => tab("发布与交付").click());
+    await settle();
+    act(() => tab("配置").click());
+    await settle();
+
+    expect(view.querySelector(".agent-chat-msgs")?.textContent).toContain("第一轮对话");
+    expect(view.querySelector(".agent-chat-msgs")?.textContent).toContain("已回复第一轮");
+
+    enter(chatInput, "切页签后继续追问");
+    act(() => sendBtn().click());
+    await settle();
+    expect(startRun).toHaveBeenCalledTimes(2);
+    expect(startRun.mock.calls[1]?.[0].threadId).toBe("thread_keep_1");
+  });
+
+  it("11. 试跑失败后仅修改模拟返回值时必须生成新的幂等键，同内容重试沿用原幂等键", async () => {
+    const { api } = makeAgentApi();
+    const startRun = vi
+      .fn<(input: PlaygroundInput, key: string) => Promise<PlaygroundReceipt>>()
+      .mockRejectedValueOnce(new Error("network lost 1"))
+      .mockRejectedValueOnce(new Error("network lost 2"))
+      .mockResolvedValueOnce({
+        tenantId: "t_1",
+        threadId: "thread_mock_key",
+        runId: "run_mock_ok",
+      });
+
+    const view = render(
+      <AntApp>
+        <AgentDefinitionsPage
+          api={api}
+          evaluationRedesignApi={makeEvalApi()}
+          destination={{ kind: "detail", id: "agent_gw" }}
+          playgroundRunApi={makeRunApi()}
+          playgroundStartRun={startRun}
+          onOpen={vi.fn()}
+          onBack={vi.fn()}
+        />
+      </AntApp>,
+    );
+    await settle();
+
+    // 打开模拟返回值抽屉并设置第一份 mock
+    act(() =>
+      [...view.querySelectorAll<HTMLButtonElement>(".agent-runs-as.is-clickable")][0]!.click(),
+    );
+    await settle();
+    const mockTextarea =
+      document.body.querySelector<HTMLTextAreaElement>(".agent-drawer textarea")!;
+    enter(mockTextarea, '{"http__policy_search":{"hits":1}}');
+    act(() => button(document.body, "完成").click());
+    await settle();
+
+    const chatInput = view.querySelector<HTMLTextAreaElement>('textarea[aria-label="用户消息"]')!;
+    const sendBtn = () => view.querySelector<HTMLButtonElement>('button[aria-label="发送"]')!;
+    enter(chatInput, "查政策");
+
+    // 第 1 次失败
+    act(() => sendBtn().click());
+    await settle();
+    // 原样重试第 2 次（也失败）：沿用同一幂等键
+    act(() => sendBtn().click());
+    await settle();
+    expect(startRun).toHaveBeenCalledTimes(2);
+    const key1 = startRun.mock.calls[0]?.[1];
+    const key2 = startRun.mock.calls[1]?.[1];
+    expect(key1).toBeTruthy();
+    expect(key2).toBe(key1);
+
+    // 修改模拟返回值后再发同一条消息：必须换新的幂等键
+    act(() =>
+      [...view.querySelectorAll<HTMLButtonElement>(".agent-runs-as.is-clickable")][0]!.click(),
+    );
+    await settle();
+    enter(
+      document.body.querySelector<HTMLTextAreaElement>(".agent-drawer textarea")!,
+      '{"http__policy_search":{"hits":2}}',
+    );
+    act(() => button(document.body, "完成").click());
+    await settle();
+
+    act(() => sendBtn().click());
+    await settle();
+    expect(startRun).toHaveBeenCalledTimes(3);
+    const key3 = startRun.mock.calls[2]?.[1];
+    expect(key3).toBeTruthy();
+    expect(key3).not.toBe(key1);
+  });
+
+  it("12. 同页保存草稿后立即从「⋯」导入 YAML，校验使用当前页面最新的 generation", async () => {
+    let latestGeneration = 8;
+    const { api, rev8 } = makeAgentApi();
+    vi.mocked(api.listAgentRevisions).mockImplementation(async () => ({
+      definition: makeDefinition({ generation: latestGeneration }),
+      items: [toSummary(rev8, false)],
+    }));
+    vi.mocked(api.saveAgentRevision).mockImplementationOnce(async (_id, input) => {
+      latestGeneration = 9;
+      return makeRevision({
+        id: input.revisionId,
+        revision: 9,
+        status: "draft",
+        content: input.content,
+      });
+    });
+
+    const view = render(
+      <AntApp>
+        <AgentDefinitionsPage
+          api={api}
+          evaluationRedesignApi={makeEvalApi()}
+          destination={{ kind: "detail", id: "agent_gw" }}
+          onOpen={vi.fn()}
+          onBack={vi.fn()}
+        />
+      </AntApp>,
+    );
+    await settle();
+
+    // 同页修改并保存，使历史 definition.generation 推进到 9（列表缓存仍为 8）
+    enter(view.querySelector<HTMLInputElement>('input[aria-label="显示名称"]')!, "保存后的名称");
+    act(() => button(view, "保存").click());
+    await settle();
+
+    // 从「⋯」打开导入弹窗并校验
+    act(() => view.querySelector<HTMLButtonElement>('button[aria-label="更多操作"]')!.click());
+    await settle();
+    act(() => button(document.body, "导入 YAML 为新草稿").click());
+    await settle();
+    enter(
+      document.body.querySelector<HTMLTextAreaElement>('textarea[aria-label="Agent YAML 配置"]')!,
+      "schemaVersion: 1\n",
+    );
+    act(() => button(document.body, "校验配置").click());
+    await settle();
+
+    expect(api.validateAgentConfiguration).toHaveBeenCalledWith(
+      "schemaVersion: 1\n",
+      "agent_gw",
+      9,
+    );
+  });
+
+  it("13. 保存后版本读取失败时保留已存内容；重连读出他人的新草稿时，仍保留继续编辑的内容并按自己的 generation 报冲突", async () => {
+    const { api, rev8 } = makeAgentApi();
+    const mine = makeRevision({
+      id: "rev_9_mine",
+      revision: 9,
+      content: { ...rev8.content, displayName: "甲保存的名称" },
+    });
+    const theirs = makeRevision({ id: "rev_10_other", revision: 10 });
+    let definition = makeDefinition({ generation: 8 });
+    let items = [toSummary(rev8, false)];
+    let offline = false;
+    vi.mocked(api.listAgentRevisions).mockImplementation(async () => {
+      if (offline) throw new Error("network");
+      return { definition, items };
+    });
+    vi.mocked(api.readAgentRevision).mockImplementation(
+      async (_id, revisionId) =>
+        [rev8, mine, theirs].find((item) => item.id === revisionId) ?? rev8,
+    );
+    vi.mocked(api.saveAgentRevision)
+      .mockImplementationOnce(async () => {
+        offline = true;
+        return mine;
+      })
+      .mockRejectedValue(new AdminApiError("conflict", 409, false));
+    const startRun = vi.fn(
+      async (): Promise<PlaygroundReceipt> => ({ tenantId: "t_1", threadId: "th", runId: "r" }),
+    );
+
+    const view = render(
+      <AntApp>
+        <AgentDefinitionsPage
+          api={api}
+          evaluationRedesignApi={makeEvalApi()}
+          destination={{ kind: "detail", id: "agent_gw" }}
+          playgroundRunApi={makeRunApi()}
+          playgroundStartRun={startRun}
+          onOpen={vi.fn()}
+          onBack={vi.fn()}
+        />
+      </AntApp>,
+    );
+    await settle();
+    const name = () => view.querySelector<HTMLInputElement>('input[aria-label="显示名称"]');
+    enter(name()!, "甲保存的名称");
+    act(() => button(view, "保存").click());
+    await settle();
+    expect(name()?.value).toBe("甲保存的名称");
+
+    enter(name()!, "甲继续改的名称");
+    offline = false;
+    definition = makeDefinition({ generation: 10 });
+    items = [toSummary(theirs, false), toSummary(mine, false), toSummary(rev8, false)];
+    act(() => button(view, "立即重连").click());
+    await settle();
+    expect(name()?.value).toBe("甲继续改的名称");
+
+    enter(view.querySelector<HTMLTextAreaElement>('textarea[aria-label="用户消息"]')!, "试一下");
+    act(() => view.querySelector<HTMLButtonElement>('button[aria-label="发送"]')!.click());
+    await settle();
+    expect(vi.mocked(api.saveAgentRevision).mock.calls[1]?.[1].expectedGeneration).toBe(9);
+    expect(startRun).not.toHaveBeenCalled();
   });
 });

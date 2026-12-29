@@ -30,6 +30,78 @@ describe("hoox 管理工作流", () => {
     expect(stderr).toHaveBeenCalledWith(expect.stringContaining("已按后台权限审计"));
   });
 
+  it.each([true, false])("只在可读取正文时提取试跑最终回复（%s）", async (contentAccess) => {
+    const reply = (text: string, stopReason?: string) => ({
+      kind: "assistant",
+      event: "message",
+      detail: { text, stopReason },
+    });
+    const records = [
+      reply("旧回复", "stop"),
+      reply("调用工具之前的说明", "toolUse"),
+      reply("最终回复", "stop"),
+      reply("长度受限的输出", "length"),
+      reply("尚未完成的输出"),
+    ];
+    const data = { run: { status: "succeeded" }, contentAccess, timeline: { records } };
+    const fetcher = vi.fn<typeof fetch>(async () => envelope(data));
+    const stdout = vi.fn();
+    expect(
+      await runCli(["playground", "status", "tenant_example", "run_example", "--wait", "--json"], {
+        env,
+        fetcher,
+        stdout,
+      }),
+    ).toBe(0);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(stdout.mock.calls[0]?.[0]).data).toEqual({
+      ...data,
+      finalReply: contentAccess ? "最终回复" : null,
+    });
+  });
+
+  it.each(["zh", "en"])("试跑帮助列出 mock 键和示例（%s）", async (lang) => {
+    const stdout = vi.fn();
+    expect(
+      await runCli(["playground", "start", "--help"], {
+        env: { ...env, HOOX_LANG: lang },
+        stdout,
+      }),
+    ).toBe(0);
+    const usage = stdout.mock.calls[0]?.[0];
+    expect(usage).toContain('"mocks"');
+    expect(usage).toContain('"lookup_order"');
+    expect(usage).toContain("toolVersionId");
+    expect(usage).toContain("modelToolName");
+  });
+
+  it.each([["create"], ["save", "agent_example"]])(
+    "显示 agent %s 的 Schema 拒绝原因",
+    async (...args) => {
+      const message = "content.tools.clientTools[0].inputSchema 不支持 minLength。";
+      const fetcher = vi.fn<typeof fetch>(async () =>
+        Response.json(
+          {
+            version: "v1",
+            requestId: "req_schema",
+            error: { code: "BAD_REQUEST", message },
+          },
+          { status: 400 },
+        ),
+      );
+      const stdout = vi.fn();
+      expect(
+        await runCli(["agent", ...args, "--input", "agent.json", "--json"], {
+          env,
+          fetcher,
+          stdout,
+          readFile: async () => "{}",
+        }),
+      ).toBe(2);
+      expect(JSON.parse(stdout.mock.calls[0]?.[0]).error.message).toBe(message);
+    },
+  );
+
   it("读取单个评测集时原样给出评审设置", async () => {
     const reviewer = {
       model: { mode: "pinned", providerKey: "provider_example", modelId: "judge-example" },
@@ -135,6 +207,163 @@ describe("hoox 管理工作流", () => {
     expect(fetcher).not.toHaveBeenCalled();
     expect(stdout.mock.calls.flat().join()).not.toContain(placeholder);
     expect(stderr).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["create", [], "POST", ""],
+    ["update", ["draft_example"], "PUT", "/draft_example"],
+    ["publish", ["draft_example"], "POST", "/draft_example/publish"],
+  ] as const)(
+    "tool %s --http 按帮助示例调用 HTTP 草稿路由并拒绝凭据字段",
+    async (action, path, method, suffix) => {
+      const args = ["tool", action, ...path, "--http"];
+      const help = vi.fn();
+      expect(await runCli([...args, "--help"], { env, stdout: help })).toBe(0);
+      const usage = String(help.mock.calls[0]?.[0]);
+      expect(usage).toContain("external-tools:write");
+      const input = JSON.parse(usage.slice(usage.indexOf("{\n")));
+      if (action !== "publish") expect(input.settings.httpSpec.auth.kind).toBe("none");
+
+      const setupPath = "/admin/external-tools/http?draft=draft_example";
+      const data =
+        action === "publish"
+          ? { source: "http", batchId: "batch_example" }
+          : { credentialConfigured: false, credentialSetupUrl: setupPath };
+      const fetcher = vi.fn<typeof fetch>(async () => envelope(data));
+      const stdout = vi.fn();
+      const dependencies = { env, fetcher, stdout };
+      const command = [
+        ...args,
+        "--input",
+        "http.json",
+        "--idempotency-key",
+        "http-test-key",
+        "--json",
+      ];
+      expect(
+        await runCli(command, {
+          ...dependencies,
+          readFile: async () => JSON.stringify(input),
+        }),
+      ).toBe(0);
+      const [url, request] = fetcher.mock.calls[0] ?? [];
+      expect(String(url)).toBe(
+        `${env.HOOX_URL}/v1/admin/control/external-tools/http-drafts${suffix}`,
+      );
+      expect(request?.method).toBe(method);
+      expect(new Headers(request?.headers).get("idempotency-key")).toBe("http-test-key");
+      expect(JSON.parse(String(request?.body))).toEqual(input);
+      expect(JSON.parse(stdout.mock.calls[0]?.[0]).data).toEqual(
+        action === "publish"
+          ? data
+          : { ...data, credentialSetupUrl: `${env.HOOX_URL}${setupPath}` },
+      );
+
+      fetcher.mockClear();
+      stdout.mockClear();
+      const placeholder = "secret-test-placeholder";
+      expect(
+        await runCli(command, {
+          ...dependencies,
+          readFile: async () => JSON.stringify({ ...input, credential: placeholder }),
+        }),
+      ).toBe(2);
+      expect(fetcher).not.toHaveBeenCalled();
+      expect(stdout.mock.calls.flat().join()).not.toContain(placeholder);
+    },
+  );
+
+  it.each([false, true])("HTTP 帮助示例从新建走到发布（先更新：%s）", async (update) => {
+    const draftId = "draft_example";
+    const base = `${env.HOOX_URL}/v1/admin/control/external-tools/http-drafts`;
+    const endpoint = "https://tools.example.com";
+    let generation: number | undefined;
+    const fetcher = vi.fn<typeof fetch>(async (url, request) => {
+      const input = JSON.parse(String(request?.body));
+      if (String(url) === base) {
+        expect(request?.method).toBe("POST");
+        expect(input).toMatchObject({ draftId, expectedGeneration: 0, settings: { endpoint } });
+        generation = 0;
+      } else {
+        if (input.expectedGeneration !== generation) return new Response(null, { status: 409 });
+        if (String(url) === `${base}/${draftId}`) {
+          expect(request?.method).toBe("PUT");
+          expect(input.settings.endpoint).toBe(endpoint);
+          generation = 1;
+        } else {
+          expect(String(url)).toBe(`${base}/${draftId}/publish`);
+          expect(request?.method).toBe("POST");
+          return envelope({ batchId: "batch_example", draftGeneration: generation });
+        }
+      }
+      return envelope({ draftId, generation, credentialConfigured: false });
+    });
+    const actions = update ? ["create", "update", "publish"] : ["create", "publish"];
+    let previousGeneration: number | undefined;
+    for (const action of actions) {
+      const args = ["tool", action, ...(action === "create" ? [] : [draftId]), "--http"];
+      const stdout = vi.fn();
+      expect(await runCli([...args, "--help"], { env, stdout })).toBe(0);
+      const help = String(stdout.mock.calls[0]?.[0]);
+      const input = JSON.parse(help.slice(help.indexOf("{\n")));
+      if (input.settings) {
+        expect(help).toContain("出站策略允许的 HTTPS 服务地址");
+        expect(help).toContain("不要把密钥写进固定参数");
+        input.settings.endpoint = endpoint;
+      }
+      if (action === "publish" && update) {
+        expect(help).toContain("使用回执");
+        input.expectedGeneration = previousGeneration;
+      }
+      stdout.mockClear();
+      expect(
+        await runCli([...args, "--input", "http.json", "--json"], {
+          env,
+          stdout,
+          fetcher,
+          readFile: async () => JSON.stringify(input),
+        }),
+      ).toBe(0);
+      const { data } = JSON.parse(stdout.mock.calls[0]?.[0]);
+      if (action === "publish") {
+        expect(data).toEqual({ batchId: "batch_example", draftGeneration: update ? 1 : 0 });
+      } else {
+        previousGeneration = data.generation;
+      }
+    }
+    expect(fetcher).toHaveBeenCalledTimes(actions.length);
+  });
+
+  it("catalog tools 保留 HTTP 草稿的代数、密钥状态和后台链接", async () => {
+    const draft = {
+      draftId: "draft_ready",
+      displayName: "公开工单",
+      generation: 4,
+      credentialConfigured: true,
+    };
+    const waiting = {
+      draftId: "draft_waiting",
+      displayName: "私有工单",
+      generation: 0,
+      credentialConfigured: false,
+      credentialSetupUrl: "/admin/external-tools/http?draft=draft_waiting",
+    };
+    const fetcher = vi.fn<typeof fetch>(async () =>
+      envelope({ drafts: [], httpDrafts: [draft, waiting], batches: [] }),
+    );
+    const stdout = vi.fn();
+    expect(await runCli(["catalog", "tools", "--json"], { env, fetcher, stdout })).toBe(0);
+    expect(JSON.parse(stdout.mock.calls[0]?.[0]).data).toEqual({
+      drafts: [],
+      httpDrafts: [
+        draft,
+        { ...waiting, credentialSetupUrl: `${env.HOOX_URL}${waiting.credentialSetupUrl}` },
+      ],
+      batches: [],
+    });
+    expect(String(fetcher.mock.calls[0]?.[0])).toBe(
+      `${env.HOOX_URL}/v1/admin/control/external-tools`,
+    );
   });
 
   it("模型草稿使用独立无密钥路由，并解析同源后台链接", async () => {

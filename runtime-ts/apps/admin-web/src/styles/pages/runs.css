@@ -2,31 +2,6 @@
 /* biome-ignore-all lint/style/noDescendingSpecificity: 页面历史样式分段拆分，后续按页改版收敛。 */
 
 /* 运行记录：列表、筛选与结构时间线。 */
-.run-filters {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
-  align-items: flex-end;
-  padding: 0 26px;
-}
-
-.run-filters label {
-  display: grid;
-  gap: 4px;
-  color: var(--ink-secondary);
-  font-size: 12px;
-}
-
-.run-filters input,
-.run-filters select {
-  min-width: 180px;
-  border: 1px solid var(--border-hairline);
-  border-radius: var(--radius-input);
-  padding: 8px 10px;
-  background: var(--surface-card);
-  color: var(--ink-body);
-}
-
 .run-table-wrap {
   overflow-x: auto;
   margin: 0;
@@ -123,10 +98,15 @@
   padding: 0;
 }
 
-.run-filters-main input,
 .run-filters-main select,
-.run-filters-extra input,
 .run-filters-extra select {
+  height: var(--control-h);
+  padding: 6px 10px;
+  font-size: 13px;
+}
+
+.run-filters-main input,
+.run-filters-extra input {
   height: var(--control-h);
   padding: 6px 10px;
   border: 1px solid var(--border-control);

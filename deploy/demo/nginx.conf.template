@@ -32,6 +32,9 @@ map $request_uri $hoox_demo_cli_uri {
     "/v1/admin/control/user-app" GET;
     "/v1/admin/control/user-app/features" USER_APP_FEATURE;
     "~^/v1/admin/control/user-app/cli-binding/[A-Za-z0-9_-]+$" POST;
+    "/v1/admin/control/external-tools/http-drafts" POST;
+    "~^/v1/admin/control/external-tools/http-drafts/[A-Za-z0-9_-]+$" PUT;
+    "~^/v1/admin/control/external-tools/http-drafts/[A-Za-z0-9_-]+/publish$" POST;
     "/v1/admin/control/external-tools/mcp-drafts" POST;
     "~^/v1/admin/control/external-tools/mcp-drafts/[A-Za-z0-9_-]+$" PUT;
     "~^/v1/admin/control/external-tools/mcp-drafts/[A-Za-z0-9_-]+/(?:probe|publish)$" POST;

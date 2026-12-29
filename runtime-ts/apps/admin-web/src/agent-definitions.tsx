@@ -1072,7 +1072,10 @@ function AgentConfigurationImport({
   readonly access: AgentAccess;
   readonly permissionScope: string;
   readonly writeLocked: boolean;
-  readonly items: Readonly<AdminAgentDefinitionList["items"]>;
+  readonly items: readonly {
+    readonly definition: AdminAgentDefinitionList["items"][number]["definition"];
+    readonly revision?: { readonly displayName: string } | undefined;
+  }[];
   readonly defaultDefinitionId?: string | undefined;
   readonly open: boolean;
   readonly onClose: () => void;
@@ -1328,7 +1331,9 @@ function CreateAgent({
   const [chatExpanded, setChatExpanded] = useState(false);
   const [narrowChatOpen, setNarrowChatOpen] = useState(false);
   const [mocksJson, setMocksJson] = useState("");
-  const [pendingLeave, setPendingLeave] = useState<(() => void) | undefined>();
+  const [pendingLeave, setPendingLeave] = useState<
+    { readonly proceed: () => void; readonly cancel?: (() => void) | undefined } | undefined
+  >();
 
   const isDirty = isAgentDraftWorkspaceDirty(workspace, baseWorkspace);
   useEffect(() => {
@@ -1336,9 +1341,9 @@ function CreateAgent({
   }, [access, isDirty]);
 
   const guardLeave = useCallback(
-    (proceed: () => void) => {
+    (proceed: () => void, cancel?: () => void) => {
       if (isDirty) {
-        setPendingLeave(() => proceed);
+        setPendingLeave({ proceed, cancel });
         return true;
       }
       proceed();
@@ -1404,14 +1409,17 @@ function CreateAgent({
     networkMode: "always",
     gcTime: 0,
     mutationFn: async ({
+      submittedWorkspace,
       payload,
       notes,
       navigateAfter,
     }: {
+      readonly submittedWorkspace: AgentDraftWorkspace;
       readonly payload: AgentRevisionContentDto;
       readonly notes: string;
       readonly navigateAfter: boolean;
     }): Promise<PlaygroundSendResolution> => {
+      const savedBase: AgentDraftWorkspace = { ...submittedWorkspace, versionNotes: "" };
       if (createdState) {
         const saved = await access.write(permissionScope, "draft", () =>
           api.saveAgentRevision(createdState.definitionId, {
@@ -1422,9 +1430,13 @@ function CreateAgent({
           }),
         );
         if (mountedRef.current) {
-          const clean = createAgentDraftWorkspace(payload, defaultHarnessPrompt);
-          setWorkspace(clean);
-          setBaseWorkspace(clean);
+          // 保存返回只推进基线、版本号和 generation，不整份替换用户请求期间继续修改的输入。
+          setBaseWorkspace(savedBase);
+          setWorkspace((prev) =>
+            prev.versionNotes === submittedWorkspace.versionNotes
+              ? { ...prev, versionNotes: "" }
+              : prev,
+          );
           setNextRevisionId(revisionId());
           setCreatedState((prev) =>
             prev
@@ -1467,14 +1479,19 @@ function CreateAgent({
             access.isConfirmed(permissionScope)
           ) {
             access.setDraftDirty(false);
+            shell.registerLeaveGuard?.(null);
             onOpen(res.definition.id);
           }
         },
       );
       if (mountedRef.current && !navigateAfter) {
-        const clean = createAgentDraftWorkspace(payload, defaultHarnessPrompt);
-        setWorkspace(clean);
-        setBaseWorkspace(clean);
+        // 首次自动保存同样只更新基线、版本号和 generation，保留请求期间继续输入的内容。
+        setBaseWorkspace(savedBase);
+        setWorkspace((prev) =>
+          prev.versionNotes === submittedWorkspace.versionNotes
+            ? { ...prev, versionNotes: "" }
+            : prev,
+        );
         setNextRevisionId(revisionId());
         setCreatedState({
           definitionId: result.definition.id,
@@ -1502,6 +1519,7 @@ function CreateAgent({
     }
     void saveMutation
       .mutateAsync({
+        submittedWorkspace: workspace,
         payload: validation.payload,
         notes: workspace.versionNotes,
         navigateAfter: !createdState,
@@ -1512,7 +1530,7 @@ function CreateAgent({
       .catch((reason: unknown) => {
         if (!isWriteDiscarded(reason)) void message.error?.(displayError(reason, t));
       });
-  }, [createdState, message, saveMutation, t, validation, workspace.versionNotes, writeLocked]);
+  }, [createdState, message, saveMutation, t, validation, workspace, writeLocked]);
 
   const handleBeforeSend = useCallback(async (): Promise<PlaygroundSendResolution> => {
     if (createdState && !isDirty) {
@@ -1529,13 +1547,14 @@ function CreateAgent({
       throw new Error(validation.blockingError ?? t("draftSaveError"));
     }
     const res = await saveMutation.mutateAsync({
+      submittedWorkspace: workspace,
       payload: validation.payload,
       notes: workspace.versionNotes,
       navigateAfter: false,
     });
     void message.success?.(t("autoSavedDraftToast", res.revisionNumber));
     return res;
-  }, [createdState, isDirty, message, saveMutation, t, validation, workspace.versionNotes]);
+  }, [createdState, isDirty, message, saveMutation, t, validation, workspace]);
 
   const guarded = (fn: (() => void) | undefined) => (fn ? () => guardLeave(fn) : undefined);
 
@@ -1657,12 +1676,17 @@ function CreateAgent({
           okText={t("discardAndLeave")}
           cancelText={t("keepEditing")}
           okButtonProps={{ danger: true }}
-          onCancel={() => setPendingLeave(undefined)}
+          onCancel={() => {
+            const cancel = pendingLeave.cancel;
+            setPendingLeave(undefined);
+            cancel?.();
+          }}
           onOk={() => {
-            const action = pendingLeave;
+            const proceed = pendingLeave.proceed;
             setPendingLeave(undefined);
             access.setDraftDirty(false);
-            action();
+            shell.registerLeaveGuard?.(null);
+            proceed();
           }}
         >
           <p>{t("discardLeaveBody")}</p>
@@ -1862,12 +1886,22 @@ function AgentHistory({
   const [importOpen, setImportOpen] = useState(false);
   const [cliActions, setCliActions] = useState<readonly AgentCliMenuAction[]>([]);
 
-  // 可编辑工作区状态（统一合并查看与编辑；基线绑定到某版本内容）
+  // 可编辑工作区状态（统一合并查看与编辑；基线绑定到某版本内容及其 generation）
   const [draftWorkspace, setDraftWorkspace] = useState<AgentDraftWorkspace>();
+  const draftWorkspaceRef = useRef<AgentDraftWorkspace | undefined>(undefined);
+  draftWorkspaceRef.current = draftWorkspace;
   const [draftBaseWorkspace, setDraftBaseWorkspace] = useState<AgentDraftWorkspace>();
   const [draftSeedRevisionId, setDraftSeedRevisionId] = useState<string>();
+  const [draftSeedGeneration, setDraftSeedGeneration] = useState<number>();
   const [nextSaveRevisionId, setNextSaveRevisionId] = useState(revisionId);
-  const [pendingLeave, setPendingLeave] = useState<(() => void) | undefined>();
+  const [pendingLeave, setPendingLeave] = useState<
+    | {
+        readonly kind: "leave" | "refresh";
+        readonly proceed: () => void;
+        readonly cancel?: (() => void) | undefined;
+      }
+    | undefined
+  >();
 
   const [revokeWork, setRevokeWork] = useState<RevokeWork>();
   const [deactivateOpen, setDeactivateOpen] = useState(false);
@@ -2007,20 +2041,33 @@ function AgentHistory({
       ? compare.data
       : undefined;
 
-  // 同步当前加载的版本到工作区（未编辑脏稿时随当前版本刷新基线）
+  // 保存后的版本列表读取失败时，列表还停在旧版本；工作区比它新，不能拿旧版本回填。
+  const draftAheadOfHistory =
+    draftSeedRevisionId !== undefined && !items.some((item) => item.id === draftSeedRevisionId);
+
+  // 同步当前加载的版本到工作区（未编辑脏稿时随当前版本刷新基线与 generation；脏稿期间冻结基线 generation，绝不拿旧内容配新 generation 去存）
   useLayoutEffect(() => {
     if (!safeActiveData || safeActiveData.id !== configRevisionId) return;
-    if (draftSeedRevisionId === safeActiveData.id && draftWorkspace !== undefined) return;
-    if (isDraftDirty && !isReadOnly) return;
+    if (draftSeedRevisionId === safeActiveData.id && draftWorkspace !== undefined) {
+      if (!isDraftDirty && definition) {
+        setDraftSeedGeneration(definition.generation);
+      }
+      return;
+    }
+    if (!isReadOnly && (isDraftDirty || draftAheadOfHistory)) return;
     const next = createAgentDraftWorkspace(safeActiveData.content, defaultHarnessPrompt);
+    draftWorkspaceRef.current = next;
     setDraftWorkspace(next);
     setDraftBaseWorkspace(next);
     setDraftSeedRevisionId(safeActiveData.id);
+    setDraftSeedGeneration(definition?.generation);
     access.setDraftDirty(false);
   }, [
     access,
     configRevisionId,
     defaultHarnessPrompt,
+    definition,
+    draftAheadOfHistory,
     draftSeedRevisionId,
     draftWorkspace,
     isDraftDirty,
@@ -2028,16 +2075,40 @@ function AgentHistory({
     safeActiveData,
   ]);
 
+  const activeConfigReady = safeActiveData !== undefined && safeActiveData.id === configRevisionId;
+
   const effectiveWorkspace = useMemo(() => {
-    if (isReadOnly && safeActiveData && safeActiveData.id === configRevisionId) {
-      return createAgentDraftWorkspace(safeActiveData.content, defaultHarnessPrompt);
+    if (isReadOnly) {
+      return activeConfigReady
+        ? createAgentDraftWorkspace(safeActiveData.content, defaultHarnessPrompt)
+        : undefined;
     }
-    return draftWorkspace;
-  }, [configRevisionId, defaultHarnessPrompt, draftWorkspace, isReadOnly, safeActiveData]);
+    // 有未保存改动时一直显示自己的那份，他人的新版本由保存时的 generation 冲突拦下。
+    return isDraftDirty || draftAheadOfHistory || draftSeedRevisionId === configRevisionId
+      ? draftWorkspace
+      : undefined;
+  }, [
+    activeConfigReady,
+    configRevisionId,
+    defaultHarnessPrompt,
+    draftAheadOfHistory,
+    draftSeedRevisionId,
+    draftWorkspace,
+    isDraftDirty,
+    isReadOnly,
+    safeActiveData,
+  ]);
+
+  const configLoading =
+    hideDraftForRevalidation ||
+    active.isError ||
+    effectiveWorkspace === undefined ||
+    (!isDraftDirty && !activeConfigReady);
 
   const changeDraftWorkspace = useCallback(
     (next: AgentDraftWorkspace) => {
       if (isReadOnly || access.getSnapshot().writing || !access.isCurrent(permissionScope)) return;
+      draftWorkspaceRef.current = next;
       setDraftWorkspace(next);
       access.setDraftDirty(
         Boolean(draftBaseWorkspace && isAgentDraftWorkspaceDirty(next, draftBaseWorkspace)),
@@ -2047,9 +2118,9 @@ function AgentHistory({
   );
 
   const guardNavigation = useCallback(
-    (proceed: () => void) => {
+    (proceed: () => void, cancel?: () => void) => {
       if (isDraftDirty && !isReadOnly) {
-        setPendingLeave(() => proceed);
+        setPendingLeave({ kind: "leave", proceed, cancel });
         return true;
       }
       proceed();
@@ -2093,6 +2164,43 @@ function AgentHistory({
     await client.cancelQueries(historyFilter);
     await Promise.all([client.invalidateQueries(historyFilter), onRevalidatePermissions()]);
   }, [client, historyQueryKey, onRevalidatePermissions]);
+
+  const reloadLatestVersion = useCallback(
+    (onResolved?: () => void) => {
+      const applyReload = () => {
+        access.setDraftDirty(false);
+        draftWorkspaceRef.current = undefined;
+        setDraftWorkspace(undefined);
+        setDraftBaseWorkspace(undefined);
+        setDraftSeedRevisionId(undefined);
+        setDraftSeedGeneration(undefined);
+        setViewingRevisionId(undefined);
+        setShowValidationErrors(false);
+        mutation.reset();
+        onResolved?.();
+        void Promise.all([
+          refreshDetail(),
+          client.invalidateQueries({ queryKey: revisionKey(session, permissionScope, id) }),
+        ]);
+      };
+      if (isDraftDirty && !isReadOnly) {
+        setPendingLeave({ kind: "refresh", proceed: applyReload });
+        return;
+      }
+      applyReload();
+    },
+    [
+      access,
+      client,
+      id,
+      isDraftDirty,
+      isReadOnly,
+      mutation,
+      permissionScope,
+      refreshDetail,
+      session,
+    ],
+  );
 
   const canStartBaselineWrite = () => !access.writeLock(permissionScope, "baseline");
 
@@ -2187,8 +2295,10 @@ function AgentHistory({
       if (!validation.payload) {
         throw new Error(validation.blockingError ?? t("draftSaveError"));
       }
-      const notes = effectiveWorkspace.versionNotes.trim();
+      const submittedWorkspace = effectiveWorkspace;
+      const notes = submittedWorkspace.versionNotes.trim();
       const expectedGeneration =
+        draftSeedGeneration ??
         client.getQueryData<AdminAgentRevisionHistory>(historyQueryKey)?.definition.generation ??
         definition.generation;
       const saved = await access.write(
@@ -2206,14 +2316,26 @@ function AgentHistory({
         },
       );
       if (mountedRef.current && access.isCurrent(permissionScope)) {
-        const clean = createAgentDraftWorkspace(validation.payload, defaultHarnessPrompt);
-        setDraftWorkspace(clean);
-        setDraftBaseWorkspace(clean);
+        // 保存返回只推进基线、版本号和 generation，不整份替换当前输入状态。
+        const savedBase: AgentDraftWorkspace = { ...submittedWorkspace, versionNotes: "" };
+        const currentWorkspace = draftWorkspaceRef.current;
+        const nextWorkspace =
+          currentWorkspace && currentWorkspace.versionNotes === submittedWorkspace.versionNotes
+            ? { ...currentWorkspace, versionNotes: "" }
+            : currentWorkspace;
+        setDraftBaseWorkspace(savedBase);
+        if (nextWorkspace !== currentWorkspace) {
+          draftWorkspaceRef.current = nextWorkspace;
+          setDraftWorkspace(nextWorkspace);
+        }
         setDraftSeedRevisionId(saved.id);
+        setDraftSeedGeneration(expectedGeneration + 1);
         setViewingRevisionId(undefined);
         setDeliverySelectedId(saved.id);
         setNextSaveRevisionId(revisionId());
-        access.setDraftDirty(false);
+        access.setDraftDirty(
+          nextWorkspace ? isAgentDraftWorkspaceDirty(nextWorkspace, savedBase) : false,
+        );
         setShowValidationErrors(false);
         void client.invalidateQueries({ queryKey: revisionKey(session, permissionScope, id) });
         void message.success?.(
@@ -2226,8 +2348,8 @@ function AgentHistory({
       access,
       api,
       client,
-      defaultHarnessPrompt,
       definition,
+      draftSeedGeneration,
       effectiveWorkspace,
       historyQueryKey,
       id,
@@ -2253,6 +2375,7 @@ function AgentHistory({
   const configRevisionInfo = items.find((item) => item.id === configRevisionId);
 
   const handlePlaygroundBeforeSend = useCallback(async (): Promise<PlaygroundSendResolution> => {
+    if (configLoading) throw new Error(t("versionNotRunnable"));
     if (isReadOnly || !isDraftDirty) {
       if (!configRevisionInfo) throw new Error(t("versionNotRunnable"));
       return {
@@ -2271,7 +2394,16 @@ function AgentHistory({
       revisionKind: "draft",
       autoSaved: true,
     };
-  }, [configRevisionInfo, id, isDraftDirty, isReadOnly, onlineRevisionId, performSaveDraft, t]);
+  }, [
+    configLoading,
+    configRevisionInfo,
+    id,
+    isDraftDirty,
+    isReadOnly,
+    onlineRevisionId,
+    performSaveDraft,
+    t,
+  ]);
 
   function exportYaml(targetRevisionId: string) {
     if (!mountedRef.current) return;
@@ -2413,6 +2545,7 @@ function AgentHistory({
       );
       setDeliverySelectedId(targetRevisionId);
       setDraftSeedRevisionId(undefined);
+      setDraftSeedGeneration(undefined);
       setActiveTab("config");
     });
   };
@@ -2421,6 +2554,7 @@ function AgentHistory({
     if (!canManage || isRevoked || !safeActiveData) return;
     const seeded = createAgentDraftWorkspace(safeActiveData.content, defaultHarnessPrompt);
     setViewingRevisionId(undefined);
+    draftWorkspaceRef.current = seeded;
     setDraftWorkspace(seeded);
     // 基线仍指向当前默认草稿（或空基线），若从旧版克隆编辑，只要与当前默认不同即视作可保存改动
     const differentFromDefault = safeActiveData.id !== defaultEditableRevisionId;
@@ -2428,6 +2562,7 @@ function AgentHistory({
       differentFromDefault ? { ...seeded, versionNotes: "__from_older__" } : seeded,
     );
     setDraftSeedRevisionId(defaultEditableRevisionId);
+    setDraftSeedGeneration(definition?.generation);
     access.setDraftDirty(differentFromDefault);
     setActiveTab("config");
   };
@@ -2658,121 +2793,113 @@ function AgentHistory({
               type="error"
               showIcon
               title={displayError(mutation.error, t)}
-              action={
-                <Button
-                  onClick={() => {
-                    mutation.reset();
-                    void history.refetch();
-                  }}
-                >
-                  {t("refreshVersions")}
-                </Button>
-              }
+              action={<Button onClick={() => reloadLatestVersion()}>{t("refreshVersions")}</Button>}
             />
           )}
         </div>
       )}
 
-      {activeTab === "config" && (
-        <div
-          className={`agent-split${chatExpanded ? " is-chat-expanded" : ""}${narrowChatOpen ? " is-narrow-chat" : ""}${!canManage || !playgroundRunApi ? " is-single-col" : ""}`}
-          role="tabpanel"
-          aria-label={t("configuration")}
-        >
-          {hideDraftForRevalidation ? (
+      {/* 切页签时保持配置与试跑面板常驻挂载，不清空已开始的试跑对话。 */}
+      <div
+        className={`agent-split${chatExpanded ? " is-chat-expanded" : ""}${narrowChatOpen ? " is-narrow-chat" : ""}${!canManage || !playgroundRunApi ? " is-single-col" : ""}`}
+        role="tabpanel"
+        aria-label={t("configuration")}
+        hidden={activeTab !== "config"}
+      >
+        {hideDraftForRevalidation ? (
+          <div className="agent-split-cfg">
             <div className="agent-workspace-loading">
               <Spin aria-label={t("reviewingDraftAccess")} />
             </div>
-          ) : active.isError ? (
+          </div>
+        ) : active.isError ? (
+          <div className="agent-split-cfg">
             <div className="agent-workspace-banners">
               <Alert type="error" showIcon title={displayError(active.error, t)} />
             </div>
-          ) : effectiveWorkspace ? (
-            <>
-              <AgentConfigPanel
-                workspace={effectiveWorkspace}
-                onChangeWorkspace={changeDraftWorkspace}
-                readOnly={isReadOnly}
-                readOnlyBanner={readOnlyBanner}
-                showValidationErrors={showValidationErrors}
-                defaultHarnessPrompt={defaultHarnessPrompt}
-                defaultModelSummary={defaultModelSummary}
-                platformMemoryEnabled={platformMemoryEnabled}
-                builtinToolLimit={builtinToolLimit}
-                sandboxBrowserStatus={sandboxBrowserStatus}
-                pinnedModelOptions={pinnedModelOptions}
-                pinnedModelCatalog={pinnedModelCatalog}
-                webToolsConfiguration={webToolsConfiguration}
-                externalToolOptions={externalToolOptions}
-                skillOptions={skillOptions}
-                skillApi={skillApi}
-                availabilityKnown={canManage}
-                onOpenWebTools={guardedSettings(onOpenWebTools)}
-                onOpenSandboxSettings={guardedSettings(onOpenSandboxSettings)}
-                configurationLinks={guardedConfigurationLinks}
-                onSkillPublished={onSkillPublished}
-                activePanel={activePanel}
-                onOpenPanel={setActivePanel}
-                mocksJson={mocksJson}
-                onChangeMocksJson={setMocksJson}
-                mockTools={mockTools}
-                mocksValid={mocksValid}
-                initialBrowserEnabled={safeActiveData?.content.browserEnabled}
-              />
-
-              {canManage && playgroundRunApi && (
-                <AgentPlaygroundPanel
-                  key={id}
-                  agentName={effectiveWorkspace.content.displayName}
-                  welcomeMessage={effectiveWorkspace.content.welcomeMessage ?? ""}
-                  suggestedQuestions={effectiveWorkspace.questionItems
-                    .map((item) => item.text.trim())
-                    .filter(Boolean)}
-                  missingRequiredFields={validation.missingRequiredFields}
-                  readOnly={isReadOnly}
-                  creating={false}
-                  isDirty={isDraftDirty && !isReadOnly}
-                  targetRevisionNumber={configRevisionInfo?.revision}
-                  targetRevisionKind={
-                    configRevisionInfo
-                      ? versionKindFor(configRevisionInfo, onlineRevisionId)
-                      : "draft"
-                  }
-                  nextDraftRevisionNumber={nextRevisionNumber}
-                  mockTools={mockTools}
-                  mocksJson={mocksJson}
-                  mocksValid={mocksValid}
-                  missingMockCount={missingMockCount}
-                  disabled={
-                    writeLocked ||
-                    historyReconnecting ||
-                    !configRevisionInfo ||
-                    configRevisionInfo.status === "revoked"
-                  }
-                  expanded={chatExpanded}
-                  runApi={playgroundRunApi}
-                  startRun={(input, key) =>
-                    access.write(permissionScope, "evaluation", () =>
-                      playgroundStartRun(input, key),
-                    )
-                  }
-                  onToggleExpand={() => setChatExpanded((v) => !v)}
-                  onOpenMocks={() => setActivePanel("mocks")}
-                  onBeforeSend={handlePlaygroundBeforeSend}
-                  onRefreshConflict={() => {
-                    void refreshDetail();
-                  }}
-                  onOpenRun={guardedOpenRun}
-                />
-              )}
-            </>
-          ) : (
+          </div>
+        ) : effectiveWorkspace && (isDraftDirty || activeConfigReady) ? (
+          <AgentConfigPanel
+            workspace={effectiveWorkspace}
+            onChangeWorkspace={changeDraftWorkspace}
+            readOnly={isReadOnly}
+            readOnlyBanner={readOnlyBanner}
+            showValidationErrors={showValidationErrors}
+            defaultHarnessPrompt={defaultHarnessPrompt}
+            defaultModelSummary={defaultModelSummary}
+            platformMemoryEnabled={platformMemoryEnabled}
+            builtinToolLimit={builtinToolLimit}
+            sandboxBrowserStatus={sandboxBrowserStatus}
+            pinnedModelOptions={pinnedModelOptions}
+            pinnedModelCatalog={pinnedModelCatalog}
+            webToolsConfiguration={webToolsConfiguration}
+            externalToolOptions={externalToolOptions}
+            skillOptions={skillOptions}
+            skillApi={skillApi}
+            availabilityKnown={canManage}
+            onOpenWebTools={guardedSettings(onOpenWebTools)}
+            onOpenSandboxSettings={guardedSettings(onOpenSandboxSettings)}
+            configurationLinks={guardedConfigurationLinks}
+            onSkillPublished={onSkillPublished}
+            activePanel={activeTab === "config" ? activePanel : null}
+            onOpenPanel={setActivePanel}
+            mocksJson={mocksJson}
+            onChangeMocksJson={setMocksJson}
+            mockTools={mockTools}
+            mocksValid={mocksValid}
+            initialBrowserEnabled={safeActiveData?.content.browserEnabled}
+          />
+        ) : (
+          <div className="agent-split-cfg">
             <div className="agent-workspace-loading">
-              <Spin />
+              <Spin aria-label={t("loading")} />
             </div>
-          )}
-        </div>
-      )}
+          </div>
+        )}
+
+        {canManage && playgroundRunApi && (
+          <AgentPlaygroundPanel
+            key={id}
+            agentName={effectiveWorkspace?.content.displayName ?? displayedName}
+            welcomeMessage={effectiveWorkspace?.content.welcomeMessage ?? ""}
+            suggestedQuestions={
+              effectiveWorkspace
+                ? effectiveWorkspace.questionItems.map((item) => item.text.trim()).filter(Boolean)
+                : []
+            }
+            missingRequiredFields={validation.missingRequiredFields}
+            readOnly={isReadOnly}
+            creating={false}
+            isDirty={isDraftDirty && !isReadOnly}
+            targetRevisionNumber={configRevisionInfo?.revision}
+            targetRevisionKind={
+              configRevisionInfo ? versionKindFor(configRevisionInfo, onlineRevisionId) : "draft"
+            }
+            nextDraftRevisionNumber={nextRevisionNumber}
+            mockTools={mockTools}
+            mocksJson={mocksJson}
+            mocksValid={mocksValid}
+            missingMockCount={missingMockCount}
+            disabled={
+              writeLocked ||
+              historyReconnecting ||
+              configLoading ||
+              !configRevisionInfo ||
+              configRevisionInfo.status === "revoked"
+            }
+            expanded={chatExpanded}
+            runApi={playgroundRunApi}
+            startRun={(input, key) =>
+              access.write(permissionScope, "evaluation", () => playgroundStartRun(input, key))
+            }
+            onToggleExpand={() => setChatExpanded((v) => !v)}
+            onOpenMocks={() => setActivePanel("mocks")}
+            onBeforeSend={handlePlaygroundBeforeSend}
+            onRefreshConflict={(onResolved) => reloadLatestVersion(onResolved)}
+            onOpenRun={guardedOpenRun}
+          />
+        )}
+      </div>
 
       {activeTab === "verify" && (
         <div className="agent-tab-scroll" role="tabpanel" aria-label={t("tabEval")}>
@@ -3270,13 +3397,21 @@ function AgentHistory({
         </div>
       )}
 
-      {canManage && importOpen && listItems && (
+      {canManage && importOpen && (
         <AgentConfigurationImport
           api={api}
           access={access}
           permissionScope={permissionScope}
           writeLocked={writeLocked}
-          items={listItems}
+          items={
+            listItems
+              ? listItems.some((item) => item.definition.id === definition.id)
+                ? listItems.map((item) =>
+                    item.definition.id === definition.id ? { ...item, definition } : item,
+                  )
+                : [{ definition, revision: currentSummary ?? items[0] }, ...listItems]
+              : [{ definition, revision: currentSummary ?? items[0] }]
+          }
           defaultDefinitionId={id}
           open={importOpen}
           onClose={() => setImportOpen(false)}
@@ -3291,20 +3426,30 @@ function AgentHistory({
       {pendingLeave && (
         <Modal
           open
-          title={t("discardLeaveTitle")}
-          okText={t("discardAndLeave")}
+          title={
+            pendingLeave.kind === "refresh" ? t("discardRefreshTitle") : t("discardLeaveTitle")
+          }
+          okText={pendingLeave.kind === "refresh" ? t("discardAndRefresh") : t("discardAndLeave")}
           cancelText={t("keepEditing")}
           okButtonProps={{ danger: true }}
-          onCancel={() => setPendingLeave(undefined)}
+          onCancel={() => {
+            const cancel = pendingLeave.cancel;
+            setPendingLeave(undefined);
+            cancel?.();
+          }}
           onOk={() => {
-            const proceed = pendingLeave;
+            const { kind, proceed } = pendingLeave;
             setPendingLeave(undefined);
             access.setDraftDirty(false);
-            if (draftBaseWorkspace) setDraftWorkspace(draftBaseWorkspace);
+            shell.registerLeaveGuard?.(null);
+            if (kind === "leave" && draftBaseWorkspace) {
+              draftWorkspaceRef.current = draftBaseWorkspace;
+              setDraftWorkspace(draftBaseWorkspace);
+            }
             proceed();
           }}
         >
-          <p>{t("discardLeaveBody")}</p>
+          <p>{pendingLeave.kind === "refresh" ? t("discardRefreshBody") : t("discardLeaveBody")}</p>
         </Modal>
       )}
 

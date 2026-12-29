@@ -1837,7 +1837,6 @@ export const en = {
   mcpDrafts: "MCP drafts",
   noMcpServers: "No connected MCP servers",
   credentialConfigured: "Credential configured",
-  credentialNotConfigured: "No credential configured",
   manageDraft: "Manage draft",
   publishedBatches: "Published batches",
   noPublishedToolVersions: "No published tool versions yet.",
@@ -3435,6 +3434,10 @@ export const en = {
   discardLeaveTitle: "Unsaved changes",
   discardLeaveBody: "Unsaved changes on this page will be lost if you leave.",
   discardAndLeave: "Discard & leave",
+  discardRefreshTitle: "Discard unsaved changes and refresh?",
+  discardRefreshBody:
+    "Refreshing will load the latest version and discard unsaved changes on this page.",
+  discardAndRefresh: "Discard & refresh",
   exportThisVersionYaml: "Export this version YAML",
   importYamlAsDraft: "Import YAML as new draft",
   moreActions: "More actions",

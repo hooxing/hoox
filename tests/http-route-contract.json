@@ -388,7 +388,7 @@
       ]
     },
     "runtime-ts/apps/admin-control-api/src/external-tool-routes.test.ts": {
-      "同一管理员只有网页会话可管理 HTTP 工具，其他令牌仍可按既有权限读取目录": [
+      "已有发布授权只委托 HTTP 草稿的创建、更新和发布": [
         "Admin GET /v1/admin/control/external-tools/http",
         "Admin POST /v1/admin/control/external-tools/http-drafts",
         "Admin PUT /v1/admin/control/external-tools/http-drafts/:draftId",

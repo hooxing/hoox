@@ -586,6 +586,19 @@ export function AgentConfigPanel({
           : t("platformDefault"),
       },
     ];
+    if (
+      !availabilityKnown &&
+      currentPinnedModel !== undefined &&
+      !pinnedModels.has(selectedModelKey)
+    ) {
+      const meta = pinnedCatalogByKey.get(selectedModelKey);
+      const modelLabel = meta?.modelName ?? currentPinnedModel.modelId;
+      const providerLabel = meta?.providerDisplayName ?? currentPinnedModel.providerKey;
+      list.push({
+        value: selectedModelKey,
+        label: `${modelLabel} · ${providerLabel}`,
+      });
+    }
     if (unavailableModel) {
       list.push({
         value: selectedModelKey,
@@ -615,6 +628,8 @@ export function AgentConfigPanel({
     }
     return list;
   }, [
+    availabilityKnown,
+    currentPinnedModel,
     defaultModelSummary,
     outdatedPinnedModel,
     outdatedProviderName,

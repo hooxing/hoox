@@ -762,7 +762,7 @@ time[datetime] {
 }
 
 /* ── 10. 统一非原生勾选框、单选框、下拉框、头像与版本标签 ── */
-input[type="checkbox"]:not(.ant-checkbox-input),
+input[type="checkbox"]:not(.ant-checkbox-input):not([role="switch"]),
 input[type="radio"]:not(.ant-radio-input, .ant-segmented-item-input) {
   appearance: none;
   -webkit-appearance: none;
@@ -784,7 +784,7 @@ input[type="radio"]:not(.ant-radio-input, .ant-segmented-item-input) {
     box-shadow var(--motion-fast) ease;
 }
 
-input[type="checkbox"]:not(.ant-checkbox-input) {
+input[type="checkbox"]:not(.ant-checkbox-input):not([role="switch"]) {
   border-radius: 5px;
 }
 
@@ -792,25 +792,25 @@ input[type="radio"]:not(.ant-radio-input, .ant-segmented-item-input) {
   border-radius: 50%;
 }
 
-input[type="checkbox"]:not(.ant-checkbox-input):hover:not(:disabled),
+input[type="checkbox"]:not(.ant-checkbox-input):not([role="switch"]):hover:not(:disabled),
 input[type="radio"]:not(.ant-radio-input, .ant-segmented-item-input):hover:not(:disabled) {
   border-color: var(--ink-primary);
 }
 
-input[type="checkbox"]:not(.ant-checkbox-input):focus-visible,
+input[type="checkbox"]:not(.ant-checkbox-input):not([role="switch"]):focus-visible,
 input[type="radio"]:not(.ant-radio-input, .ant-segmented-item-input):focus-visible {
   outline: 2px solid var(--focus-outline);
   outline-offset: 2px;
   box-shadow: 0 0 0 3px var(--focus-halo);
 }
 
-input[type="checkbox"]:not(.ant-checkbox-input):checked,
-input[type="checkbox"]:not(.ant-checkbox-input):indeterminate {
+input[type="checkbox"]:not(.ant-checkbox-input):not([role="switch"]):checked,
+input[type="checkbox"]:not(.ant-checkbox-input):not([role="switch"]):indeterminate {
   border-color: var(--color-primary);
   background: var(--color-primary);
 }
 
-input[type="checkbox"]:not(.ant-checkbox-input):checked::after {
+input[type="checkbox"]:not(.ant-checkbox-input):not([role="switch"]):checked::after {
   content: "";
   width: 5px;
   height: 9px;
@@ -820,7 +820,7 @@ input[type="checkbox"]:not(.ant-checkbox-input):checked::after {
   transform: rotate(42deg);
 }
 
-input[type="checkbox"]:not(.ant-checkbox-input):indeterminate::after {
+input[type="checkbox"]:not(.ant-checkbox-input):not([role="switch"]):indeterminate::after {
   content: "";
   width: 8px;
   height: 2px;
@@ -841,16 +841,38 @@ input[type="radio"]:not(.ant-radio-input, .ant-segmented-item-input):checked::af
   background: var(--color-primary);
 }
 
-input[type="checkbox"]:not(.ant-checkbox-input):disabled,
+input[type="checkbox"]:not(.ant-checkbox-input):not([role="switch"]):disabled,
 input[type="radio"]:not(.ant-radio-input, .ant-segmented-item-input):disabled {
   cursor: not-allowed;
   opacity: var(--opacity-disabled);
   background: var(--surface-subtle);
 }
 
-input[type="checkbox"]:not(.ant-checkbox-input):checked:disabled,
-input[type="checkbox"]:not(.ant-checkbox-input):indeterminate:disabled {
+input[type="checkbox"]:not(.ant-checkbox-input):not([role="switch"]):checked:disabled,
+input[type="checkbox"]:not(.ant-checkbox-input):not([role="switch"]):indeterminate:disabled {
   background: var(--color-primary);
+}
+
+/* 原生下拉框外观只此一套，页面样式只定尺寸与校验状态；:where 让页面的类选择器能覆盖。 */
+select:where(:not([multiple]):not([size])) {
+  min-height: var(--control-h);
+  border: 1.5px solid var(--border-control);
+  border-radius: var(--radius-input);
+  padding-inline-start: 12px;
+  background-color: var(--surface-card);
+  color: var(--ink-body);
+  transition:
+    border-color var(--motion-fast) ease,
+    box-shadow var(--motion-fast) ease;
+}
+
+select:where(:not([multiple]):not([size]):hover:not(:disabled)) {
+  border-color: var(--ink-secondary);
+}
+
+select:where(:not([multiple]):not([size]):disabled) {
+  background-color: var(--surface-subtle);
+  color: var(--ink-subtle);
 }
 
 /* 自定义非原生下拉框 */

@@ -172,6 +172,15 @@ describe("CI 路径门禁分类器", () => {
     });
   });
 
+  it("单独修改浏览器分片工作流时运行浏览器测试", () => {
+    expect(classifyChangedPaths([".github/workflows/ci-browser-shard.yml"])).toEqual({
+      quickstart: false,
+      macosProcess: false,
+      browser: true,
+      benchmarkSmoke: false,
+    });
+  });
+
   it("Benchmark 冒烟按工作区、Benchmark 与测试存储配置的变更触发", () => {
     for (const file of [
       "runtime-ts/managed-skills/example/SKILL.md",

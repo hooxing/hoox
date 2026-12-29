@@ -39,7 +39,7 @@ const examples: (typeof zhDocs)["examples"] = {
   candidateNotes: "Ask the user to confirm when the end time is earlier than the start time.",
   publishReason: "All maintenance notice regression cases passed.",
   declineReason: "Missing coverage for maintenance windows across time zones.",
-  playgroundMessage: "Draft a status page notice for a planned maintenance window.",
+  playgroundMessage: "Check the status of order example-order.",
   suite: {
     name: "Maintenance notice regression",
     description: "Checks the maintenance window.",
@@ -53,6 +53,7 @@ const examples: (typeof zhDocs)["examples"] = {
       "Score 1 if only stores in operation are counted; at most 0.3 if closed stores are included.",
   },
   toolName: "Ticket directory",
+  httpToolDescription: "Look up a ticket by ID.",
   providerName: "Grading service",
   modelName: "Example grader",
   skill: {
@@ -79,6 +80,10 @@ const evaluationCase: (typeof zhDocs)["evaluationCase"] = {
   ],
 };
 
+const agentToolFields =
+  "The platform supplies tool names, descriptions, and parameters to the model automatically. In your instructions, specify when to use each tool and what business rules apply.\n" +
+  "Client tool inputSchema must be a closed object at the root. Supported keywords are type, description, properties, required, additionalProperties, items, and enum.";
+
 const commandDocs: (typeof zhDocs)["commandDocs"] = {
   "auth status": {
     summary: "Show what the current credential can do",
@@ -90,6 +95,8 @@ const commandDocs: (typeof zhDocs)["commandDocs"] = {
   },
   "catalog tools": {
     summary: "List published external tools and drafts",
+    fields:
+      "Find MCP drafts in drafts and HTTP draft generation and credentialConfigured in httpDrafts.",
     next: "Put the version ID in the Agent configuration's tools.",
   },
   "catalog workspaces": {
@@ -99,7 +106,7 @@ const commandDocs: (typeof zhDocs)["commandDocs"] = {
   "tool create": {
     summary: "Create an MCP tool draft",
     fields:
-      "Drafts hold no secrets. If authentication is needed, give credentialSetupUrl to the developer to fill in from the console.",
+      "If the service requires authentication, give credentialSetupUrl to the developer so they can enter the credential in the admin console.",
     next: "hoox tool probe <draftId>",
   },
   "tool update": {
@@ -166,8 +173,7 @@ const commandDocs: (typeof zhDocs)["commandDocs"] = {
   "agent list": { summary: "List Agents", next: "hoox agent revisions <definitionId>" },
   "agent create": {
     summary: "Create an Agent and its first draft revision",
-    fields:
-      "Set expectedGeneration to 0. content holds the instructions, suggested questions, model, tools and Skills. With includeTenantSkills set to false, Skills installed from the user app's skill center aren't used in runs, and the skill center is hidden when the user app is bound to this Agent. versionNotes is optional: what changed in this version, up to 2000 characters.",
+    fields: `Set expectedGeneration to 0. content holds the instructions, suggested questions, model, tools and Skills. With includeTenantSkills set to false, Skills installed from the user app's skill center aren't used in runs, and the skill center is hidden when the user app is bound to this Agent. versionNotes is optional: what changed in this version, up to 2000 characters.\n${agentToolFields}`,
     next: "Try the draft with hoox playground start.",
   },
   "agent revisions": {
@@ -182,7 +188,7 @@ const commandDocs: (typeof zhDocs)["commandDocs"] = {
   },
   "agent save": {
     summary: "Add a draft revision to an existing Agent",
-    fields: `${generation} definitionGeneration in the receipt is the new value after saving. versionNotes is optional: what changed in this version, up to 2000 characters.`,
+    fields: `${generation} definitionGeneration in the receipt is the new value after saving. versionNotes is optional: what changed in this version, up to 2000 characters.\n${agentToolFields}`,
     next: "Compare the old and new versions on the same evaluation suite.",
   },
   "agent publish": {
@@ -203,10 +209,15 @@ const commandDocs: (typeof zhDocs)["commandDocs"] = {
   "agent restore": { summary: "Restore a revoked Agent", fields: generation },
   "playground start": {
     summary: "Start a trial run on a specific revision",
+    fields:
+      "Each mocks value is the JSON to return. Key client tools by name and external tools by toolVersionId or modelToolName (toolVersionId takes precedence).\n" +
+      "Playground simulates client and external tools. Calls without a matching mock fail. To verify a real external call, use an evaluation without a configured response for that tool or run the Agent normally. To verify client tools, run the Agent from a client that implements them.",
     next: "hoox playground status <tenantId> <runId> --wait",
   },
   "playground status": {
     summary: "Check a trial run",
+    fields:
+      "data.finalReply is the completed reply text, or null if there is no final reply or content access is restricted.",
     next: "hoox runs trace <tenantId> <runId> -o trace.json",
   },
   "eval suites": { summary: "List evaluation suites", next: "hoox eval cases <suiteId>" },
@@ -531,6 +542,28 @@ ${links}
 `;
 }
 
+const httpDraftHelp =
+  "Replace the .invalid example address with your HTTPS endpoint allowed by the outbound policy. Keep secrets out of fixed parameters. Enter credentials in the admin console.";
+
+const httpToolDocs: (typeof zhDocs)["httpToolDocs"] = {
+  createHttpToolDraft: {
+    summary: "Create an HTTP tool draft",
+    fields: `Set expectedGeneration to 0 and put the HTTP request definition in settings.httpSpec. If the service requires authentication, give credentialSetupUrl to the developer so they can enter the credential in the admin console. ${httpDraftHelp}`,
+    next: "hoox tool publish <draftId> --http",
+  },
+  updateHttpToolDraft: {
+    summary: "Edit an HTTP tool draft",
+    fields: `Submit the complete settings. Use expectedGeneration: 0 to update a new draft. For later updates, use the generation from the last receipt or httpDrafts in hoox catalog tools. If the service requires authentication, give credentialSetupUrl to the developer so they can enter the credential in the admin console. ${httpDraftHelp}`,
+    next: "hoox tool publish <draftId> --http",
+  },
+  publishHttpToolDraft: {
+    summary: "Publish an HTTP tool",
+    fields:
+      "Use expectedGeneration: 0 to publish a new draft directly. After an update or credential setup, use the current generation from the receipt or httpDrafts in hoox catalog tools.",
+    next: "Get the version ID with hoox catalog tools.",
+  },
+};
+
 export const enDocs: typeof zhDocs = {
   help,
   introduction,
@@ -539,6 +572,8 @@ export const enDocs: typeof zhDocs = {
   guideIndex,
   links,
   commandDocs,
+  httpToolDocs,
+  httpToolHelp: "Use --http for HTTP tools. See --http --help for the HTTP request example.",
   builtinDocs,
   userAppStatusGrant,
   examples,

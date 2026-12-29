@@ -22,7 +22,7 @@ import { missingGrants } from "./grants.js";
 import { messages } from "./i18n/index.js";
 import type { Messages } from "./i18n/zh.js";
 import { hideEmails, type IdentityShape } from "./identity.js";
-import { gradeEvaluationBatch, type GraderContext } from "./local-grader.js";
+import { type GraderContext, gradeEvaluationBatch } from "./local-grader.js";
 import { addCases, skillDirectoryFiles } from "./local-inputs.js";
 import { draftRunCases, importRunCases } from "./run-cases.js";
 import { collectTrace, type TraceSource } from "./trace.js";
@@ -30,8 +30,10 @@ import { readValidationArtifact } from "./validation-artifacts.js";
 
 type Operation = Parameters<HooxAdminClient["request"]>[0];
 const idempotencyKeyPattern = new RegExp(IDEMPOTENCY_KEY_PATTERN_SOURCE, "u");
+type HttpToolOperation = "createHttpToolDraft" | "updateHttpToolDraft" | "publishHttpToolDraft";
 type Command = {
   readonly operation: Operation;
+  readonly httpOperation?: HttpToolOperation;
   readonly paths?: readonly string[];
   readonly body?: true;
   readonly query?: readonly string[];
@@ -57,9 +59,16 @@ const table = {
   "catalog models": { operation: "listModelProviders" },
   "catalog tools": { operation: "listExternalTools" },
   "catalog workspaces": { identity: "workspace", operation: "listWorkspaces" },
-  "tool create": { operation: "createMcpToolDraft", body: true, keyed: true, query: [] },
+  "tool create": {
+    operation: "createMcpToolDraft",
+    httpOperation: "createHttpToolDraft",
+    body: true,
+    keyed: true,
+    query: [],
+  },
   "tool update": {
     operation: "updateMcpToolDraft",
+    httpOperation: "updateHttpToolDraft",
     paths: ["draftId"],
     body: true,
     keyed: true,
@@ -74,6 +83,7 @@ const table = {
   },
   "tool publish": {
     operation: "publishMcpToolDraft",
+    httpOperation: "publishHttpToolDraft",
     paths: ["draftId"],
     body: true,
     keyed: true,
@@ -331,7 +341,7 @@ function writesFile(command: Command) {
 function signature(name: string, command: Command) {
   if (command.localGrader)
     return `hoox ${name} SUITE (--agent AGENT [--revision REV] [--idempotency-key <key>] | --batch BATCH) [--token-file <file>] [--json] -- COMMAND [ARGS...]`;
-  return `hoox ${name}${(command.paths ?? []).map((path) => ` <${path}>`).join("")}${command.body ? inputOption(command) : ""}${command.trace || command.runCases === "draft" ? " -o <file.json>" : ""}${command.download ? " -o <file>" : ""}${command.wait ? " [--wait]" : ""}`;
+  return `hoox ${name}${(command.paths ?? []).map((path) => ` <${path}>`).join("")}${command.body ? inputOption(command) : ""}${command.trace || command.runCases === "draft" ? " -o <file.json>" : ""}${command.download ? " -o <file>" : ""}${command.httpOperation ? " [--http]" : ""}${command.wait ? " [--wait]" : ""}`;
 }
 
 export function adminCommandHelp() {
@@ -366,7 +376,7 @@ function example(name: string, command: Command, names: readonly string[]) {
   return `${text.queryExample}\nhoox ${name}${params}${flags}\n`;
 }
 
-function helpForCommand(name: string, command: Command) {
+function helpForCommand(name: string, command: Command, httpOperation?: HttpToolOperation) {
   const names = command.query ?? adminQueryFields(command.operation);
   const text = messages();
   if (command.localGrader) {
@@ -376,6 +386,7 @@ function helpForCommand(name: string, command: Command) {
   const query = names.length ? text.queryFields(text.list(names)) : "";
   const params = (command.paths ?? []).map((path) => ` <${path}>`).join("");
   const options = [
+    command.httpOperation && (httpOperation ? " --http" : " [--http]"),
     command.body && inputOption(command),
     command.directory && text.directoryOption,
     (command.trace || command.runCases === "draft") && " -o <file.json>",
@@ -387,11 +398,14 @@ function helpForCommand(name: string, command: Command) {
   ]
     .filter(Boolean)
     .join("");
-  const doc = text.docs.commandDocs[name as CommandName];
+  const doc = httpOperation
+    ? text.docs.httpToolDocs[httpOperation]
+    : text.docs.commandDocs[name as CommandName];
   const notes = [
     doc.summary,
     text.requiredPermission(requiredPermission(command)),
     doc.fields && text.fieldsNote(doc.fields),
+    command.httpOperation && !httpOperation && text.docs.httpToolHelp,
     doc.next && text.nextNote(doc.next),
     command.identity && text.emailNote,
   ]
@@ -412,8 +426,8 @@ function usage(): never {
 
 export function parseAdminCommand(args: readonly string[]) {
   const name = args.slice(0, 2).join(" ");
-  const command = Object.hasOwn(commands, name) ? commands[name] : undefined;
-  if (!command) {
+  const baseCommand = Object.hasOwn(commands, name) ? commands[name] : undefined;
+  if (!baseCommand) {
     const group = args[0];
     if (group && args.includes("--help")) {
       const allCommands = adminCommandHelp();
@@ -430,7 +444,7 @@ export function parseAdminCommand(args: readonly string[]) {
     }
     return undefined;
   }
-  const separator = command.localGrader ? args.indexOf("--", 2) : -1;
+  const separator = baseCommand.localGrader ? args.indexOf("--", 2) : -1;
   const script = separator < 0 ? [] : args.slice(separator + 1);
   const parsed = (() => {
     try {
@@ -453,6 +467,7 @@ export function parseAdminCommand(args: readonly string[]) {
           agent: { type: "string" },
           revision: { type: "string" },
           batch: { type: "string" },
+          http: { type: "boolean" },
         },
       });
     } catch {
@@ -461,11 +476,14 @@ export function parseAdminCommand(args: readonly string[]) {
   })();
   const { values, positionals } = parsed;
   const json = values.json === true;
+  const httpOperation = values.http ? baseCommand.httpOperation : undefined;
+  if (values.http && !httpOperation) usage();
+  const command = httpOperation ? { ...baseCommand, operation: httpOperation } : baseCommand;
   if (values.help)
     return {
       help: true,
       json,
-      usage: helpForCommand(name, command),
+      usage: helpForCommand(name, command, httpOperation),
       operation: String(command.operation),
     } as const;
   const pathKeys = command.paths ?? [];
@@ -675,7 +693,8 @@ async function runAdminOperation(
     for (;;) {
       const toolOperation =
         options.command.operation === "probeMcpToolDraft" ||
-        options.command.operation === "publishMcpToolDraft";
+        options.command.operation === "publishMcpToolDraft" ||
+        options.command.operation === "publishHttpToolDraft";
       envelope = await client.request(options.command.operation, {
         ...request,
         signal: AbortSignal.timeout(toolOperation ? 190_000 : 30_000),
@@ -696,9 +715,12 @@ async function runAdminOperation(
         options.command.operation === "publishAgentRevision"
       )
         resolveAdminLink(data, "confirmationUrl", origin);
-      if (options.command.operation === "listExternalTools" && Array.isArray(data.drafts))
-        for (const draft of data.drafts)
-          resolveAdminLink(record(draft), "credentialSetupUrl", origin);
+      if (options.command.operation === "listExternalTools") {
+        for (const drafts of [data.drafts, data.httpDrafts])
+          if (Array.isArray(drafts))
+            for (const draft of drafts)
+              resolveAdminLink(record(draft), "credentialSetupUrl", origin);
+      }
       if (options.command.operation === "getEvaluationBatchCase") attachReviewReasons(data);
       // status、results 的参数名是 batchId，筛查回执只有 id。
       if (screeningBatchOperation.test(options.command.operation) && typeof data.id === "string")
@@ -712,6 +734,8 @@ async function runAdminOperation(
           ...screeningHint(options.command.operation, data),
           ...emptyResultHint(options.command.operation, data, body),
         };
+        if (options.commandName === "playground status")
+          data.finalReply = playgroundFinalReply(data);
         const hidden = hiddenEmails(options, data);
         if (hidden) hints.hint = hints.hint ? `${hints.hint} ${hidden}` : hidden;
         return {
@@ -857,7 +881,9 @@ async function runAdminOperation(
           : // HTTP_404 是没有错误信封的响应，多半是接口不存在，不能说成对象找不到。
             details.status === 404 && details.code !== "HTTP_404"
             ? notFoundMessage(options.commandName, options.command)
-            : error.message;
+            : "serverMessage" in error && typeof error.serverMessage === "string"
+              ? error.serverMessage
+              : error.message;
     throw new CliError(kind, details.code, message, details.fields, {
       retryable: details.retryable,
       ...(details.requestId === undefined ? {} : { requestId: details.requestId }),
@@ -865,6 +891,24 @@ async function runAdminOperation(
       nextOperation,
     });
   }
+}
+
+function playgroundFinalReply(data: Record<string, unknown>): string | null {
+  if (data.contentAccess !== true || data.timeline === undefined) return null;
+  const records = record(data.timeline).records;
+  if (!Array.isArray(records)) return null;
+  const lastReply = records.findLast((entry: unknown) => {
+    const item = record(entry);
+    return (
+      item.kind === "assistant" &&
+      item.event === "message" &&
+      item.detail !== undefined &&
+      record(item.detail).stopReason === "stop"
+    );
+  });
+  if (!lastReply) return null;
+  const text = record(lastReply.detail).text;
+  return typeof text === "string" && text.length > 0 ? text : null;
 }
 
 /** 请求内容里可能引用到的对象。 */

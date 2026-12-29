@@ -38,13 +38,15 @@ import {
   useState,
 } from "react";
 import {
-  BrowserRouter,
-  MemoryRouter,
+  createBrowserRouter,
+  createMemoryRouter,
   Navigate,
   NavLink,
   Outlet,
   Route,
+  RouterProvider,
   Routes,
+  useBlocker,
   useLocation,
   useNavigate,
   useParams,
@@ -2026,6 +2028,28 @@ function AdminPlatform({
     if (leaveGuardRef.current?.(action)) return;
     action();
   }, []);
+  // 浏览器后退/前进与站内任意路由跳转统一走同一离开确认，避免绕过未保存保护。
+  const blocker = useBlocker(({ currentLocation, nextLocation }) => {
+    if (
+      currentLocation.pathname === nextLocation.pathname &&
+      currentLocation.search === nextLocation.search
+    ) {
+      return false;
+    }
+    return leaveGuardRef.current !== null;
+  });
+  useEffect(() => {
+    if (blocker.state !== "blocked") return;
+    const guard = leaveGuardRef.current;
+    if (!guard) {
+      blocker.proceed();
+      return;
+    }
+    guard(
+      () => blocker.proceed(),
+      () => blocker.reset(),
+    );
+  }, [blocker]);
   const isAgentWorkspace =
     /^\/agent-definitions\/[^/]+\/?$/u.test(location.pathname) ||
     location.pathname === "/agent-definitions/draft/new";
@@ -2772,11 +2796,54 @@ export function App({
   }
 
   // 注入客户端时使用内存路由，隔离测试与嵌入场景的全局地址；真实管理台使用浏览器地址形成可复制入口。
-  return apiClient !== undefined || controlApi !== undefined ? (
-    <MemoryRouter initialEntries={[initialPath ?? "/"]}>{platform}</MemoryRouter>
+  // 使用数据路由器（createMemoryRouter / createBrowserRouter）使 useBlocker 能统一拦截浏览器后退/前进。
+  return (
+    <PlatformRouter
+      useMemory={apiClient !== undefined || controlApi !== undefined}
+      basename={basename}
+      initialPath={initialPath}
+      showcase={showcase}
+    >
+      {platform}
+    </PlatformRouter>
+  );
+}
+
+const PlatformRenderContext = createContext<ReactNode>(null);
+
+function PlatformRouteSlot() {
+  return useContext(PlatformRenderContext);
+}
+
+function PlatformRouter({
+  useMemory,
+  basename,
+  initialPath,
+  showcase,
+  children,
+}: {
+  readonly useMemory: boolean;
+  readonly basename: string | undefined;
+  readonly initialPath: string | undefined;
+  readonly showcase: AdminShowcase | undefined;
+  readonly children: ReactNode;
+}) {
+  const router = useMemo(() => {
+    const routes = [{ path: "*", element: <PlatformRouteSlot /> }];
+    return useMemory
+      ? createMemoryRouter(routes, { initialEntries: [initialPath ?? "/"] })
+      : createBrowserRouter(routes, basename === undefined ? undefined : { basename });
+  }, [basename, initialPath, useMemory]);
+
+  const content = useMemory ? (
+    children
   ) : (
-    <BrowserRouter {...(basename === undefined ? {} : { basename })}>
-      <ShowcaseContext.Provider value={showcase}>{platform}</ShowcaseContext.Provider>
-    </BrowserRouter>
+    <ShowcaseContext.Provider value={showcase}>{children}</ShowcaseContext.Provider>
+  );
+
+  return (
+    <PlatformRenderContext.Provider value={content}>
+      <RouterProvider router={router} />
+    </PlatformRenderContext.Provider>
   );
 }

@@ -419,7 +419,7 @@ export function AgentPlaygroundPanel({
   readonly onToggleExpand: () => void;
   readonly onOpenMocks: () => void;
   readonly onBeforeSend: () => Promise<PlaygroundSendResolution>;
-  readonly onRefreshConflict?: (() => void) | undefined;
+  readonly onRefreshConflict?: ((onResolved: () => void) => void) | undefined;
   readonly onOpenRun?: ((tenantId: string, runId: string) => void) | undefined;
 }) {
   const { t } = useAdminCopy();
@@ -524,6 +524,7 @@ export function AgentPlaygroundPanel({
         resolved.revisionId,
         threadId ?? "",
         text,
+        parsedMocks,
       ]);
       if (pendingKeyRef.current?.signature !== signature) {
         pendingKeyRef.current = { signature, key: crypto.randomUUID() };
@@ -682,8 +683,7 @@ export function AgentPlaygroundPanel({
                 type="button"
                 className="admin-btn admin-btn-outline admin-btn-sm"
                 onClick={() => {
-                  setConflictDetected(false);
-                  onRefreshConflict();
+                  onRefreshConflict(() => setConflictDetected(false));
                 }}
               >
                 {t("refreshLatest")}

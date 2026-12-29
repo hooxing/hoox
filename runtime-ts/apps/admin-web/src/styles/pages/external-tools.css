@@ -135,10 +135,6 @@
 .http-page .http-checkbox {
   min-height: 40px;
 }
-.http-page .http-checkbox input {
-  width: 16px;
-  height: 16px;
-}
 .http-page .http-summary {
   display: grid;
   grid-template-columns: 145px minmax(0, 1fr);

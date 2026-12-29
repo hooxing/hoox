@@ -180,11 +180,9 @@ function SessionSuitesPage({
         actions={
           <Space wrap>
             {canCreate && (
-              <>
-                <Button type="primary" onClick={() => setCreateOpen(true)}>
-                  {t("newEvaluationSuite")}
-                </Button>
-              </>
+              <Button type="primary" onClick={() => setCreateOpen(true)}>
+                {t("newEvaluationSuite")}
+              </Button>
             )}
           </Space>
         }

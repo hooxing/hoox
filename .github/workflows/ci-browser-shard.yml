@@ -1,0 +1,88 @@
+name: 浏览器测试分片
+
+on:
+  workflow_call:
+    inputs:
+      suite:
+        type: string
+        required: true
+      shard:
+        type: number
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  browser:
+    name: 运行 Playwright
+    runs-on: ubuntu-latest
+    container:
+      image: mcr.microsoft.com/playwright:v1.63.0-noble@sha256:eff16c30e6f3f4af0a03fa4b706120d5e9b0891c344a27d64559aff5900a4a27
+    timeout-minutes: 12
+    env:
+      BROWSER_SUITE: ${{ inputs.suite }}
+      BROWSER_SHARD: ${{ inputs.shard }}/2
+    steps:
+      - name: 检出代码
+        # actions/checkout v4.2.2
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+
+      - name: 安装 pnpm
+        # pnpm/action-setup v4.1.0
+        uses: pnpm/action-setup@7088e561eb65bb68695d245aa206f005ef30921d
+        with:
+          run_install: false
+
+      - name: 安装 Node.js
+        # actions/setup-node v4.4.0
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+
+      - name: 冻结安装依赖
+        run: pnpm install --frozen-lockfile
+
+      - name: 构建浏览器测试依赖
+        run: pnpm --filter "@hoox/$BROWSER_SUITE^..." build
+
+      - name: 运行浏览器用例
+        run: |
+          case "$BROWSER_SUITE" in
+            web)
+              # 容器以 root 运行，默认的 HOME 属于其他用户，Firefox 会拒绝启动。
+              HOME=/root xvfb-run --auto-servernum --server-args="-screen 0 1600x1200x24" pnpm test:web:file-preview --shard="$BROWSER_SHARD"
+              ;;
+            admin-web)
+              # 按用例分片，让 locale.spec.ts 的用例分布到两个 runner。
+              pnpm test:admin-web:browser --fully-parallel --shard="$BROWSER_SHARD"
+              ;;
+            *) exit 1 ;;
+          esac
+
+      - name: 上传用户端中英文截图
+        if: ${{ github.event_name == 'pull_request' && inputs.suite == 'web' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: user-workspace-screenshots-${{ inputs.shard }}
+          path: |
+            .tmp/file-preview-results/**/ui-en-*.png
+            .tmp/file-preview-results/**/ui-zh-*.png
+          include-hidden-files: true
+
+      - name: 上传管理后台截图
+        if: ${{ github.event_name == 'pull_request' && inputs.suite == 'admin-web' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: admin-screenshots-${{ inputs.shard }}
+          path: |
+            .tmp/admin-web-browser-results/**/admin-en-*.png
+            .tmp/admin-web-browser-results/**/admin-zh-CN-*.png
+          include-hidden-files: true
+
+      - name: 输出失败用例的页面快照（仅文本）
+        if: ${{ failure() }}
+        # error-context.md 只包含 Playwright 记录的可访问性快照与错误，便于定位渲染状态；不输出截图或 trace。
+        run: |
+          find .tmp/file-preview-results .tmp/admin-web-browser-results -name error-context.md -print -exec head -c 4000 {} \; 2>/dev/null || true

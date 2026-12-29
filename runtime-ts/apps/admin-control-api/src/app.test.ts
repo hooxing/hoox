@@ -991,6 +991,55 @@ describe("后台控制 API", () => {
     });
     expect(legacyImport.statusCode).toBe(400);
     expect(legacyImport.json()).toMatchObject({ validationErrors: [legacyError] });
+    const unsupportedSchemaYaml = serializeAgentConfiguration({
+      schemaVersion: 1,
+      definition: { id: definition.id },
+      revision: {
+        content: {
+          ...content,
+          tools: {
+            mode: "configured",
+            builtinTools: [],
+            externalTools: [],
+            toolCallingMode: "native",
+            clientTools: [
+              {
+                name: "search",
+                description: "搜索",
+                inputSchema: {
+                  type: "object",
+                  additionalProperties: false,
+                  properties: { query: { type: "string", minLength: 1 } },
+                },
+              },
+            ],
+          },
+        },
+      },
+    });
+    const schemaError = {
+      path: "/revision/content/tools/clientTools/0/inputSchema",
+      code: "UNSUPPORTED_SCHEMA_KEYWORD",
+      message: expect.stringContaining("不支持 minLength。支持的关键字为"),
+    };
+    for (const dryRun of [true, false]) {
+      const response = await app.inject({
+        method: "POST",
+        url: `${url}/import`,
+        headers: {
+          authorization: "Bearer admin",
+          "content-type": "application/json",
+          "idempotency-key": "agent-config-import-unsupported-schema",
+        },
+        payload: { yaml: unsupportedSchemaYaml, dryRun },
+      });
+      expect(response.statusCode).toBe(dryRun ? 200 : 400);
+      expect(response.json()).toMatchObject(
+        dryRun
+          ? { data: { valid: false, errors: [schemaError] } }
+          : { validationErrors: [schemaError] },
+      );
+    }
     expect(agents.validateImport).not.toHaveBeenCalled();
     expect(agents.createDraft).not.toHaveBeenCalled();
     const paddedContent = {

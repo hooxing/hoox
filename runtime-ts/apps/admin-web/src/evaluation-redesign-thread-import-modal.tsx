@@ -1,3 +1,7 @@
+import { runOriginLabel, runStatusLabel } from "./run-explorer.js";
+import { Identifier } from "./identifier.js";
+import { adminNotice, errorNotice, useAdminNotice } from "./i18n/notice.js";
+import { legacy, zh, useAdminCopy } from "./i18n/copy.js";
 import type {
   EvaluationRedesignAssertion,
   EvaluationRedesignRequest,
@@ -20,10 +24,6 @@ import {
 import { useCallback, useEffect, useState } from "react";
 import type { EvaluationRedesignApiContract } from "./evaluation-redesign-api.js";
 import { isAuthDenied, isContentVersionConflict } from "./evaluation-redesign-session.js";
-import { legacy, useAdminCopy, zh } from "./i18n/copy.js";
-import { adminNotice, errorNotice, useAdminNotice } from "./i18n/notice.js";
-import { Identifier } from "./identifier.js";
-import { runOriginLabel, runStatusLabel } from "./run-explorer.js";
 
 type SourceRunItem = EvaluationRedesignResponse<"searchImportSources">["data"]["items"][number];
 type SourceTurnItem = EvaluationRedesignResponse<"listImportTurns">["data"]["items"][number];

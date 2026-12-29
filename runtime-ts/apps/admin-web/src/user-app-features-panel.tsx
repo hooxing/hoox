@@ -1,3 +1,6 @@
+import { adminNotice, errorNotice, useAdminNotice } from "./i18n/notice.js";
+import { type AdminTranslate, zh, useAdminCopy } from "./i18n/copy.js";
+import { PageAction } from "./platform-page.js";
 import {
   AppstoreOutlined,
   ArrowRightOutlined,
@@ -13,9 +16,6 @@ import { Alert, Button, Input, Spin, Tag } from "antd";
 import { type FormEvent, type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import type { AdminControlApiContract } from "./control-api.js";
-import { type AdminTranslate, useAdminCopy, zh } from "./i18n/copy.js";
-import { adminNotice, errorNotice, useAdminNotice } from "./i18n/notice.js";
-import { PageAction } from "./platform-page.js";
 import {
   isFeatureSettingsConflict,
   type SaveUserAppFeatureSettingsRequest,

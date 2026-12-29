@@ -1,16 +1,16 @@
-import type { CreateApiKeyRequest } from "@hoox/protocol";
-import { Alert, Button, Checkbox, Dropdown, Input, Tag } from "antd";
+import { type AdminTranslate, zh, useAdminCopy } from "./i18n/copy.js";
+import { PageAction, PlatformDate } from "./platform-page.js";
 import type { ReactNode } from "react";
+import type { CreateApiKeyRequest } from "@hoox/protocol";
+import { Alert, Button, Dropdown, Checkbox, Input, Tag } from "antd";
 import { useCallback, useId, useState } from "react";
-import { type AdminTranslate, useAdminCopy, zh } from "./i18n/copy.js";
-import { type IntegrationApi, integrationApi } from "./integration-api.js";
+import { integrationApi, type IntegrationApi } from "./integration-api.js";
 import {
   IntegrationConfirmModal,
   IntegrationSecret,
   IntegrationTenant,
   useIntegrationItems,
 } from "./integration-shared.js";
-import { PageAction, PlatformDate } from "./platform-page.js";
 
 const scopeOptions = (
   t: AdminTranslate = zh,

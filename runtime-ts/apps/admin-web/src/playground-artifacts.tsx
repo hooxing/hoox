@@ -1,7 +1,7 @@
+import { localeOf, useAdminCopy } from "./i18n/copy.js";
 import { useEffect, useRef, useState } from "react";
 import { adminAuthorizationHeader } from "./admin-session.js";
 import { triggerBlobDownload } from "./evaluation-redesign-session.js";
-import { localeOf, useAdminCopy } from "./i18n/copy.js";
 
 type Artifact = { id: string; name: string; sizeBytes: number };
 

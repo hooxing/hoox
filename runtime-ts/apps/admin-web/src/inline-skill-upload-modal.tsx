@@ -1,14 +1,14 @@
+import { adminNotice, useAdminNotice } from "./i18n/notice.js";
+import { displayError } from "./admin-error-message.js";
+import { type AdminTranslate, zh, useAdminCopy } from "./i18n/copy.js";
 import { Alert, Button, Input, Modal, Typography } from "antd";
 import { type FormEvent, useEffect, useId, useRef, useState } from "react";
-import { displayError } from "./admin-error-message.js";
 import {
   filesToRequests,
   resolvePackagePath,
   type SkillAdminApiContract,
   type SkillSubmissionViewDto,
 } from "./api.js";
-import { type AdminTranslate, useAdminCopy, zh } from "./i18n/copy.js";
-import { adminNotice, useAdminNotice } from "./i18n/notice.js";
 import {
   extractSkillMetadataPrefill,
   SkillMetadataError,

@@ -1,7 +1,7 @@
+import { useAdminCopy } from "./i18n/copy.js";
 import { InfoCircleOutlined } from "@ant-design/icons";
 import { Popover } from "antd";
 import { useState } from "react";
-import { useAdminCopy } from "./i18n/copy.js";
 
 declare const __HOOX_BUILD_INFO__: {
   readonly version: string;

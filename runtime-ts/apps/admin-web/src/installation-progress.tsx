@@ -1,8 +1,8 @@
+import { userAppHref } from "./user-app-api.js";
+import { useAdminCopy } from "./i18n/copy.js";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { AdminControlApi } from "./control-api.js";
-import { useAdminCopy } from "./i18n/copy.js";
-import { userAppHref } from "./user-app-api.js";
 
 const defaultApi = new AdminControlApi();
 

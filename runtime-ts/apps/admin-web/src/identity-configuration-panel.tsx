@@ -1,10 +1,12 @@
+import { type AdminTranslate, zh, useAdminCopy } from "./i18n/copy.js";
+import { SafetyCertificateOutlined } from "@ant-design/icons";
+import { PageAction } from "./platform-page.js";
 import {
   CheckCircleFilled,
   KeyOutlined,
   LockOutlined,
   MailOutlined,
   MobileOutlined,
-  SafetyCertificateOutlined,
   UserAddOutlined,
 } from "@ant-design/icons";
 import type {
@@ -12,8 +14,6 @@ import type {
   UpdateIdentityAdminConfigurationRequest,
 } from "@hoox/protocol";
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
-import { type AdminTranslate, useAdminCopy, zh } from "./i18n/copy.js";
-import { PageAction } from "./platform-page.js";
 
 const providerMetadata = (t: AdminTranslate = zh) =>
   Object.freeze({

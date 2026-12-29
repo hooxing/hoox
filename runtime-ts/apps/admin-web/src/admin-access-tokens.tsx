@@ -1,4 +1,6 @@
-import type { CliDelegatedScope } from "@hoox/protocol";
+import { adminNotice, useAdminNotice } from "./i18n/notice.js";
+import { useAdminCopy } from "./i18n/copy.js";
+import { PlatformDate } from "./platform-page.js";
 import {
   Alert,
   Button,
@@ -14,15 +16,13 @@ import {
 } from "antd";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
+import type { CliDelegatedScope } from "@hoox/protocol";
 import { AdminApiError } from "./api.js";
 import type {
   AdminAccessTokenApiContract,
   AdminAccessTokenDto,
   AdminAccessTokenStatus,
 } from "./control-api.js";
-import { useAdminCopy } from "./i18n/copy.js";
-import { adminNotice, useAdminNotice } from "./i18n/notice.js";
-import { PlatformDate } from "./platform-page.js";
 
 const delegatedScopeLabels = {
   "external-tools:write": "cliLoginPublishMcpTools",

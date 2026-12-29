@@ -1,3 +1,4 @@
+import { type AdminTranslate, zh, useAdminCopy } from "./i18n/copy.js";
 import {
   type AdminControlOverviewDto,
   type ModelProviderModelConfigurationDto,
@@ -21,7 +22,6 @@ import {
 import { adminErrorMessage } from "./admin-error-message.js";
 import { AdminApiError, isWriteDiscarded } from "./api.js";
 import type { AdminControlApiContract } from "./control-api.js";
-import { type AdminTranslate, useAdminCopy, zh } from "./i18n/copy.js";
 import {
   buildCustomProviderKey,
   CONTEXT_WINDOW_CHIPS,

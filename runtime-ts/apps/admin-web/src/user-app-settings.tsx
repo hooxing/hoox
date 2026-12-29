@@ -1,3 +1,5 @@
+import { adminNotice, errorNotice, useAdminNotice } from "./i18n/notice.js";
+import { type AdminTranslate, zh, useAdminCopy } from "./i18n/copy.js";
 import {
   CheckOutlined,
   CopyOutlined,
@@ -10,6 +12,7 @@ import type {
   IdentityAdminConfigurationDto,
   UpdateIdentityAdminConfigurationRequest,
 } from "@hoox/protocol";
+import { PageAction, PageActionTarget, PlatformDate } from "./platform-page.js";
 import { Alert, Button, Card, Input, Spin, Tag } from "antd";
 import { type FormEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { BrandingSettings } from "./branding-settings.js";
@@ -18,10 +21,8 @@ import {
   type AdminControlApiContract,
   type AgentDefinitionApiContract,
 } from "./control-api.js";
-import { type AdminTranslate, useAdminCopy, zh } from "./i18n/copy.js";
-import { adminNotice, errorNotice, useAdminNotice } from "./i18n/notice.js";
+
 import { IdentityConfigurationPanel } from "./identity-configuration-panel.js";
-import { PageAction, PageActionTarget, PlatformDate } from "./platform-page.js";
 import {
   buildIdentityUpdateWithCustomOidc,
   type CustomOidcProtocol,

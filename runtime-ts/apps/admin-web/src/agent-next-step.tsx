@@ -4,7 +4,7 @@ import { skipToken, useQuery } from "@tanstack/react-query";
 import { Button } from "antd";
 import { useId } from "react";
 import { Link } from "react-router-dom";
-import { type AdminControlApiContract, adminControlOverviewQueryKey } from "./control-api.js";
+import { adminControlOverviewQueryKey, type AdminControlApiContract } from "./control-api.js";
 import { useAdminCopy } from "./i18n/copy.js";
 import type { RunExplorerApiContract } from "./run-explorer-api.js";
 import { USER_APP_FALLBACK_AGENT_ID } from "./user-app-api.js";

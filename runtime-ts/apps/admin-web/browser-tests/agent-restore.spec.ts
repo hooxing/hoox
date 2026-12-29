@@ -318,7 +318,7 @@ test("已撤销 Agent 列表展示、恢复弹窗选版、冲突重试与恢复�
   await page.goto("/admin/agent-definitions");
   await expect(page.getByRole("heading", { name: "Agent", exact: true })).toBeVisible();
   await expect(page.getByText("客服工单助手")).toBeVisible();
-  await expect(page.getByText("已撤销，不可调用")).toBeVisible();
+  await expect(page.getByText("需先恢复")).toBeVisible();
   await expect(page.locator("tr.is-active-row")).toContainText("Hoox 默认助手");
   const boundRow = page.locator("tr.is-active-row");
   await expect(boundRow.getByRole("link", { name: "打开用户端" })).toHaveCount(0);
@@ -376,7 +376,7 @@ test("已撤销 Agent 列表展示、恢复弹窗选版、冲突重试与恢复�
   await page.locator(".agent-head-actions").getByRole("button", { name: "恢复 Agent" }).click();
   const dialog = page.getByRole("dialog", { name: "确认恢复「客服工单助手」？" });
   await expect(dialog).toBeVisible();
-  await expect(dialog.getByText("恢复后，所选版本将立即上线生效")).toBeVisible();
+  await expect(dialog.getByText(/恢复后第 2 版将立即上线并可被 API 调用/)).toBeVisible();
   await expect(dialog.locator('input[type="radio"][value="rev_ticket_2"]')).toBeChecked();
   await expect(dialog.locator('input[type="radio"][value="rev_ticket_3"]')).toBeDisabled();
   await saveScreenshot(page, info, "03-restore-modal.png", false);

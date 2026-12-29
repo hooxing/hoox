@@ -104,11 +104,7 @@ function formatDeltaGroupSummary(
   if (messageCount === 0 && otherCount === 0) {
     return t("thinkingDeltasCollapsed", thinkingCount);
   }
-  const parts: string[] = [];
-  if (thinkingCount > 0) parts.push(t("thinkingDeltasCount", thinkingCount));
-  if (messageCount > 0) parts.push(t("messageDeltasCount", messageCount));
-  if (otherCount > 0) parts.push(t("otherDeltasCount", otherCount));
-  return t("streamDeltasCollapsed", deltaEvents.length, parts.join("、"));
+  return t("streamDeltasCollapsed", deltaEvents.length);
 }
 
 function copyToClipboard(text: string) {
@@ -143,52 +139,19 @@ function describeToolArgsMismatch(
 function FailedAssertionComparison({
   assertion,
   score,
-  finalReply,
   actualToolCalls,
   actualArtifacts,
   completeEvidence,
 }: {
   readonly assertion: EvaluationRedesignAssertion;
   readonly score?: number | undefined;
-  readonly finalReply?: string | undefined;
   readonly actualToolCalls?: readonly EvaluationActualToolCall[] | undefined;
   readonly completeEvidence: boolean;
   readonly actualArtifacts?: readonly EvaluationActualArtifact[] | undefined;
 }) {
   const { t } = useAdminCopy();
   if (assertion.kind === "text_contains" || assertion.kind === "text_regex") {
-    const expectedText = summarizeAssertion(assertion, t);
-    const actualText = finalReply ?? t("noFinalReply");
-    const missNote =
-      assertion.kind === "text_contains"
-        ? assertion.negate
-          ? t("notPassedForbiddenText", assertion.value)
-          : t("notPassedMissingText", assertion.value)
-        : assertion.negate
-          ? t("notPassedForbiddenRegex", assertion.pattern)
-          : t("notPassedRegexNoMatch", assertion.pattern);
-    return (
-      <section className="eval-assertion-comparison" aria-label={t("assertionComparisonDetails")}>
-        <div className="eval-diff-row">
-          <div className="eval-diff-label">
-            <strong>{t("expectedColon")}</strong>
-          </div>
-          <pre className="eval-diff-box is-expected">{expectedText}</pre>
-        </div>
-        <div className="eval-diff-row">
-          <div className="eval-diff-label">
-            <strong>{t("actualComparedText")}</strong>
-            {finalReply && (
-              <Button size="small" type="link" onClick={() => copyToClipboard(finalReply)}>
-                {t("copyActualContent")}
-              </Button>
-            )}
-          </div>
-          <pre className="eval-diff-box is-actual">{actualText}</pre>
-        </div>
-        <div className="eval-diff-miss-note">{missNote}</div>
-      </section>
-    );
+    return null;
   }
 
   if (assertion.kind === "tool_called") {
@@ -267,11 +230,7 @@ function FailedAssertionComparison({
               {actualJson ?? t("toolNotCalledParen", assertion.toolName)}
             </pre>
           ) : (
-            <div className="eval-diff-fallback">
-              {t("argsDetailsNotReturned1", " ")}
-              <code className="eval-mono">{assertion.toolName}</code>
-              {t("argsDetailsNotReturned2")}
-            </div>
+            <div className="eval-diff-fallback">{t("toolDetailsNotReturned")}</div>
           )}
           {actualJson && argsMissing && (
             <div className="eval-diff-fallback">{t("someArgsEvidenceUnavailable")}</div>
@@ -307,7 +266,7 @@ function FailedAssertionComparison({
                 : t("noDeliverablesThisRun")}
             </pre>
           ) : (
-            <div className="eval-diff-fallback">{t("artifactDetailsNotReturned")}</div>
+            <div className="eval-diff-fallback">{t("toolDetailsNotReturned")}</div>
           )}
         </div>
       </section>
@@ -671,9 +630,6 @@ export function EvaluationResultDrawer({
               <Typography.Title level={5} style={{ margin: 0 }}>
                 {t("assertionResultsCount", detail.assertions.length)}
               </Typography.Title>
-              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                {t("failedAssertionsAutoExpand")}
-              </Typography.Text>
             </div>
             {detail.assertions.length === 0 ? (
               <Typography.Text type="secondary">{t("noAssertionsConfigured")}</Typography.Text>
@@ -764,7 +720,6 @@ export function EvaluationResultDrawer({
                               <FailedAssertionComparison
                                 assertion={snapshotAssertion}
                                 score={item.score}
-                                finalReply={detail.content.finalReply}
                                 completeEvidence={
                                   detail.evidenceStatus === "available" ||
                                   detailGaps?.missingEvents === 0
@@ -889,16 +844,9 @@ export function EvaluationResultDrawer({
 
           <section aria-label={t("executionTrace")}>
             <div className="eval-drawer-section-head">
-              <div>
-                <Typography.Title level={5} style={{ margin: 0 }}>
-                  {t("executionTrace")}
-                </Typography.Title>
-                {trajectory && totalDeltaCount > 0 && (
-                  <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                    {t("traceDefaultSummary", visibleEvents.length, totalDeltaCount, " ")}
-                  </Typography.Text>
-                )}
-              </div>
+              <Typography.Title level={5} style={{ margin: 0 }}>
+                {t("executionTrace")}
+              </Typography.Title>
               <Space wrap size={8}>
                 {trajectory && totalDeltaCount > 0 && (
                   <Segmented

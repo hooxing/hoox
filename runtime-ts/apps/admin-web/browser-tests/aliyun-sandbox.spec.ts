@@ -277,7 +277,6 @@ test("阿里云 Agent Sandbox 后台配置、中英文、深浅色与窄屏检�
     await browserInput.evaluate((el) => el.blur());
 
     const inputBox = await browserInput.boundingBox();
-    const checklistBox = await page.locator(".sandbox-browser-checklist").boundingBox();
     const pillBox = await page.locator(".sandbox-browser-requirement-pill").boundingBox();
     const quickActions = page.locator(".sandbox-browser-quick-actions");
     const quickActionsBox = await quickActions.boundingBox();
@@ -286,24 +285,17 @@ test("阿里云 Agent Sandbox 后台配置、中英文、深浅色与窄屏检�
     const secondBtnBox = await actionButtons.nth(1).boundingBox();
 
     expect(inputBox).not.toBeNull();
-    expect(checklistBox).not.toBeNull();
     expect(pillBox).not.toBeNull();
     expect(quickActionsBox).not.toBeNull();
     expect(firstBtnBox).not.toBeNull();
     expect(secondBtnBox).not.toBeNull();
 
-    if (inputBox && checklistBox && pillBox && quickActionsBox && firstBtnBox && secondBtnBox) {
+    if (inputBox && pillBox && quickActionsBox && firstBtnBox && secondBtnBox) {
       const sectionOverflow = await page.locator(".sandbox-browser-section").evaluate((el) => ({
         scrollWidth: el.scrollWidth,
         clientWidth: el.clientWidth,
       }));
       expect(sectionOverflow.scrollWidth).toBeLessThanOrEqual(sectionOverflow.clientWidth + 1);
-
-      const inputRowBottom = Math.max(
-        inputBox.y + inputBox.height,
-        quickActionsBox.y + quickActionsBox.height,
-      );
-      expect(checklistBox.y - inputRowBottom).toBeGreaterThanOrEqual(12);
 
       if (desktopAligned) {
         expect(Math.abs(firstBtnBox.y - inputBox.y)).toBeLessThanOrEqual(1.5);

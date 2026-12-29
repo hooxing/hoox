@@ -1037,8 +1037,8 @@ for (const locale of ["zh-CN", "en"] as const) {
     await expect(editorRow).toContainText(zh ? "脚本评分" : "Script grader");
     await expect(editorRow).toContainText(
       zh
-        ? "评测跑完后，用命令行 hoox eval run 运行你的评分脚本，结果会显示在这里。"
-        : "After the evaluation finishes, run your grading script with hoox eval run in the CLI. Results will appear here.",
+        ? "评测后用 hoox eval run 回传脚本结果。"
+        : "Run hoox eval run after evaluation to submit script results.",
     );
     await expect(editorRow.getByRole("textbox")).toHaveCount(0);
     await expect(editorRow.getByRole("spinbutton")).toHaveCount(0);
@@ -1638,13 +1638,17 @@ test.describe("Admin trim batch 2", () => {
           .getByRole("button", { name: zh ? "编辑为新草稿" : "Edit as new draft" })
           .first()
           .click();
-        const preview = page.getByRole("region", {
-          name: zh ? "工作台展示预览" : "User app preview",
-        });
-        await expect(preview.locator(".agent-wb-question-item")).toHaveText(questions);
-        await expect(preview).not.toContainText(name);
-        await expect(preview).not.toContainText(legacyWelcome);
-        await preview.scrollIntoViewIfNeeded();
+        await expect(
+          page.getByRole("region", {
+            name: zh ? "工作台展示预览" : "User app preview",
+          }),
+        ).toHaveCount(0);
+        const questionInputs = page.locator(".agent-question-row input");
+        await expect(questionInputs).toHaveCount(questions.length);
+        for (const [index, question] of questions.entries()) {
+          await expect(questionInputs.nth(index)).toHaveValue(question);
+        }
+        await questionInputs.first().scrollIntoViewIfNeeded();
         await shot("2b-workspace-preview");
 
         await page.goto("/admin/user-app?tab=branding");
@@ -2024,9 +2028,7 @@ test.describe("Admin language", () => {
         await page.getByRole("button", { name: "Publish this version", exact: true }).click();
         const dialog = page.getByRole("dialog", { name: "Publish version 14 draft" });
         const alert = dialog.getByRole("alert");
-        await expect(alert).toContainText(
-          "“Incident review checks” run passed everything (3/3 · 100.0%)",
-        );
+        await expect(alert).toContainText("Latest “Incident review checks”: passed 3/3 (100.0%)");
         await expect(alert).toHaveClass(/ant-alert-success/u);
         await expect(dialog.getByRole("button", { name: "Publish", exact: true })).toBeEnabled();
         await capture(page, info, `${width}-${theme}-publish-dialog`, false);

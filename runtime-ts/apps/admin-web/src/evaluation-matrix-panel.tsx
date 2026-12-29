@@ -491,8 +491,6 @@ export function EvaluationMatrixPanel({
           </div>
         )}
 
-        <div className="eval-redesign-matrix-hint">{t("evaluationComparisonHint")}</div>
-
         {matrixQuery.isError ? (
           <div className="eval-redesign-state">
             <Alert
@@ -565,7 +563,6 @@ export function EvaluationMatrixPanel({
 
                         <div className="eval-col-badges">
                           {isBaseline && <Tag>{t("baseline")}</Tag>}
-                          <Tag className="eval-mono">v{col.suiteVersion}</Tag>
                           <Tag color={col.status === "failed" ? "error" : "default"}>
                             {batchStatusLabels(t)[col.status]}
                           </Tag>
@@ -814,7 +811,7 @@ export function EvaluationMatrixPanel({
                                     ? t("scoreN", cell.score.toFixed(2))
                                     : "—"}
                                 </span>
-                                {cell.changeReason && (
+                                {cell.changeReason && cell.changeReason !== "status_change" && (
                                   <span className="eval-cell-reason">
                                     {changeReasonLabels(t)[cell.changeReason]}
                                   </span>

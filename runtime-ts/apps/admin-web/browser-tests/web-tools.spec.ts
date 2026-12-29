@@ -346,9 +346,7 @@ test("网页工具后台配置与 Agent 编辑页联动：桌面与窄屏全场�
   await page.getByLabel("抓取供应商").selectOption("deepseek");
   await page.getByRole("button", { name: "8 条" }).click();
   await page.getByRole("button", { name: "保存并生效" }).click();
-  await expect(
-    deepseekCard.getByText("启用状态下已选「DeepSeek」用于网页搜索与网页抓取，请先填写 API Key。"),
-  ).toBeVisible();
+  await expect(deepseekCard.getByText("请先填写密钥。")).toBeVisible();
   await saveScreenshot(page, info, "09-web-tools-both-validation-desktop.png");
 
   // 填未保存密钥：顶部下拉应显示「待保存 Key」而非「已配 Key」；测试连接展示真实 401 报错
@@ -378,7 +376,7 @@ test("网页工具后台配置与 Agent 编辑页联动：桌面与窄屏全场�
   await expect(page.locator('#wt-search-provider option[value="deepseek"]')).toHaveText(
     "DeepSeek（已配 Key）",
   );
-  await expect(deepseekCard.getByText("已加密保存（••••••••）")).toBeVisible();
+  await expect(deepseekCard.getByText("已保存（••••••••）")).toBeVisible();
   await expect(deepseekCard.locator(".wt-test-result")).toHaveCount(2);
   await expect(deepseekCard.getByText("未保存密钥")).toHaveCount(0);
   await expect(page.locator(".mc-toast")).toContainText("已保存并生效");

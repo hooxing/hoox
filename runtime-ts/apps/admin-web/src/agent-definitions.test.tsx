@@ -1565,8 +1565,7 @@ describe("后台 Agent 管理", () => {
     await settle();
     act(() => button(container, "发布第 2 版").click());
     await settle();
-    expect(document.body.textContent).toContain("评测参考：");
-    expect(document.body.textContent).toContain("评测是推荐步骤而非强制门槛");
+    expect(document.body.textContent).toContain("该版本尚未评测");
     expect(button(document.body, "确认发布").disabled).toBe(false);
   });
 
@@ -4105,7 +4104,7 @@ describe("后台 Agent 管理", () => {
     clickTab(view, "验证");
     await settle();
 
-    expect(view.textContent).toContain("第 3 版草稿待发布");
+    expect(view.textContent).toContain("就地发起评测");
     expect(view.textContent).toContain("客服工单回归");
     expect(evalApi.previewBatch).toHaveBeenCalledWith(
       "suite_default",

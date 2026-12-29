@@ -336,8 +336,8 @@ export function EvaluationRedesignThreadImportModal({
                 style={{ width: 170 }}
                 options={[
                   { value: "", label: t("allLiveSources") },
-                  { value: "normal", label: "normal" },
-                  { value: "api", label: "api" },
+                  { value: "normal", label: runOriginLabel("normal", t) },
+                  { value: "api", label: runOriginLabel("api", t) },
                 ]}
               />
               <Select
@@ -459,7 +459,7 @@ export function EvaluationRedesignThreadImportModal({
         {step === 2 && preview && (
           <Space orientation="vertical" style={{ width: "100%" }} size={12}>
             <Space style={{ justifyContent: "space-between", width: "100%" }}>
-              <Typography.Text strong>{t("importPreviewAudit", preview.auditId)}</Typography.Text>
+              <Typography.Text strong>{t("importPreviewAudit")}</Typography.Text>
               <Button size="small" onClick={() => setStep(turns.length > 0 ? 1 : 0)}>
                 {t("reselectTurn")}
               </Button>

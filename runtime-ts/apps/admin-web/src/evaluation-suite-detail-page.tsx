@@ -5,7 +5,15 @@ import { WorkspacePageHead } from "./workspace-page-head.js";
 import type { EvaluationReviewerModelOption, EvaluationSuiteDetail } from "@hoox/protocol";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Alert, Button, Input, Modal, Select, Space, Spin, Tabs, Tooltip } from "antd";
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  Fragment,
+  type ReactNode,
+  useCallback,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { EvaluationCasesPanel } from "./evaluation-cases-panel.js";
 import { EvaluationMatrixPanel } from "./evaluation-matrix-panel.js";
 import type {
@@ -218,52 +226,71 @@ function SessionSuiteDetail({
     ? lookupRevisionLabel(contextRevisionMap, contextAgent.definitionId, contextAgent.revisionId)
     : undefined;
 
+  const headerMetaParts: Array<{ readonly key: string; readonly node: ReactNode }> = [];
+  if (suite.description) {
+    headerMetaParts.push({ key: "desc", node: suite.description });
+  }
+  if (suite.status === "archived") {
+    headerMetaParts.push({ key: "status", node: t("archived") });
+  }
+  if (suite.contentAccess && suite.reviewer) {
+    headerMetaParts.push({
+      key: "judge",
+      node: (
+        <>
+          {t("judgeModelColon")}
+          <span title={t("gradingCriteria", suite.reviewer.rubric)}>
+            {t(
+              "modelVersionLabel",
+              suite.reviewer.model.providerKey,
+              suite.reviewer.model.modelId,
+              " ",
+              suite.reviewer.model.providerRevision,
+            )}
+          </span>
+        </>
+      ),
+    });
+  }
+  if (sharedAgentIds.length > 0) {
+    headerMetaParts.push({
+      key: "agents",
+      node: (
+        <>
+          {t("usedByAgentsPrefix", sharedAgentIds.length)}
+          {sharedAgentIds.map((id, index) => (
+            <span key={id}>
+              {index > 0 && "、"}
+              {onOpenAgent ? (
+                <button type="button" className="text-button" onClick={() => onOpenAgent(id)}>
+                  {agentNameById.get(id) ?? id}
+                </button>
+              ) : (
+                (agentNameById.get(id) ?? id)
+              )}
+            </span>
+          ))}
+        </>
+      ),
+    });
+  }
+
   return (
     <div className="admin-page agent-page-wide workspace-page eval-redesign-page">
       <WorkspacePageHead
         title={suite.name}
         parent={{ label: t("evaluationSuites"), onBack }}
         description={
-          <>
-            {suite.description && <>{suite.description} · </>}v{suite.contentVersion} ·{" "}
-            {suite.status === "active" ? t("active") : t("archived")}
-            {t("casesCountSuffix", suite.caseCount)}
-            {suite.contentAccess && (
-              <>
-                {t("judgeModelPrefix", " ")}
-                {suite.reviewer ? (
-                  <span title={t("gradingCriteria", suite.reviewer.rubric)}>
-                    {t(
-                      "modelVersionLabel",
-                      suite.reviewer.model.providerKey,
-                      suite.reviewer.model.modelId,
-                      " ",
-                      suite.reviewer.model.providerRevision,
-                    )}
-                  </span>
-                ) : (
-                  t("notConfigured")
-                )}
-              </>
-            )}
-            {sharedAgentIds.length > 0 && (
-              <>
-                {t("usedByAgentsPrefix", " ", sharedAgentIds.length)}
-                {sharedAgentIds.map((id, index) => (
-                  <span key={id}>
-                    {index > 0 && "、"}
-                    {onOpenAgent ? (
-                      <button type="button" className="text-button" onClick={() => onOpenAgent(id)}>
-                        {agentNameById.get(id) ?? id}
-                      </button>
-                    ) : (
-                      (agentNameById.get(id) ?? id)
-                    )}
-                  </span>
-                ))}
-              </>
-            )}
-          </>
+          headerMetaParts.length > 0 ? (
+            <>
+              {headerMetaParts.map((part, index) => (
+                <Fragment key={part.key}>
+                  {index > 0 && " · "}
+                  {part.node}
+                </Fragment>
+              ))}
+            </>
+          ) : undefined
         }
         actions={
           <Space wrap>
@@ -300,7 +327,6 @@ function SessionSuiteDetail({
                 showCopy={false}
               />
             )}
-            <span className="eval-context-strip-hint">{t("runPrefillsTargetHint")}</span>
           </div>
           {onOpenAgent && (
             <Button size="small" onClick={() => onOpenAgent(contextAgent.definitionId)}>
@@ -547,8 +573,7 @@ function EditSuiteMetaModal({
           <Alert
             type="warning"
             showIcon
-            title={t("versionConflictServerAt", conflictVersion)}
-            description={t("inputKeptRefreshVersion")}
+            title={t("versionConflictServerAt")}
             action={
               <Button
                 size="small"

@@ -4,7 +4,7 @@ import { useAdminCopy } from "./i18n/copy.js";
 import { WorkspacePageHead } from "./workspace-page-head.js";
 import { evaluationMaxRepeats, type EvaluationRedesignResponse } from "@hoox/protocol";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Alert, Button, InputNumber, Select, Space, Spin, Tag, Typography } from "antd";
+import { Alert, Button, InputNumber, Select, Space, Spin, Typography } from "antd";
 import { useEffect, useId, useMemo, useState } from "react";
 import type {
   EvaluationRedesignAgentApiContract,
@@ -88,7 +88,6 @@ function SessionLaunchPage(
       <div className="admin-page agent-page-wide workspace-page eval-redesign-page">
         <WorkspacePageHead
           title={t("startEvaluationRun")}
-          description={t("launchSubtitle")}
           parent={{ label: t("evaluationSuites"), onBack: props.onBack }}
         />
         <Alert type="error" showIcon title={t("sessionExpiredSignInRefresh2")} />
@@ -352,7 +351,6 @@ function EvaluationLaunchForm({
     <div className="admin-page agent-page-wide workspace-page eval-redesign-page">
       <WorkspacePageHead
         title={t("startEvaluationRun")}
-        description={t("launchCompareHint")}
         parent={{
           label: initialSuiteId ? (suiteDetail?.name ?? t("suiteDetails")) : t("evaluationSuites"),
           onBack,
@@ -429,7 +427,6 @@ function EvaluationLaunchForm({
           >
             <div className="eval-launch-card-head">
               <strong>{t("step1SelectSuiteNumbered")}</strong>
-              <Typography.Text type="secondary">{t("snapshotFixedAtStart")}</Typography.Text>
             </div>
             <div className="eval-launch-card-body">
               {suitesQuery.isLoading ? (
@@ -453,27 +450,23 @@ function EvaluationLaunchForm({
                 />
               )}
 
-              {suiteDetail && (
-                <div className="eval-suite-meta-box">
-                  <Space wrap size={12}>
-                    <Tag className="eval-mono">v{suiteDetail.contentVersion}</Tag>
-                    <span>{t("validCasesColon", suiteDetail.caseCount)}</span>
-                    {suiteDetail.contentAccess && (
+              {suiteDetail &&
+                ((suiteDetail.contentAccess && suiteDetail.reviewer) ||
+                  !suiteDetail.permissions.canLaunch) && (
+                  <div className="eval-suite-meta-box">
+                    {suiteDetail.contentAccess && suiteDetail.reviewer && (
                       <span>
                         {t("judgeModelColon")}
                         <strong className="eval-mono">
-                          {suiteDetail.reviewer
-                            ? `${suiteDetail.reviewer.model.providerKey} · ${suiteDetail.reviewer.model.modelId}`
-                            : t("judgeNotConfigured")}
+                          {`${suiteDetail.reviewer.model.providerKey} · ${suiteDetail.reviewer.model.modelId}`}
                         </strong>
                       </span>
                     )}
-                  </Space>
-                  {!suiteDetail.permissions.canLaunch && (
-                    <Alert type="warning" showIcon title={t("noPermissionRunSuiteAdmin")} />
-                  )}
-                </div>
-              )}
+                    {!suiteDetail.permissions.canLaunch && (
+                      <Alert type="warning" showIcon title={t("noPermissionRunSuiteAdmin")} />
+                    )}
+                  </div>
+                )}
             </div>
           </section>
 
@@ -606,9 +599,6 @@ function EvaluationLaunchForm({
                   value={maxConcurrency}
                   onChange={(value) => setMaxConcurrency(value ?? 1)}
                 />
-                <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                  {t("schedulingGlobalLimit")}
-                </Typography.Text>
               </div>
               <label className="eval-field" htmlFor={repeatsFieldId}>
                 <span>{t("evaluationRepeats")}</span>

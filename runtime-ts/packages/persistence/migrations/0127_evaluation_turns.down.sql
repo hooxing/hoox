@@ -129,14 +129,19 @@ ALTER POLICY evaluation_attempt_reserve ON agent_evaluation_model_review_attempt
         AND provider.configuration->'credential'->>'version'='1' AND provider.configuration->'credential'->>'ciphertext' IS NOT NULL
       FOR SHARE OF job,batch,active));
 
-ALTER POLICY evaluation_run_guard ON runs WITH CHECK (
-  origin<>'evaluation' OR (
-    tenant_id=current_setting('app.tenant_id',true) AND thread_id=id
-    AND CASE WHEN NULLIF(current_setting('app.evaluation_batch',true),'') IS NOT NULL
-      THEN id = ANY (ARRAY(SELECT c.planned_run_id FROM evaluation_run_command c WHERE c.case_snapshot IS NOT NULL))
-      ELSE false END
-  )
-);
+DO $$ DECLARE
+  runtime text := current_setting('app.runtime_role');
+  evaluation text := CASE WHEN length(runtime)<=52 THEN runtime ELSE left(runtime,43)||'_'||left(md5(runtime),8) END || '_evaluation';
+BEGIN
+  EXECUTE format($policy$CREATE POLICY evaluation_run_guard ON runs AS RESTRICTIVE FOR INSERT TO %I WITH CHECK (
+    origin<>'evaluation' OR (
+      tenant_id=current_setting('app.tenant_id',true) AND thread_id=id
+      AND CASE WHEN NULLIF(current_setting('app.evaluation_batch',true),'') IS NOT NULL
+        THEN id = ANY (ARRAY(SELECT c.planned_run_id FROM evaluation_run_command c WHERE c.case_snapshot IS NOT NULL))
+        ELSE false END
+    )
+  )$policy$,evaluation);
+END $$;
 
 ALTER POLICY evaluation_snapshot_create ON run_agent_snapshots WITH CHECK (
   tenant_id=current_setting('app.tenant_id',true) AND run_id=thread_id

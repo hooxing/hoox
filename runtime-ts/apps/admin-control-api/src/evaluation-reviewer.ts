@@ -15,6 +15,8 @@ import type { EvaluationPriorTurn } from "@hoox/protocol";
 const EVALUATION_REVIEWER_MAX_OUTPUT_TOKENS = 8192;
 // 响应体含 reasoning_content，须容得下用满输出上限的思考文本及其 JSON 转义。
 const MAX_RESPONSE_BYTES = 256 * 1024;
+// 最多 20 轮，每轮回复取证上限 40 KiB，另留目标、用户输入和导入前文的空间。
+const MAX_REVIEW_INPUT_BYTES = 2 * 1024 * 1024;
 const MAX_REASON_LENGTH = 2_000;
 const RESPONSE_SCHEMA = Object.freeze({
   type: "object",
@@ -84,7 +86,8 @@ export function prepareEvaluationReviewer(input: EvaluationReviewerInput) {
       artifacts: input.evidence.artifacts,
     },
   );
-  if (Buffer.byteLength(userTurn, "utf8") > 56 * 1024) throw new Error("review_evidence_too_large");
+  if (Buffer.byteLength(userTurn, "utf8") > MAX_REVIEW_INPUT_BYTES)
+    throw new Error("review_evidence_too_large");
   if (input.signal.aborted) throw new Error("review_deadline");
 
   const protocol = resolveModelProtocol(input.configuration, model);

@@ -113,7 +113,11 @@ LEFT JOIN admin_evaluation_cell c ON c.body_access AND (c.evaluation_run_id,c.ca
 WHERE j.case_snapshot ? 'goal' AND (reviewing.case_id IS NOT NULL OR c.case_id IS NOT NULL);
 
 CREATE VIEW admin_evaluation_turn_summary WITH (security_barrier=true) AS
-SELECT j.evaluation_run_id,j.case_id,coalesce(t.next_run_id,j.run_id,j.planned_run_id) AS current_run_id,t.attempt_id,
+SELECT j.evaluation_run_id,j.case_id,coalesce(t.next_run_id,j.run_id,j.planned_run_id) AS current_run_id,
+  -- 扮演模型返回前取消时还没有轮次决定，已成功的 Run 仍有可审计的回复。
+  coalesce(t.attempt_id,CASE WHEN j.status='cancelled' AND r.status='succeeded' THEN (
+    SELECT a.attempt_id FROM execution_attempts a WHERE (a.tenant_id,a.run_id)=(r.tenant_id,r.id) AND a.status='succeeded'
+    ORDER BY a.created_at DESC,a.attempt_id DESC LIMIT 1) END) AS attempt_id,
   CASE WHEN j.run_id IS NULL THEN 0 ELSE t.turn_number END AS turn_count,
   CASE WHEN j.status='cancelled' THEN 'cancelled'
        WHEN t.stop_reason IS NOT NULL THEN t.stop_reason
@@ -241,9 +245,8 @@ ALTER POLICY evaluation_attempt_reserve ON agent_evaluation_model_review_attempt
         AND provider.configuration->'credential'->>'version'='1' AND provider.configuration->'credential'->>'ciphertext' IS NOT NULL
       FOR SHARE OF job,batch,active));
 
-ALTER POLICY evaluation_run_guard ON runs WITH CHECK (
-  origin='evaluation' AND tenant_id=current_setting('app.tenant_id',true) AND EXISTS (
-  SELECT 1 FROM evaluation_turn_command c WHERE (c.run_id,c.planned_run_id)=(runs.id,runs.thread_id) AND c.case_snapshot IS NOT NULL));
+-- 评测角色的写入范围由下方 evaluation_role_run_insert_guard 统一限定。
+DROP POLICY evaluation_run_guard ON runs;
 
 ALTER POLICY evaluation_snapshot_create ON run_agent_snapshots WITH CHECK (
   tenant_id=current_setting('app.tenant_id',true)

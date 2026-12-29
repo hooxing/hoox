@@ -3355,7 +3355,7 @@ async function assertAdminControlBoundary(
     enabled && (await hasAgentEvaluationImportState(client, context.schema));
   if (enabled && (await hasAgentEvaluationExecutionState(client, context.schema))) {
     allowed.set("agent_evaluation_case_jobs", new Set(["INSERT"]));
-    if (enabled && (await tableExists(client, context.schema, "agent_evaluation_turns")))
+    if (await tableExists(client, context.schema, "agent_evaluation_turns"))
       allowed.set("agent_evaluation_turns", new Set(["INSERT"]));
   }
   if (evaluationImportEnabled) {

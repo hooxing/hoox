@@ -1854,6 +1854,7 @@ describe("批量把真实运行加入评测集", () => {
     "run_failed",
     "cancelled",
     "cancel_queued",
+    "cancel_simulating",
   ] as const)("多轮评测按已提交的对话推进并结算 %s", async (stop) => {
     const { configuredRevision, configured } = await toolFixture();
     const suite = await repo.independent.createSuite(
@@ -1943,6 +1944,8 @@ describe("批量把真实运行加入评测集", () => {
             return { ...usage, score: 1, reason: "已按要求答复" };
           }
           simulations++;
+          if (stop === "cancel_simulating")
+            await repo.cancelIndependentBatch(adminUser, suiteId, batchId);
           if (stop === "simulation_error") return { ...usage, reasonCode: "review_format_invalid" };
           if (req.simulation.turns.length === 1)
             return { ...usage, action: "reply", reason: "订单 42" };
@@ -1988,21 +1991,34 @@ describe("批量把真实运行加入评测集", () => {
       return;
     }
     expect(simulations).toBe(1);
-    if (stop === "cancelled") await repo.cancelIndependentBatch(adminUser, suiteId, batchId);
     const resumed = createDriver();
-    const next = required(await resumed.claim(), "缺少下一轮租约");
     if (stop === "cancelled") {
-      await resumed.process(next);
+      await repo.cancelIndependentBatch(adminUser, suiteId, batchId);
+      await resumed.process(required(await resumed.claim(), "缺少取消租约"));
+    }
+    if (stop === "cancelled" || stop === "cancel_simulating") {
       expect(await repo.getBatchCase(adminUser, path)).toMatchObject({
         outcome: "cancelled",
-        stopReason: stop,
+        stopReason: "cancelled",
         turnCount: 1,
+        content: {
+          finalReply: "订单号？",
+          turns: [
+            {
+              input,
+              simulated: false,
+              finalReply: "订单号？",
+              actualToolCalls: [{ toolName: configured.toolName, status: "failed" }],
+            },
+          ],
+        },
       });
       expect(
         await query("SELECT 1 FROM runs WHERE thread_id=$1", [first.plannedRunId]),
       ).toHaveLength(1);
       return;
     }
+    const next = required(await resumed.claim(), "缺少下一轮租约");
     const second = required(next.currentRunId, "没有提交下一句");
     expect(await command.execute(next)).toBe("active");
     await query(
@@ -2129,12 +2145,13 @@ describe("批量把真实运行加入评测集", () => {
   });
 
   it.each([
-    ["http", true],
-    ["http", false],
-    ["mcp", true],
-    ["mcp", false],
-  ] as const)("%s 工具的指定返回继续模型执行（参数可取证=%s）", async (source, captureArgs) => {
-    const label = `${source}_${captureArgs}`;
+    ["http", true, 1],
+    ["http", false, 1],
+    ["mcp", true, 1],
+    ["mcp", false, 1],
+    ["http", true, 2],
+  ] as const)("%s 指定返回后继续回复（取证=%s，第%i轮）", async (source, captureArgs, turn) => {
+    const label = `${source}_${captureArgs}_${turn}`;
     const endpoint = "https://tools.example.invalid";
     const description = "处理订单";
     const toolName = source === "http" ? "http__fix_order" : "mcp__fix__order";
@@ -2225,7 +2242,7 @@ describe("批量把真实运行加入评测集", () => {
       [
         revision,
         definitionId,
-        1800 + (source === "http" ? 0 : 2) + Number(captureArgs),
+        1800 + (source === "http" ? 0 : 2) + Number(captureArgs) + 4 * (turn - 1),
         content,
         digestCanonical(content),
         adminUser,
@@ -2246,6 +2263,7 @@ describe("批量把真实运行加入评测集", () => {
           value: {
             name: "订单工具异常",
             inputText: "请处理测试订单",
+            ...(turn === 2 ? { goal: "处理订单 TEST-42", maxTurns: 2 } : {}),
             attachments: [],
             assertions: [
               { kind: "text_contains", value: reply },
@@ -2258,6 +2276,7 @@ describe("批量把真实运行加入评测集", () => {
         },
       ],
     });
+    if (turn === 2) await configureReviewer(suite.suiteId);
     const launch = await repo.launchBatches(
       adminUser,
       suite.suiteId,
@@ -2274,17 +2293,19 @@ describe("批量把真实运行加入评测集", () => {
       control,
       (request) => command.execute(request),
       (actor, tenant, run, deadline) => explorer.evaluationEvidence(actor, tenant, run, deadline),
-      { globalLimit: 8, leaseMs: 30_000, pollMs: 60_000 },
+      { globalLimit: 8, leaseMs: 30_000, pollMs: 1 },
+      async () => async () => ({ action: "reply", reason: "订单号是 TEST-42。" }),
     );
     const lease = required(await driver.claim(), "缺少评测租约");
     expect(lease.batchId).toBe(launch.batches[0]?.batchId);
     expect(await command.execute(lease)).toBe("active");
-    const run = runId(lease.plannedRunId);
+    const path = { suiteId: suite.suiteId, batchId: lease.batchId, caseId: lease.caseId };
+    const firstRun = runId(lease.plannedRunId);
     const dispatch = required(
       (
         await query<{ workspace_id: string }>(
           "SELECT workspace_id FROM run_dispatch_outbox WHERE run_id=$1",
-          [run],
+          [firstRun],
         )
       )[0],
       "缺少工作区",
@@ -2305,6 +2326,7 @@ describe("批量把真实运行加入评测集", () => {
       const models = createModels({ credentials });
       models.setProvider(faux.provider);
       faux.setResponses([
+        ...(turn === 2 ? [fauxAssistantMessage("订单号是多少？")] : []),
         fauxAssistantMessage(
           [fauxText("我先处理测试订单。"), fauxToolCall(toolName, args, { id: "configured-call" })],
           {
@@ -2365,6 +2387,7 @@ describe("批量把真实运行加入评测集", () => {
       const mutate = persistence.mutate.bind(persistence);
       vi.spyOn(persistence, "mutate").mockImplementation(async (command) => {
         if (
+          (turn === 1 || command.fence.scope.runId !== firstRun) &&
           command.events.some(
             (event) => event.kind === "agent_event" && event.payload.type === "message.delta",
           )
@@ -2402,16 +2425,30 @@ describe("批量把真实运行加入评测集", () => {
         },
         { workerId: `configured-${label}` },
       );
-      const outcome = await worker.execute({
-        tenantId: adminTenant,
-        runId: run,
-        rootRunId: run,
-        threadId: threadId(run),
-        workspaceId: workspaceId(dispatch.workspace_id),
-      });
-      await driver.process(lease);
-      expect(outcome).toEqual({ outcome: "succeeded" });
-      expect(faux.state.callCount).toBe(2);
+      const execute = (id: typeof firstRun) =>
+        worker.execute({
+          tenantId: adminTenant,
+          runId: id,
+          rootRunId: id,
+          threadId: threadId(firstRun),
+          workspaceId: workspaceId(dispatch.workspace_id),
+        });
+      let current = lease;
+      if (turn === 2) {
+        expect(await execute(firstRun)).toEqual({ outcome: "succeeded" });
+        await driver.process(lease);
+        expect(await repo.getBatchCase(adminUser, path)).toMatchObject({
+          outcome: "running",
+          turnCount: 1,
+          content: { finalReply: "订单号是多少？" },
+        });
+        current = required(await driver.claim(), "缺少第二轮租约");
+        expect(await command.execute(current)).toBe("active");
+      }
+      const run = turn === 2 ? runId(required(current.currentRunId, "缺少第二轮运行")) : firstRun;
+      expect(await execute(run)).toEqual({ outcome: "succeeded" });
+      await driver.process(current);
+      expect(faux.state.callCount).toBe(turn + 1);
       expect(
         await query(
           `SELECT p.effect FROM external_effect_permits p JOIN execution_attempts a USING(tenant_id,attempt_id) WHERE a.run_id=$1 AND p.effect='tool_execution'`,
@@ -2428,13 +2465,11 @@ describe("批量把真实运行加入评测集", () => {
           ? { capture_status: "available", arguments: args }
           : { capture_status: "limit", arguments: null },
       ]);
-      await expect(
-        repo.getBatchCase(adminUser, {
-          suiteId: suite.suiteId,
-          batchId: lease.batchId,
-          caseId: lease.caseId,
-        }),
-      ).resolves.toMatchObject({ outcome: "passed" });
+      await expect(repo.getBatchCase(adminUser, path)).resolves.toMatchObject({
+        outcome: "passed",
+        content: { finalReply: reply },
+        ...(turn === 2 ? { turnCount: 2, stopReason: "max_turns" } : {}),
+      });
     } finally {
       await Promise.all([runtimePool.end(), coordinator.end()]);
     }

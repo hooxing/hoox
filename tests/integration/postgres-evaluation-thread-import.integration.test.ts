@@ -2955,7 +2955,7 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
         );
       const raced = new PgEvaluationRepository(
         beforeQuery(control, async (sql) => {
-          if (sql === "SELECT * FROM admin_evaluation_cell_snapshot")
+          if (/\bFROM admin_evaluation_cell_snapshot\b/u.test(sql))
             expect((await setAdminRole("operator")).rowCount).toBe(1);
         }),
       );
@@ -4318,7 +4318,7 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
     ).rejects.toMatchObject({ code: "NOT_FOUND" });
     const doomed = new PgEvaluationRepository(
       beforeQuery(control, async (sql) => {
-        if (sql === "SELECT * FROM admin_evaluation_cell_snapshot")
+        if (/\bFROM admin_evaluation_cell_snapshot\b/u.test(sql))
           await f.database((c) =>
             c.query("UPDATE user_accounts SET status='disabled' WHERE user_id=$1", [admin1UserId]),
           );

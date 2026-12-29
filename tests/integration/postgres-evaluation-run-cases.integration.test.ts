@@ -1381,6 +1381,35 @@ describe("批量把真实运行加入评测集", () => {
       "UPDATE execution_attempts SET next_event_sequence=next_event_sequence+4 WHERE attempt_id=$1",
       [attemptId],
     );
+    const configuredCall = {
+      callId: "call_configured",
+      toolName: configured.toolName,
+      toolVersionId: toolVersion,
+      evaluationArguments: { order: 42, apiToken: "placeholder-never-record" },
+    };
+    await expect(
+      persistence.checkConfiguredEvaluationTool({ fence: claim.fence, call: configuredCall }),
+    ).resolves.toEqual({ outcome: "external_tool_snapshot_invalid" });
+    await query(
+      `INSERT INTO effect_invocations(tenant_id,attempt_id,call_id,tool_name,registered_at)
+       VALUES($1,$2,$3,$4,clock_timestamp())`,
+      [adminTenant, attemptId, configuredCall.callId, configuredCall.toolName],
+    );
+    await expect(
+      persistence.checkConfiguredEvaluationTool({ fence: claim.fence, call: configuredCall }),
+    ).resolves.toEqual({ outcome: "active" });
+    expect(
+      await query(
+        "SELECT arguments,capture_status FROM evaluation_tool_argument_evidence WHERE attempt_id=$1 AND call_id=$2",
+        [attemptId, configuredCall.callId],
+      ),
+    ).toEqual([{ arguments: { order: 42 }, capture_status: "partial" }]);
+    expect(
+      await query("SELECT 1 FROM external_effect_permits WHERE attempt_id=$1 AND call_id=$2", [
+        attemptId,
+        configuredCall.callId,
+      ]),
+    ).toEqual([]);
     await query("UPDATE runs SET status='succeeded' WHERE tenant_id=$1 AND id=$2", [
       adminTenant,
       run,

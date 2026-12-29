@@ -32,6 +32,7 @@ import type {
   CancellationPort,
   ClaimedExecutionSnapshot,
   ClockPort,
+  ConfiguredEvaluationToolCall,
   ConsumedExternalEffectAuthorization,
   ExecutionPersistencePort,
   ExecutionScope,
@@ -979,6 +980,7 @@ export class RunWorker {
           agentSnapshot,
           origin: snapshot.origin,
           playgroundMocks: snapshot.playgroundMocks,
+          ...this.configuredEvaluationTools(run),
           ...(snapshot.skills === undefined ? {} : { skillSnapshot: snapshot.skills }),
           ...(personalizationSnapshot === undefined ? {} : { personalizationSnapshot }),
           ...(checkProviderFeaturePolicy === undefined ? {} : { checkProviderFeaturePolicy }),
@@ -1044,6 +1046,7 @@ export class RunWorker {
       agentSnapshot: snapshot.agent,
       origin: snapshot.origin,
       playgroundMocks: snapshot.playgroundMocks,
+      ...this.configuredEvaluationTools(run),
       ...(snapshot.skills === undefined ? {} : { skillSnapshot: snapshot.skills }),
       ...(personalizationSnapshot === undefined ? {} : { personalizationSnapshot }),
       ...(checkProviderFeaturePolicy === undefined ? {} : { checkProviderFeaturePolicy }),
@@ -1812,6 +1815,35 @@ export class RunWorker {
       refreshLocalStop(context, cancellation, this.dependencies.shutdownSignal);
       if (context.stopped) throw new Error("EXTERNAL_EFFECT_NOT_AUTHORIZED");
     });
+  }
+
+  private configuredEvaluationTools({ context, cancellation, snapshot }: ActiveRun) {
+    if (snapshot.origin !== "evaluation" || snapshot.evaluationToolResponses === undefined)
+      return {};
+    return {
+      evaluationToolResponses: snapshot.evaluationToolResponses,
+      checkConfiguredEvaluationTool: (call: ConfiguredEvaluationToolCall) =>
+        context.durableLane.run(async () => {
+          refreshLocalStop(context, cancellation, this.dependencies.shutdownSignal);
+          if (!context.stopped) {
+            try {
+              const result = await this.dependencies.persistence.checkConfiguredEvaluationTool?.({
+                fence: context.fence,
+                call,
+              });
+              if (result?.outcome !== "active") context.stopped = result?.outcome ?? "unavailable";
+            } catch {
+              context.stopped = "unavailable";
+            }
+          }
+          refreshLocalStop(context, cancellation, this.dependencies.shutdownSignal);
+          if (context.stopped) {
+            closeEventAcceptance(context);
+            this.abortAuthorizationFailure(context, "tool_execution");
+            throw new Error("EXTERNAL_EFFECT_NOT_AUTHORIZED");
+          }
+        }),
+    };
   }
 
   private async startCompactionRequest<T>(

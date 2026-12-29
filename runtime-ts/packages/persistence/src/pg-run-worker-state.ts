@@ -2158,6 +2158,78 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
     }
   }
 
+  private async checkRunExternalToolVersion(
+    client: PoolClient,
+    scope: ExecutionScope,
+    toolVersionId: string,
+    toolName: string,
+  ) {
+    // 撤销插入的外键检查必须拿同一版本的 KEY SHARE。先取得行锁，再用 READ COMMITTED 的新语句快照观察撤销。
+    const gate = `SELECT revoked FROM runtime_external_tool_permit_gate
+                    WHERE tenant_id=$1 AND run_id=$2 AND tool_version_id=$3 AND model_tool_name=$4`;
+    const binding = [scope.tenantId, scope.runId, toolVersionId, toolName];
+    const locked = await client.query(gate, binding);
+    if (locked.rows.length !== 1) return "external_tool_snapshot_invalid";
+    const status = await client.query<{ revoked: boolean }>(gate, binding);
+    if (status.rows.length !== 1) return "external_tool_snapshot_invalid";
+    return status.rows[0]?.revoked ? "external_tool_revoked" : "active";
+  }
+
+  async checkConfiguredEvaluationTool({
+    fence,
+    call,
+  }: Parameters<
+    NonNullable<ExecutionPersistencePort["checkConfiguredEvaluationTool"]>
+  >[0]): ReturnType<NonNullable<ExecutionPersistencePort["checkConfiguredEvaluationTool"]>> {
+    try {
+      return await withRetriedTenantTransaction(
+        this.pool,
+        { tenantId: fence.scope.tenantId },
+        async (client) => {
+          const { scope } = fence;
+          const gate = await lockRunFeatureGate(client, scope);
+          const version = await this.checkRunExternalToolVersion(
+            client,
+            scope,
+            call.toolVersionId,
+            call.toolName,
+          );
+          if (version !== "active") return { outcome: version } as const;
+          const row = await this.lockFenceState(client, scope, gate !== undefined);
+          const outcome = await this.validateLockedFence(client, row, fence);
+          if (outcome !== "active") return { outcome } as const;
+          if (await isRunAgentRevoked(client, scope))
+            return { outcome: "agent_revision_revoked" } as const;
+          if (runFeatureGateRejects(gate, row)) return { outcome: "feature_disabled" } as const;
+          if (row?.run_origin !== "evaluation")
+            return { outcome: "external_tool_snapshot_invalid" } as const;
+          const bound = await client.query(
+            `SELECT 1 FROM runtime_evaluation_tool_responses config JOIN effect_invocations invocation
+               ON invocation.tenant_id=config.tenant_id AND invocation.attempt_id=$3
+              AND invocation.call_id=$4 AND invocation.tool_name=$5
+             WHERE config.tenant_id=$1 AND config.run_id=$2
+               AND config.tool_responses @> jsonb_build_array(jsonb_build_object('toolName',$5::text))`,
+            [scope.tenantId, scope.runId, row.attempt_id, call.callId, call.toolName],
+          );
+          if (bound.rowCount !== 1) return { outcome: "external_tool_snapshot_invalid" } as const;
+          await appendEvaluationArguments(client, {
+            tenantId: scope.tenantId,
+            runId: scope.runId,
+            attemptId: String(row.attempt_id),
+            callId: call.callId,
+            toolName: call.toolName,
+            value: call.evaluationArguments,
+            retentionDays: this.options.evaluationArgumentRetentionDays ?? 30,
+          });
+          return { outcome: "active" } as const;
+        },
+        "READ COMMITTED",
+      );
+    } catch {
+      return { outcome: "unavailable" };
+    }
+  }
+
   async consumeExternalEffectPermit(input: {
     readonly evaluationArguments?: unknown;
     readonly fence: ExecutionFence;
@@ -2184,23 +2256,13 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
           async (client) => {
             const featureGate = await lockRunFeatureGate(client, input.fence.scope);
             if (input.permit.toolVersionId !== undefined) {
-              // 撤销插入的外键检查必须拿同一版本的 KEY SHARE。先取得冲突行锁，再用
-              // READ COMMITTED 的新语句快照观察撤销；不能复用等待前的 SERIALIZABLE 快照。
-              const gate = `SELECT revoked FROM runtime_external_tool_permit_gate
-                  WHERE tenant_id=$1 AND run_id=$2 AND tool_version_id=$3 AND model_tool_name=$4`;
-              const binding = [
-                input.fence.scope.tenantId,
-                input.fence.scope.runId,
+              const version = await this.checkRunExternalToolVersion(
+                client,
+                input.fence.scope,
                 input.permit.toolVersionId,
                 input.permit.toolName,
-              ];
-              const locked = await client.query(gate, binding);
-              if (locked.rows.length !== 1)
-                return { outcome: "external_tool_snapshot_invalid" } as const;
-              const status = await client.query<{ revoked: boolean }>(gate, binding);
-              if (status.rows.length !== 1)
-                return { outcome: "external_tool_snapshot_invalid" } as const;
-              if (status.rows[0]?.revoked) return { outcome: "external_tool_revoked" } as const;
+              );
+              if (version !== "active") return { outcome: version } as const;
             }
             const row = await this.lockFenceState(
               client,

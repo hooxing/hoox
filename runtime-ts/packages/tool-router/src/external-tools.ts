@@ -14,12 +14,15 @@ import {
 } from "@hoox/domain";
 import type { AdminHttpTrialResult } from "@hoox/protocol";
 import {
+  type ClaimedExecutionSnapshot,
+  type ConfiguredEvaluationToolCall,
   type ConsumedExternalEffectAuthorization,
   type ExternalEffectPermit,
   type ExternalToolCallContext,
   type ExternalToolEvidence,
   type ExternalToolTransport,
   ExternalToolTransportError,
+  type ExternalToolTransportResponse,
   type ValidatedExternalTarget,
 } from "@hoox/run-contracts";
 import ipaddr from "ipaddr.js";
@@ -234,6 +237,8 @@ export interface ExternalToolExecutionPorts {
   readonly platformHosts?: readonly string[];
   readonly runOrigin?: "normal" | "playground" | "evaluation" | "api";
   readonly playgroundMocks?: Readonly<Record<string, unknown>>;
+  readonly evaluationToolResponses?: ClaimedExecutionSnapshot["evaluationToolResponses"];
+  readonly checkConfiguredEvaluationTool?: (call: ConfiguredEvaluationToolCall) => Promise<void>;
   readonly resolveAddresses?: ExternalAddressResolver;
   readonly persistStarted: (input: {
     readonly callId: string;
@@ -271,6 +276,10 @@ export function createExternalToolAgentTool(
   credential?: string,
 ): AgentTool<TSchema, unknown> {
   const tool = validateExternalToolVersion(version);
+  const configured =
+    ports.runOrigin === "evaluation"
+      ? ports.evaluationToolResponses?.find((entry) => entry.toolName === tool.modelToolName)
+      : undefined;
   const parameters = externalToolSchemaToTypeBox(tool.inputSchema as Record<string, unknown>);
   // Pi 预校验失败会跳过 execute，丢失受控回执并回显原参。让路由在授权前按发布的完整约束校验。
   registerRuntimeToolParameters(parameters, Type.Object({}, { additionalProperties: true }));
@@ -330,9 +339,63 @@ export function createExternalToolAgentTool(
           details: { error: code, ...(httpStatus === undefined ? {} : { httpStatus }) },
         };
       };
+      const finishResponse = async (response: ExternalToolTransportResponse) => {
+        const result = projectExternalToolResult(
+          tool,
+          credential,
+          response,
+          ports.maxModelVisibleBytes,
+        );
+        await ports.recordReceipt({
+          callId,
+          receipt: receipt(response.rejectedStatus === undefined ? "succeeded" : "failed"),
+        });
+        return response.rejectedStatus === undefined
+          ? result
+          : {
+              ...result,
+              details: {
+                ...result.details,
+                error: responseFailureCode(response.rejectedStatus),
+                httpStatus: response.rejectedStatus,
+              },
+            };
+      };
       if (ports.runOrigin === "playground") {
         await ports.persistStarted({ callId, toolName: tool.modelToolName });
         return failed("PLAYGROUND_MOCK_NOT_CONFIGURED");
+      }
+      if (configured !== undefined) {
+        await ports.persistStarted({ callId, toolName: tool.modelToolName });
+        const body = Buffer.from(configured.body);
+        try {
+          if (
+            ports.checkConfiguredEvaluationTool === undefined ||
+            body.byteLength > tool.maxResponseBytes
+          )
+            throw new Error("EXTERNAL_EFFECT_NOT_AUTHORIZED");
+          await ports.checkConfiguredEvaluationTool({
+            callId,
+            toolName: tool.modelToolName,
+            toolVersionId: tool.toolVersionId,
+            evaluationArguments: args,
+          });
+        } catch (error) {
+          await ports.recordReceipt({ callId, receipt: receipt("failed") });
+          throw error;
+        }
+        const { status } = configured;
+        const rejected = status < 200 || status >= 300;
+        if (tool.source === "http" && rejected && (status < 400 || tool.resultPolicy !== "content"))
+          return failed(responseFailureCode(status), status);
+        return finishResponse({
+          body,
+          contentType:
+            tool.source === "http" && isJsonText(configured.body)
+              ? "application/json"
+              : "text/plain",
+          ...(rejected ? { rejectedStatus: status } : {}),
+        });
       }
       let invocation: Parameters<ExternalToolTransport["invoke"]>[0];
       try {
@@ -437,25 +500,7 @@ export function createExternalToolAgentTool(
         }
         if (response.body.byteLength > tool.maxResponseBytes)
           throw new ExternalDeliveryUnknown("EXTERNAL_TOOL_RESPONSE_LIMIT");
-        const result = projectExternalToolResult(
-          tool,
-          credential,
-          response,
-          ports.maxModelVisibleBytes,
-        );
-        if (response.rejectedStatus !== undefined) {
-          await ports.recordReceipt({ callId, receipt: receipt("failed") });
-          return {
-            ...result,
-            details: {
-              ...result.details,
-              error: responseFailureCode(response.rejectedStatus),
-              httpStatus: response.rejectedStatus,
-            },
-          };
-        }
-        await ports.recordReceipt({ callId, receipt: receipt("succeeded") });
-        return result;
+        return await finishResponse(response);
       } catch (error) {
         const reason = knownExternalFailure(tool, error);
         if (reason) return failed(reason.safeCode, reason.httpStatus);
@@ -469,6 +514,15 @@ export function createExternalToolAgentTool(
       }
     },
   };
+}
+
+function isJsonText(body: string): boolean {
+  try {
+    JSON.parse(body);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** DNS 预检超过整次调用截止时间时以未写出失败结束；底层解析无法取消，但不再等待其结果。 */

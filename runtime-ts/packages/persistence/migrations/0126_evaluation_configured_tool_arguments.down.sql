@@ -1,0 +1,1 @@
+DROP POLICY evaluation_arguments_configured_write ON evaluation_tool_argument_evidence;

@@ -437,6 +437,13 @@ export interface ExternalEffectCall {
   readonly argsDigest: Sha256Digest;
 }
 
+export interface ConfiguredEvaluationToolCall {
+  readonly callId: string;
+  readonly toolName: string;
+  readonly toolVersionId: string;
+  readonly evaluationArguments: unknown;
+}
+
 /**
  * 首次 tool.started 必须和事件在同一事务中登记。
  * 存储层以 (scope, attemptId, callId) 建永久唯一约束；即使名称完全相同也禁止再次登记。
@@ -818,6 +825,21 @@ export interface ExecutionPersistencePort {
       | "fence_lost"
       | "cancelled"
       | "scope_mismatch"
+      | "unavailable";
+  }>;
+  checkConfiguredEvaluationTool?(input: {
+    readonly fence: ExecutionFence;
+    readonly call: ConfiguredEvaluationToolCall;
+  }): Promise<{
+    readonly outcome:
+      | "active"
+      | "feature_disabled"
+      | "fence_lost"
+      | "cancelled"
+      | "scope_mismatch"
+      | "agent_revision_revoked"
+      | "external_tool_revoked"
+      | "external_tool_snapshot_invalid"
       | "unavailable";
   }>;
   /** 策略和执行栅栏覆盖同步启动；不持事务等待远端结果，也不重放启动回调。 */
@@ -1270,6 +1292,8 @@ export interface AgentSessionFactoryPort {
     /** 仅由已持久化领取快照提供；子工具适配器不得从请求正文推导来源。 */
     readonly origin: ClaimedExecutionSnapshot["origin"];
     readonly playgroundMocks: ClaimedExecutionSnapshot["playgroundMocks"];
+    readonly evaluationToolResponses?: ClaimedExecutionSnapshot["evaluationToolResponses"];
+    readonly checkConfiguredEvaluationTool?: (call: ConfiguredEvaluationToolCall) => Promise<void>;
     /** Worker 在领取 Run 后读取一次；Root 与所有子 Agent 共用该不可变快照。 */
     readonly personalizationSnapshot?: RunPersonalizationSnapshot;
     readonly withPersonalizationInvocation?: <T>(invoke: () => T) => Promise<T>;

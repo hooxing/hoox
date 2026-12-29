@@ -78,7 +78,10 @@ function fixture() {
     prepareHttpTrial: vi.fn<HttpToolAdminRepository["prepareHttpTrial"]>(async () => ({
       replay: { status: "success" as const, durationMs: 1, replayed: true },
     })),
-    overview: vi.fn(async () => ({ drafts: [draft], batches: [] })),
+    overview: vi.fn<ExternalToolAdminRepositoryPort["overview"]>(async () => ({
+      drafts: [draft],
+      batches: [],
+    })),
     requireAdmin: vi.fn(),
     createMcpDraft: vi.fn(async () => ({ ...draft, credential: "write-only-test" })),
     updateMcpDraft: vi.fn(async () => draft),
@@ -343,6 +346,45 @@ describe("统一后台外部工具 API", () => {
     expect(cliCatalog.statusCode).toBe(200);
     expect(repository.overview).toHaveBeenCalledWith(actorUserId, true);
   });
+  it("CLI 目录列出 HTTP 草稿的当前代数和密钥状态", async () => {
+    const { app, repository } = fixture();
+    const configured = {
+      draftId: "draft_authenticated",
+      displayName: "私有工单",
+      generation: 2,
+      credentialConfigured: true,
+    };
+    const unconfigured = {
+      draftId: "draft_open",
+      displayName: "公开工单",
+      generation: 0,
+      credentialConfigured: false,
+    };
+    const unconfiguredWithSpec = { ...unconfigured, httpSpec: { parameters: [] } };
+    for (const authorization of [grantedAuthorization, ungrantedAuthorization]) {
+      repository.overview.mockResolvedValueOnce({
+        drafts: [draft],
+        httpDrafts: [configured, unconfiguredWithSpec],
+        batches: [],
+      });
+      const response = await app.inject({ url: base, headers: { ...headers, authorization } });
+      expect(response.statusCode).toBe(200);
+      expect(response.json().data).toEqual({
+        drafts: [draft],
+        httpDrafts: [
+          configured,
+          {
+            ...unconfigured,
+            credentialSetupUrl: "https://web.example.invalid/external-tools/http?draft=draft_open",
+          },
+        ],
+        batches: [],
+      });
+    }
+    expect(repository.overview).toHaveBeenCalledWith(actorUserId, true);
+    expect(repository.httpOverview).not.toHaveBeenCalled();
+  });
+
   it("试用保留失败分类与状态码，参数错误通过 400 字段错误表达", async () => {
     const { app, repository } = fixture();
     const command = {

@@ -110,6 +110,11 @@ export function registerExternalToolRoutes(
       return success(request, {
         ...overview,
         drafts: overview.drafts.map((draft) => withCredentialSetupUrl(request, draft)),
+        ...(overview.httpDrafts && {
+          httpDrafts: overview.httpDrafts.map((draft) =>
+            withCredentialSetupUrl(request, draft, "external-tools/http"),
+          ),
+        }),
       });
     },
   );

@@ -180,10 +180,10 @@ type Schema_4f493e00e0fe55b1 = {
   updatedAt: string;
   activatedAt?: string;
 };
-type Schema_6113e525435e5de1 = {
-  version: "v1";
-  requestId: string;
-  data: { drafts: Array<Schema_261b4908a91317f2>; batches: Array<Schema_3482173e2a5b6f7b> };
+type Schema_ff42407c43cf8854 = {
+  drafts: Array<Schema_261b4908a91317f2>;
+  httpDrafts?: Array<Schema_425238ed51eb57af>;
+  batches: Array<Schema_3482173e2a5b6f7b>;
 };
 type Schema_261b4908a91317f2 = {
   draftId: string;
@@ -753,6 +753,13 @@ type Schema_dcdee53835cde8b4 = {
   contextWindow: number;
   maxTokens: number;
   pricing?: Schema_3b407154920b507e;
+};
+type Schema_425238ed51eb57af = {
+  draftId: string;
+  displayName: string;
+  generation: number;
+  credentialConfigured: boolean;
+  credentialSetupUrl?: string;
 };
 type Schema_b9d18e775847ebaf = {
   accepted: true;
@@ -2039,7 +2046,7 @@ export interface Operations {
     headers: Record<string, never>;
     body: never;
     query: Record<string, never>;
-    response: Schema_6113e525435e5de1;
+    response: { version: "v1"; requestId: string; data: Schema_ff42407c43cf8854 };
   };
   createMcpToolDraft: {
     path: Record<string, never>;

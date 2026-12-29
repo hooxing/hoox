@@ -76,8 +76,8 @@ export function adminInputExamples(): Partial<Record<Operation, object>> {
       expectedGeneration: 0,
       settings: httpSettings,
     },
-    updateHttpToolDraft: { expectedGeneration: 1, settings: httpSettings },
-    publishHttpToolDraft: { expectedGeneration: 1 },
+    updateHttpToolDraft: { expectedGeneration: 0, settings: httpSettings },
+    publishHttpToolDraft: { expectedGeneration: 0 },
     createCliModelDraft: {
       providerKey: "provider_example",
       displayName: examples.providerName,

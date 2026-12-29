@@ -273,6 +273,99 @@ describe("hoox 管理工作流", () => {
     },
   );
 
+  it.each([false, true])("HTTP 帮助示例从新建走到发布（先更新：%s）", async (update) => {
+    const draftId = "draft_example";
+    const base = `${env.HOOX_URL}/v1/admin/control/external-tools/http-drafts`;
+    const endpoint = "https://tools.example.com";
+    let generation: number | undefined;
+    const fetcher = vi.fn<typeof fetch>(async (url, request) => {
+      const input = JSON.parse(String(request?.body));
+      if (String(url) === base) {
+        expect(request?.method).toBe("POST");
+        expect(input).toMatchObject({ draftId, expectedGeneration: 0, settings: { endpoint } });
+        generation = 0;
+      } else {
+        if (input.expectedGeneration !== generation) return new Response(null, { status: 409 });
+        if (String(url) === `${base}/${draftId}`) {
+          expect(request?.method).toBe("PUT");
+          expect(input.settings.endpoint).toBe(endpoint);
+          generation = 1;
+        } else {
+          expect(String(url)).toBe(`${base}/${draftId}/publish`);
+          expect(request?.method).toBe("POST");
+          return envelope({ batchId: "batch_example", draftGeneration: generation });
+        }
+      }
+      return envelope({ draftId, generation, credentialConfigured: false });
+    });
+    const actions = update ? ["create", "update", "publish"] : ["create", "publish"];
+    let previousGeneration: number | undefined;
+    for (const action of actions) {
+      const args = ["tool", action, ...(action === "create" ? [] : [draftId]), "--http"];
+      const stdout = vi.fn();
+      expect(await runCli([...args, "--help"], { env, stdout })).toBe(0);
+      const help = String(stdout.mock.calls[0]?.[0]);
+      const input = JSON.parse(help.slice(help.indexOf("{\n")));
+      if (input.settings) {
+        expect(help).toContain("出站策略允许的 HTTPS 服务地址");
+        expect(help).toContain("不要把密钥写进固定参数");
+        input.settings.endpoint = endpoint;
+      }
+      if (action === "publish" && update) {
+        expect(help).toContain("使用回执");
+        input.expectedGeneration = previousGeneration;
+      }
+      stdout.mockClear();
+      expect(
+        await runCli([...args, "--input", "http.json", "--json"], {
+          env,
+          stdout,
+          fetcher,
+          readFile: async () => JSON.stringify(input),
+        }),
+      ).toBe(0);
+      const { data } = JSON.parse(stdout.mock.calls[0]?.[0]);
+      if (action === "publish") {
+        expect(data).toEqual({ batchId: "batch_example", draftGeneration: update ? 1 : 0 });
+      } else {
+        previousGeneration = data.generation;
+      }
+    }
+    expect(fetcher).toHaveBeenCalledTimes(actions.length);
+  });
+
+  it("catalog tools 保留 HTTP 草稿的代数、密钥状态和后台链接", async () => {
+    const draft = {
+      draftId: "draft_ready",
+      displayName: "公开工单",
+      generation: 4,
+      credentialConfigured: true,
+    };
+    const waiting = {
+      draftId: "draft_waiting",
+      displayName: "私有工单",
+      generation: 0,
+      credentialConfigured: false,
+      credentialSetupUrl: "/admin/external-tools/http?draft=draft_waiting",
+    };
+    const fetcher = vi.fn<typeof fetch>(async () =>
+      envelope({ drafts: [], httpDrafts: [draft, waiting], batches: [] }),
+    );
+    const stdout = vi.fn();
+    expect(await runCli(["catalog", "tools", "--json"], { env, fetcher, stdout })).toBe(0);
+    expect(JSON.parse(stdout.mock.calls[0]?.[0]).data).toEqual({
+      drafts: [],
+      httpDrafts: [
+        draft,
+        { ...waiting, credentialSetupUrl: `${env.HOOX_URL}${waiting.credentialSetupUrl}` },
+      ],
+      batches: [],
+    });
+    expect(String(fetcher.mock.calls[0]?.[0])).toBe(
+      `${env.HOOX_URL}/v1/admin/control/external-tools`,
+    );
+  });
+
   it("模型草稿使用独立无密钥路由，并解析同源后台链接", async () => {
     const model = {
       providerKey: "civic_model",

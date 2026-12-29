@@ -715,9 +715,12 @@ async function runAdminOperation(
         options.command.operation === "publishAgentRevision"
       )
         resolveAdminLink(data, "confirmationUrl", origin);
-      if (options.command.operation === "listExternalTools" && Array.isArray(data.drafts))
-        for (const draft of data.drafts)
-          resolveAdminLink(record(draft), "credentialSetupUrl", origin);
+      if (options.command.operation === "listExternalTools") {
+        for (const drafts of [data.drafts, data.httpDrafts])
+          if (Array.isArray(drafts))
+            for (const draft of drafts)
+              resolveAdminLink(record(draft), "credentialSetupUrl", origin);
+      }
       if (options.command.operation === "getEvaluationBatchCase") attachReviewReasons(data);
       // status、results 的参数名是 batchId，筛查回执只有 id。
       if (screeningBatchOperation.test(options.command.operation) && typeof data.id === "string")

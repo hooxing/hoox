@@ -103,6 +103,8 @@ const commandDocs: Record<CommandName, CommandDoc> = {
   },
   "catalog tools": {
     summary: "列出已发布的外部工具与草稿",
+    fields:
+      "在 drafts 查看 MCP 草稿，在 httpDrafts 查看 HTTP 草稿的 generation 和 credentialConfigured。",
     next: "把版本 ID 写进 Agent 配置的 tools。",
   },
   "catalog workspaces": {
@@ -530,26 +532,27 @@ ${links}
 `;
 }
 
+const httpDraftHelp =
+  "将示例中的 .invalid 地址换成出站策略允许的 HTTPS 服务地址。不要把密钥写进固定参数，请在后台填写密钥。";
+
 const httpToolDocs: Record<
   "createHttpToolDraft" | "updateHttpToolDraft" | "publishHttpToolDraft",
   CommandDoc
 > = {
   createHttpToolDraft: {
     summary: "新建 HTTP 工具草稿",
-    fields:
-      "设置 expectedGeneration 为 0，HTTP 请求定义放在 settings.httpSpec。服务需要认证时，把 credentialSetupUrl 交给开发者在后台填写凭据。",
+    fields: `设置 expectedGeneration 为 0，HTTP 请求定义放在 settings.httpSpec。服务需要认证时，把 credentialSetupUrl 交给开发者在后台填写凭据。${httpDraftHelp}`,
     next: "hoox tool publish <draftId> --http",
   },
   updateHttpToolDraft: {
     summary: "修改 HTTP 工具草稿",
-    fields:
-      "expectedGeneration 取上次回执或后台 HTTP 草稿的当前 generation。提交完整 settings。服务需要认证且未填写凭据时，把 credentialSetupUrl 交给开发者。",
+    fields: `提交完整 settings。新建后直接更新时用 expectedGeneration: 0。后续使用上一步回执或 hoox catalog tools 中 httpDrafts 的 generation。服务需要认证时，把 credentialSetupUrl 交给开发者在后台填写凭据。${httpDraftHelp}`,
     next: "hoox tool publish <draftId> --http",
   },
   publishHttpToolDraft: {
     summary: "发布 HTTP 工具",
     fields:
-      "expectedGeneration 取上次回执或后台 HTTP 草稿的当前 generation。需要认证时，请先在后台填写密钥。",
+      "新建后直接发布时用 expectedGeneration: 0。更新或在后台填写密钥后，使用回执或 hoox catalog tools 中 httpDrafts 的当前 generation。",
     next: "hoox catalog tools 取版本 ID。",
   },
 };

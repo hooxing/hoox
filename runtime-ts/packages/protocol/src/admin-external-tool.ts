@@ -121,6 +121,20 @@ export type AdminExternalToolBatchDto = Static<typeof AdminExternalToolBatchDtoS
 export const AdminExternalToolOverviewSchema = Type.Object(
   {
     drafts: Type.Array(AdminMcpDraftDtoSchema),
+    httpDrafts: Type.Optional(
+      Type.Array(
+        Type.Object(
+          {
+            draftId: IdSchema,
+            displayName: AdminMcpDraftSettingsSchema.properties.displayName,
+            generation: expectedGeneration,
+            credentialConfigured: Type.Boolean(),
+            credentialSetupUrl: AdminMcpDraftDtoSchema.properties.credentialSetupUrl,
+          },
+          strict,
+        ),
+      ),
+    ),
     batches: Type.Array(AdminExternalToolBatchDtoSchema),
   },
   strict,

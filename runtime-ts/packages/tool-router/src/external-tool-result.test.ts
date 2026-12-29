@@ -203,12 +203,12 @@ describe("外部工具结果按版本披露", () => {
       projectExternalToolResult(tool, credential, {
         body: Buffer.from(raw),
         contentType: "application/json",
-        rejectedStatus: 422,
+        rejectedStatus: 500,
       });
     const raw = JSON.stringify({ reason: "天数最多16天" + "中".repeat(5000) });
     const result = rejection(raw);
     const text = result.content[0]?.text ?? "";
-    expect(text.startsWith("HTTP 422\n[")).toBe(true);
+    expect(text.startsWith("HTTP 500\n[")).toBe(true);
     expect(text).toContain("不可信");
     expect(text).toContain("天数最多16天");
     expect(text).not.toContain("\ufffd");
@@ -227,7 +227,7 @@ describe("外部工具结果按版本披露", () => {
       rejection("{"),
       rejection(""),
     ]) {
-      expect(hidden.content[0]?.text).toBe("HTTP 422");
+      expect(hidden.content[0]?.text).toBe("HTTP 500");
     }
   });
 
@@ -246,11 +246,10 @@ describe("外部工具结果按版本披露", () => {
     );
   });
 
-  it("写入后的 5xx、超时、超限、不可解释响应均关闸，连续请求均不重发", async () => {
+  it("写入后超时、超限、不可解释响应均关闸，连续请求均不重发", async () => {
     for (const response of [
       Buffer.from("{"),
       Buffer.alloc(http.maxResponseBytes + 1),
-      new ExternalDeliveryUnknown("EXTERNAL_TOOL_SERVER_ERROR", 503),
       new ExternalDeliveryUnknown("EXTERNAL_TOOL_TIMEOUT"),
       new ExternalDeliveryUnknown("EXTERNAL_TOOL_RESPONSE_LIMIT"),
     ]) {

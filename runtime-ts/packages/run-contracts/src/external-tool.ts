@@ -79,9 +79,9 @@ export interface ExternalToolTransport {
 }
 
 export interface ExternalToolTransportResponse {
-  /** 仅明确的 4xx 可携带受限正文，投影前不可直接写入轨迹、回执或事件。 */
+  /** 完整的 4xx 或 5xx 可携带受限正文，投影前不可直接写入轨迹、回执或事件。 */
   readonly rejectedStatus?: number;
-  /** 空正文表示接收端以合法的空成功响应（如 204）结束。 */
+  /** 成功响应的空正文表示接收端以合法的空响应（如 204）结束。 */
   readonly body: Uint8Array;
   readonly contentType: string;
   /** 本次请求携带的认证材料（签名、时间戳等）；调用方必须从模型可见结果中剔除，且不得写入日志。 */

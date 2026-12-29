@@ -245,7 +245,11 @@ describe("MCP Streamable HTTP transport", () => {
       contentType: "application/json",
       body: new TextEncoder().encode('{"error":"busy"}'),
     }));
-    await expect(serverError.invoke(baseInput)).rejects.toThrow("EXTERNAL_TOOL_RESULT_UNKNOWN");
+    await expect(serverError.invoke(baseInput)).rejects.toMatchObject({
+      disposition: "responded_failure",
+      safeCode: "EXTERNAL_TOOL_SERVER_ERROR",
+      httpStatus: 503,
+    });
     expect(captureEvidence).toHaveBeenLastCalledWith({
       tool: "mcp__srv__lookup",
       idempotencyKey: "call-1",
@@ -496,7 +500,7 @@ describe("MCP Streamable HTTP transport", () => {
     ).rejects.toThrow("EXTERNAL_TOOL_RESULT_UNKNOWN");
   });
 
-  it("向 Transport 传递可信上下文但不序列化，并按响应可知性分类", async () => {
+  it("向 Transport 传递可信上下文但不序列化，缺失响应按 UNKNOWN 结算", async () => {
     const target = {
       url: new URL("https://example.invalid/mcp"),
       hostname: "example.invalid",
@@ -556,25 +560,6 @@ describe("MCP Streamable HTTP transport", () => {
     expect(observed.body).toContain('"name":"remote"');
     expect(failure).toBeInstanceOf(Error);
     expect((failure as Error).message).toBe("EXTERNAL_TOOL_RESULT_UNKNOWN");
-
-    const serverFailure = new McpExternalToolTransport(async () => ({
-      status: 503,
-      contentType: "application/json",
-      body: new Uint8Array(),
-    }));
-    await expect(
-      serverFailure.invoke({
-        tool,
-        target,
-        arguments: {},
-        idempotencyKey: "call",
-        callContext: context,
-        deadlineAt,
-        timeoutMs: 1000,
-        maxResponseBytes: 1024,
-        redirect: "error",
-      }),
-    ).rejects.toThrow("EXTERNAL_TOOL_RESULT_UNKNOWN");
   });
 
   it("区分写出前超时与写出后超时，错误不包含凭据", async () => {

@@ -2657,6 +2657,7 @@ describe("仅提供独立评测路由", () => {
       name: "查订单",
       input: "查询订单",
       finalReply: "已找到",
+      turns: [{ input: "查询订单", finalReply: "已找到" }],
       toolCalls: [
         {
           tool: "mcp__orders__lookup",

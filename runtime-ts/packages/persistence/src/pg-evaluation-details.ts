@@ -106,7 +106,7 @@ async function bindCell(
   await client.query(
     `SELECT set_config('app.evaluation_cell_suite',$1,true),
     set_config('app.evaluation_cell_batch',$2,true),set_config('app.evaluation_cell_case',$3,true),
-    set_config('app.evaluation_cell_audit','',true),set_config('app.evaluation_cell_attempt','',true)`,
+    set_config('app.evaluation_turn_run','',true),set_config('app.evaluation_cell_audit','',true),set_config('app.evaluation_cell_attempt','',true)`,
     [p.suiteId, p.batchId, p.caseId],
   );
   const row = (await client.query<Case>("SELECT * FROM admin_evaluation_cell")).rows[0];
@@ -413,7 +413,16 @@ async function readEarlierTurns<T>(
       p,
       { ...cell, run_id: turn.run_id },
       attempt,
-      () => read(attempt, turn),
+      async () => {
+        const {
+          rows: [audited],
+        } = await client.query<DialogueTurn>(
+          "SELECT * FROM admin_evaluation_turns WHERE run_id=$1 AND input IS NOT NULL",
+          [turn.run_id],
+        );
+        if (!audited) throw new EvaluationRedesignError("FORBIDDEN");
+        return read(attempt, audited);
+      },
       category,
     );
     if (!result.allowed) throw new EvaluationRedesignError("FORBIDDEN");
@@ -448,8 +457,12 @@ export class PgEvaluationDetails {
       const cell = await bindCell(client, actor, p, cli);
       const {
         rows: [dialogue],
-      } = await client.query<{ turn_count: number; stop_reason: Detail["stopReason"] | null }>(
-        "SELECT turn_count,stop_reason FROM admin_evaluation_turn_summary WHERE evaluation_run_id=$1 AND case_id=$2",
+      } = await client.query<{
+        attempt_id: string | null;
+        turn_count: number;
+        stop_reason: Detail["stopReason"] | null;
+      }>(
+        "SELECT turn_count,stop_reason,attempt_id FROM admin_evaluation_turn_summary WHERE evaluation_run_id=$1 AND case_id=$2",
         [p.batchId, p.caseId],
       );
       const { rows: attempts } = await client.query<Attempt>(
@@ -461,7 +474,12 @@ export class PgEvaluationDetails {
           (r.suite_id,r.evaluation_run_id,r.case_id,r.tenant_id,r.run_id)`)
       ).rows[0];
       // 评分记录的 Attempt ID 是唯一事实来源，规则见 evidenceAttemptFor。
-      const attempt = evidenceAttemptFor(attempts, result);
+      // 扮演失败不开放脚本评分。详情仍可读取扮演前已取证的末轮回复。
+      const simulationAttempt =
+        dialogue?.stop_reason === "simulation_error" ? dialogue.attempt_id : undefined;
+      const attempt = simulationAttempt
+        ? attempts.find((a) => a.attempt_id === simulationAttempt)
+        : evidenceAttemptFor(attempts, result);
       const basis = evidenceBasisOf(result);
       const { data, allowed: liveAccess } = await readAuditedAttempt(
         client,

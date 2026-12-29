@@ -1715,6 +1715,64 @@ describe("批量把真实运行加入评测集", () => {
     ).toMatchObject([{ status: "added" }]);
   });
 
+  it("多轮题没有评分断言也需要评审模型，预检按所选题的最多轮数和重复次数限额", async () => {
+    const suite = await repo.independent.createSuite(
+      adminUser,
+      { name: "轮数限额", description: "" },
+      adminTenant,
+    );
+    const { suiteId } = suite;
+    const saved = await repo.independent.importCaseFile(
+      adminUser,
+      suiteId,
+      { format: "jsonl", mode: "commit", expectedContentVersion: suite.contentVersion },
+      `turn-limit-${suffix}`,
+      Buffer.from(
+        Array.from({ length: 61 }, (_, index) =>
+          JSON.stringify({
+            name: `查订单 ${index}`,
+            inputText: "查询",
+            goal: "查到订单号",
+            maxTurns: 20,
+            assertions: [{ kind: "text_contains", value: "已找到" }],
+          }),
+        ).join("\n"),
+      ),
+    );
+    assert(saved.mode === "commit");
+    const launch = {
+      expectedContentVersion: saved.contentVersion,
+      maxConcurrency: 1,
+      targets: [{ definitionId, revisionId }],
+    };
+    await expect(repo.previewBatch(adminUser, suiteId, launch)).rejects.toMatchObject({
+      validationErrors: [{ code: "REVIEWER_REQUIRED" }],
+    });
+    await configureReviewer(suiteId);
+    await expect(
+      repo.previewBatch(adminUser, suiteId, { ...launch, repeats: 5 }),
+    ).rejects.toMatchObject({ code: "PAYLOAD_TOO_LARGE" });
+    expect(
+      await repo.previewBatch(adminUser, suiteId, {
+        ...launch,
+        repeats: 5,
+        caseIds: saved.addedCaseIds.slice(0, 60),
+      }),
+    ).toMatchObject({ totalRuns: 6000, maxSimulatedReplies: 5700 });
+    const caseId = required(saved.addedCaseIds[0], "缺少用例");
+    const edited = await repo.independent.updateCases(adminUser, suiteId, {
+      expectedContentVersion: saved.contentVersion,
+      operations: [{ op: "update", caseId, changes: { goal: null } }],
+    });
+    const preview = await repo.previewBatch(adminUser, suiteId, {
+      ...launch,
+      expectedContentVersion: edited.contentVersion,
+      caseIds: [caseId],
+    });
+    expect(preview.totalRuns).toBe(1);
+    expect(preview).not.toHaveProperty("maxSimulatedReplies");
+  });
+
   async function finishTurn(run: string, reply: string, tool?: string) {
     const events = [
       ...(tool
@@ -1742,6 +1800,13 @@ describe("批量把真实运行加入评测集", () => {
       SELECT $1,$2,ord-1,1,'agent_event',clock_timestamp(),event FROM jsonb_array_elements($3::jsonb) WITH ORDINALITY AS e(event,ord)`,
       [adminTenant, `attempt_${run}`, JSON.stringify(events)],
     );
+    if (tool)
+      await query(
+        `INSERT INTO evaluation_tool_argument_evidence
+      (tenant_id,run_id,attempt_id,call_id,tool_name,event_sequence,capture_status,arguments,argument_bytes,expires_at)
+      VALUES($1,$2,$3,'lookup',$4,0,'available','{"order":42}',12,now()+interval '1 day')`,
+        [adminTenant, run, `attempt_${run}`, tool],
+      );
     await query("UPDATE runs SET status='succeeded' WHERE id=$1", [run]);
     await query(
       "UPDATE thread_follow_up_queue SET state='finished',finished_at=now(),consumption_receipt='{}' WHERE run_id=$1",
@@ -1760,6 +1825,7 @@ describe("批量把真实运行加入评测集", () => {
     "simulation_error",
     "run_failed",
     "cancelled",
+    "cancel_queued",
   ] as const)("多轮评测按已提交的对话推进并结算 %s", async (stop) => {
     const { configuredRevision, configured } = await toolFixture();
     const suite = await repo.independent.createSuite(
@@ -1786,6 +1852,11 @@ describe("批量把真实运行加入评测集", () => {
             assertions: [
               { kind: "text_contains", value: "核对完成" },
               { kind: "tool_called", toolName: configured.toolName },
+              {
+                kind: "tool_called_args",
+                toolName: configured.toolName,
+                expectedArgs: { order: 42 },
+              },
               standard,
               ...(script ? [{ kind: "local_grader" as const }] : []),
             ],
@@ -1857,6 +1928,21 @@ describe("批量把真实运行加入评测集", () => {
     const driver = createDriver();
     const first = required(await driver.claim(), "缺少首轮租约");
     expect(first.batchId).toBe(batchId);
+    await withTenantTransaction(
+      runtime,
+      { tenantId: adminTenant, userId: adminUser },
+      async (client) => {
+        await setLocalEvaluationRole(client);
+        await client.query(
+          "SELECT set_config('app.evaluation_batch',$1,true),set_config('app.evaluation_token',$2,true),set_config('app.evaluation_generation',$3,true)",
+          [batchId, first.token, first.generation],
+        );
+        const { rows } = await client.query("SELECT case_snapshot FROM evaluation_turn_command");
+        expect(rows).toMatchObject([{ case_snapshot: { inputText: input } }]);
+        expect(rows[0].case_snapshot).not.toHaveProperty("goal");
+        expect(rows[0].case_snapshot).not.toHaveProperty("maxTurns");
+      },
+    );
     expect(await command.execute(first)).toBe("active");
     await finishTurn(first.plannedRunId, "订单号？", configured.toolName);
     await driver.process(first);
@@ -1866,7 +1952,7 @@ describe("批量把真实运行加入评测集", () => {
       expect(await repo.getBatchCase(adminUser, path)).toMatchObject({
         outcome: "unknown",
         stopReason: stop,
-        content: { stopExplanation: expect.stringContaining("review_format_invalid") },
+        content: { finalReply: "订单号？", stopExplanation: expect.stringContaining("未按要求") },
       });
       await expect(repo.getLocalGraderEvidence(adminUser, path, cli)).rejects.toMatchObject({
         code: "CONFLICT",
@@ -1921,8 +2007,22 @@ describe("批量把真实运行加入评测集", () => {
           : [],
       );
     }
+    if (stop === "cancel_queued") {
+      await repo.cancelIndependentBatch(adminUser, suiteId, batchId);
+      await resumed.process(replay);
+      expect(await query("SELECT status FROM runs WHERE id=$1", [second])).toEqual([
+        { status: "cancelled" },
+      ]);
+      expect(await repo.getBatchCase(adminUser, path)).toMatchObject({
+        outcome: "cancelled",
+        stopReason: "cancelled",
+        turnCount: 2,
+      });
+      expect(simulations).toBe(1);
+      return;
+    }
     if (stop === "run_failed") await query("UPDATE runs SET status='failed' WHERE id=$1", [second]);
-    else await finishTurn(second, "核对完成");
+    else await finishTurn(second, "核对完成", script ? configured.toolName : undefined);
     await resumed.process(replay);
     const detail = await repo.getBatchCase(adminUser, path);
     expect(detail).toMatchObject({
@@ -1938,7 +2038,7 @@ describe("批量把真实运行加入评测集", () => {
       {
         caseInput: "订单 42",
         priorTurns: [{ userText: input, assistantText: "订单号？" }],
-        evidence: { toolCalls: [{ toolName: configured.toolName }] },
+        evidence: { toolCalls: Array(script ? 2 : 1).fill({ toolName: configured.toolName }) },
       },
     ]);
     expect(detail).toMatchObject({
@@ -1952,9 +2052,14 @@ describe("批量把真实运行加入评测集", () => {
             input,
             simulated: false,
             finalReply: "订单号？",
-            actualToolCalls: [{ toolName:configured.toolName,status:"failed" }],
+            actualToolCalls: [{ toolName: configured.toolName, status: "failed" }],
           },
-          { input: "订单 42", simulated: true, finalReply: "核对完成", actualToolCalls: [] },
+          {
+            input: "订单 42",
+            simulated: true,
+            finalReply: "核对完成",
+            actualToolCalls: script ? [{ toolName: configured.toolName, status: "failed" }] : [],
+          },
         ],
       },
     });
@@ -1969,11 +2074,29 @@ describe("批量把真实运行加入评测集", () => {
           { input, finalReply: "订单号？" },
           { input: "订单 42", finalReply: "核对完成" },
         ],
-        toolCalls: [{ tool: configured.toolName, configured: true }],
+        toolCalls: Array(2).fill({
+          tool: configured.toolName,
+          configured: true,
+          request: { arguments: { order: 42 } },
+        }),
       });
       await expect(
         repo.getLocalGraderEvidence(adminUser, path, { ...cli, workspaceId: customerTenant }),
       ).rejects.toMatchObject({ code: "NOT_FOUND" });
+      expect(
+        await repo.submitLocalGraderVerdict(
+          adminUser,
+          path,
+          { passed: true, reason: "已核对工具记录" },
+          adminTenant,
+        ),
+      ).toMatchObject({ outcome: "passed" });
+      expect(
+        await query(
+          "SELECT attempt_id FROM agent_evaluation_script_verdicts WHERE evaluation_run_id=$1",
+          [batchId],
+        ),
+      ).toEqual([{ attempt_id: `attempt_${second}` }]);
     }
   });
 });

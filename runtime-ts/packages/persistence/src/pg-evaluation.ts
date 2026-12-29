@@ -181,13 +181,13 @@ async function readUserRunLimitWaits(
         AND EXISTS (
           SELECT 1 FROM agent_evaluation_case_jobs job
             LEFT JOIN admin_run_directory run
-              ON run.tenant_id=job.tenant_id AND run.run_id=job.planned_run_id
+              ON run.tenant_id=job.tenant_id AND run.run_id=COALESCE(job.run_id,job.planned_run_id)
            WHERE job.evaluation_run_id=b.id AND job.status IN ('queued','starting','running')
              AND (job.status='queued' OR run.status='queued'))
         AND NOT EXISTS (
           SELECT 1 FROM agent_evaluation_case_jobs job
             JOIN admin_run_directory run
-              ON run.tenant_id=job.tenant_id AND run.run_id=job.planned_run_id
+              ON run.tenant_id=job.tenant_id AND run.run_id=COALESCE(job.run_id,job.planned_run_id)
            WHERE job.evaluation_run_id=b.id AND run.status='running')
         AND (SELECT count(*) FROM admin_run_directory run
               WHERE run.tenant_id=b.tenant_id AND run.status='running')>=settings.run_limit`,

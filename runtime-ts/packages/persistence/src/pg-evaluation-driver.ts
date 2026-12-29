@@ -82,23 +82,28 @@ export class EvaluationUsageAppendError extends Error {
 type Settlement = Pick<EvaluationCaseResult, "outcome" | "reason" | "score"> & {
   assertionResults: readonly EvaluationAssertionResult[];
 };
-const REVIEW_FAILURE_CODES = new Set([
-  "review_truncated",
-  "review_http_error",
-  "review_format_invalid",
-  "review_deadline",
-  "review_evidence_too_large",
-  "review_unavailable",
-]);
+const simulationFailures = {
+  review_truncated: "扮演用户的模型输出被截断",
+  review_http_error: "扮演用户的模型请求失败",
+  review_format_invalid: "扮演用户的模型未按要求返回下一句或停止理由",
+  review_deadline: "扮演用户的模型调用超时",
+  review_evidence_too_large: "目标和对话超过扮演用户的输入上限",
+  review_unavailable: "扮演用户的模型不可用",
+};
 
 // 把评审链路的任意异常折叠为固定原因码；未知异常统一为不可用，超时优先标为 deadline。
-function reviewFailureCodeOf(error: unknown, deadlineAborted: boolean): string {
+function reviewFailureCodeOf(
+  error: unknown,
+  deadlineAborted: boolean,
+): keyof typeof simulationFailures {
   if (deadlineAborted) return "review_deadline";
   const message = error instanceof Error ? error.message : "";
   if (message === "reviewer_deadline_exceeded" || message === "evaluation_deadline_exceeded")
     return "review_deadline";
   if (message === "reviewer_evidence_too_large") return "review_evidence_too_large";
-  return REVIEW_FAILURE_CODES.has(message) ? message : "review_unavailable";
+  return Object.hasOwn(simulationFailures, message)
+    ? (message as keyof typeof simulationFailures)
+    : "review_unavailable";
 }
 
 async function abortable<T>(pending: Promise<T>, signal: AbortSignal): Promise<T> {
@@ -205,8 +210,8 @@ export class PgEvaluationDriver {
                     claim_token=$3,generation=generation+1,updated_at=clock_timestamp(),
                     lease_until=clock_timestamp()+$4*interval '1 millisecond'
                FROM picked WHERE evaluation_run_id=$1 AND j.case_id=picked.case_id
-          RETURNING j.planned_run_id,j.generation::text,j.tenant_id,(SELECT current_run_id FROM admin_evaluation_turn_summary d
-            WHERE (d.evaluation_run_id,d.case_id)=(j.evaluation_run_id,j.case_id)) AS current_run_id`,
+          RETURNING j.planned_run_id,j.generation::text,j.tenant_id,COALESCE((SELECT current_run_id FROM admin_evaluation_turn_summary d
+            WHERE (d.evaluation_run_id,d.case_id)=(j.evaluation_run_id,j.case_id)),NULLIF(j.run_id,j.planned_run_id)) AS current_run_id`,
             [batchId, caseId, token, this.options.leaseMs],
           )
         ).rows[0];
@@ -304,23 +309,14 @@ export class PgEvaluationDriver {
         if (turn && turn.run_id !== runId) throw new Error("evaluation_turn_mismatch");
         const history = [...(snapshot.prior_turns ?? [])];
         const samples: EvaluationEvidence[] = [];
-        for (const item of turns.length
-          ? turns
-          : [
-              {
-                run_id: runId,
-                attempt_id: null,
-                input: snapshot.input_text,
-                created_at: new Date(),
-              },
-            ]) {
+        for (const item of turns.length ? turns : [undefined]) {
           const sample: EvaluationEvidence = await abortable(
-            this.readEvidence(userId, tenantId, item.run_id, evidenceExpires),
+            this.readEvidence(userId, tenantId, item?.run_id ?? runId, evidenceExpires),
             evidenceSignal,
           ).catch(() => ({ finalText: "", toolCalls: [], artifacts: [], unavailable: true }));
-          if (item.attempt_id && sample.attemptId !== item.attempt_id)
+          if (item?.attempt_id && sample.attemptId !== item.attempt_id)
             throw new Error("evaluation_turn_attempt_changed");
-          if (item.run_id !== runId)
+          if (item && item.run_id !== runId)
             history.push({
               runId: item.run_id,
               createdAt: item.created_at.toISOString(),
@@ -335,7 +331,7 @@ export class PgEvaluationDriver {
         const evidence: EvaluationEvidence = {
           ...last,
           toolCalls: samples.flatMap((sample) => sample.toolCalls),
-          unavailable: samples.some((sample) => sample.unavailable),
+          ...(samples.some((sample) => sample.unavailable) ? { unavailable: true } : {}),
         };
         if (!evidence.unavailable) currentAttempt = evidence.attemptId;
         const caseInput = turn?.input ?? snapshot.input_text;
@@ -486,7 +482,7 @@ export class PgEvaluationDriver {
             decision = { action: response.action, text: response.reason };
           } catch (error) {
             const code = reviewFailureCodeOf(error, false);
-            decision = { action: "simulation_error", text: `扮演用户失败（${code}）` };
+            decision = { action: "simulation_error", text: simulationFailures[code] };
             result = { outcome: "unknown", assertionResults: [], reason: decision.text };
           }
           reviewWindow = undefined;
@@ -556,7 +552,7 @@ export class PgEvaluationDriver {
           "SELECT id,cancel_requested_at FROM agent_evaluation_runs WHERE id=$1 FOR UPDATE",
           [lease.batchId],
         );
-        if (batch.rows[0]?.cancel_requested_at && turn) {
+        if (batch.rows[0]?.cancel_requested_at && lease.currentRunId && status !== "active") {
           result = { outcome: "cancelled", assertionResults: [] };
           judgedAttemptId = UNJUDGED_EVIDENCE_ATTEMPT;
         } else if (turn && decision) {

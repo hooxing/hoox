@@ -1,6 +1,7 @@
 SET LOCAL lock_timeout = '5s';
 DO $$ BEGIN
-  IF EXISTS (SELECT 1 FROM agent_evaluation_turns) OR EXISTS (SELECT 1 FROM agent_evaluation_cases WHERE goal IS NOT NULL) THEN
+  IF EXISTS (SELECT 1 FROM agent_evaluation_turns) OR EXISTS (SELECT 1 FROM agent_evaluation_cases WHERE goal IS NOT NULL)
+    OR EXISTS (SELECT 1 FROM agent_evaluation_case_jobs WHERE case_snapshot ? 'goal') THEN
     RAISE EXCEPTION 'cannot remove evaluation dialogues with existing data';
   END IF;
 END $$;

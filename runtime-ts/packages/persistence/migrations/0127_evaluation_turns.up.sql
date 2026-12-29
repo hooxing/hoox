@@ -27,6 +27,7 @@ CREATE TABLE agent_evaluation_turns (
   UNIQUE (tenant_id,run_id),
   FOREIGN KEY (evaluation_run_id,case_id) REFERENCES agent_evaluation_case_jobs ON DELETE CASCADE,
   FOREIGN KEY (tenant_id,run_id,thread_id) REFERENCES runs(tenant_id,id,thread_id),
+  FOREIGN KEY (tenant_id,run_id,attempt_id) REFERENCES execution_attempts(tenant_id,run_id,attempt_id),
   CHECK ((next_run_id IS NOT NULL AND next_input IS NOT NULL AND length(next_input) BETWEEN 1 AND 2000
           AND stop_reason IS NULL AND explanation IS NULL AND attempt_id IS NOT NULL)
       OR (next_run_id IS NULL AND next_input IS NULL AND stop_reason IS NOT NULL AND explanation IS NOT NULL))
@@ -70,7 +71,7 @@ SELECT j.planned_run_id,j.evaluation_run_id,CASE WHEN m.status='active' AND acco
 CREATE VIEW evaluation_turn_command WITH (security_barrier=true) AS
 SELECT c.*,t.run_id,CASE WHEN c.case_snapshot IS NOT NULL THEN t.input END AS input FROM evaluation_run_command c
 JOIN evaluation_turn_runs t ON t.evaluation_run_id=c.evaluation_run_id AND t.thread_id=c.planned_run_id
-WHERE t.next_run_id IS NULL;
+WHERE t.next_run_id IS NULL AND t.stop_reason IS NULL;
 
 CREATE OR REPLACE VIEW admin_evaluation_cell WITH (security_barrier=true) AS
 SELECT j.suite_id,j.evaluation_run_id,j.case_id,j.is_imported,j.tenant_id,coalesce(selected.run_id,j.run_id) AS run_id,j.planned_run_id,
@@ -101,16 +102,18 @@ WHERE j.suite_id=current_setting('app.evaluation_cell_suite',true)
  AND j.case_id=current_setting('app.evaluation_cell_case',true);
 
 CREATE VIEW admin_evaluation_turns WITH (security_barrier=true) AS
-SELECT t.*,j.case_snapshot->>'goal' AS goal,(j.case_snapshot->>'maxTurns')::int AS max_turns
+SELECT t.evaluation_run_id,t.case_id,t.tenant_id,t.thread_id,t.run_id,t.turn_number,t.attempt_id,t.next_run_id,
+  t.stop_reason,j.case_snapshot->>'goal' AS goal,(j.case_snapshot->>'maxTurns')::int AS max_turns,
+  CASE WHEN reviewing.case_id IS NOT NULL OR c.run_id=t.run_id THEN t.input END AS input,
+  CASE WHEN reviewing.case_id IS NOT NULL OR c.run_id=t.run_id THEN t.explanation END AS explanation
 FROM evaluation_turn_runs t JOIN agent_evaluation_case_jobs j USING(evaluation_run_id,case_id,tenant_id)
-WHERE j.case_snapshot ? 'goal' AND (
-  (j.tenant_id=current_setting('app.tenant_id',true) AND EXISTS (
-    SELECT 1 FROM admin_evaluation_review_job p WHERE (p.evaluation_run_id,p.case_id)=(t.evaluation_run_id,t.case_id)))
-  OR EXISTS (SELECT 1 FROM admin_evaluation_cell c WHERE c.body_access
-    AND (c.evaluation_run_id,c.case_id,c.tenant_id)=(t.evaluation_run_id,t.case_id,t.tenant_id)));
+LEFT JOIN admin_evaluation_review_job reviewing ON j.tenant_id=current_setting('app.tenant_id',true)
+  AND (reviewing.evaluation_run_id,reviewing.case_id)=(t.evaluation_run_id,t.case_id)
+LEFT JOIN admin_evaluation_cell c ON c.body_access AND (c.evaluation_run_id,c.case_id,c.tenant_id)=(t.evaluation_run_id,t.case_id,t.tenant_id)
+WHERE j.case_snapshot ? 'goal' AND (reviewing.case_id IS NOT NULL OR c.case_id IS NOT NULL);
 
 CREATE VIEW admin_evaluation_turn_summary WITH (security_barrier=true) AS
-SELECT j.evaluation_run_id,j.case_id,coalesce(t.next_run_id,j.run_id) AS current_run_id,
+SELECT j.evaluation_run_id,j.case_id,coalesce(t.next_run_id,j.run_id,j.planned_run_id) AS current_run_id,t.attempt_id,
   CASE WHEN j.run_id IS NULL THEN 0 ELSE t.turn_number END AS turn_count,
   CASE WHEN j.status='cancelled' THEN 'cancelled'
        WHEN t.stop_reason IS NOT NULL THEN t.stop_reason
@@ -202,7 +205,10 @@ BEGIN
       WHERE (t.evaluation_run_id,t.case_id,t.tenant_id,t.thread_id,t.turn_number,t.run_id)=
         (agent_evaluation_turns.evaluation_run_id,agent_evaluation_turns.case_id,agent_evaluation_turns.tenant_id,
          agent_evaluation_turns.thread_id,agent_evaluation_turns.turn_number,agent_evaluation_turns.run_id)
-        AND t.next_run_id IS NULL AND t.turn_number<t.max_turns))$policy$,control_role);
+        AND t.next_run_id IS NULL AND t.turn_number<t.max_turns
+        AND (agent_evaluation_turns.stop_reason='simulation_error' OR EXISTS (
+          SELECT 1 FROM agent_evaluation_model_review_attempts a WHERE (a.evaluation_run_id,a.case_id)=(t.evaluation_run_id,t.case_id)
+            AND a.claim_token::text=current_setting('app.evaluation_token',true) AND a.assertion_index=t.turn_number+63))))$policy$,control_role);
 END $$;
 
 -- 断言下标为 0–63。每次扮演决策从 64 起按轮次独立预留，沿用同一供应商校验和用量账本。

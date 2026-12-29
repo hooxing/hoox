@@ -3210,7 +3210,7 @@ export function ModelConfigWorkspace({
           )}
         </div>
 
-        <div className="mc-editor-foot">
+        <div className="mc-editor-foot admin-sticky-actions">
           <div className="mc-editor-foot-left">
             {testNeedsSave ? (
               <span id={`${scope}-test-hint`}>{t("testNeedsSave")}</span>

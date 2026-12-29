@@ -597,6 +597,24 @@ body :is(.ant-space-item, .agent-summary-chips) > .ant-tag {
   white-space: normal;
   overflow-wrap: anywhere;
 }
+/* 长页面的保存栏固定在视口底部，滚到底时回到原位、不盖住内容；
+   窄屏按钮会换行占高，保持随页面滚动。 */
+.admin-sticky-actions {
+  padding: 12px 0;
+  border-top: 1px solid var(--border-hairline);
+  background: var(--surface-card);
+}
+@media (min-width: 721px) {
+  .admin-sticky-actions {
+    position: sticky;
+    bottom: 0;
+    z-index: 4;
+  }
+  /* 键盘切换焦点时，输入框不能停在固定栏后面。 */
+  html:has(.admin-sticky-actions) {
+    scroll-padding-bottom: 88px;
+  }
+}
 body .assistant-markdown pre,
 body .assistant-markdown pre code {
   white-space: pre-wrap;

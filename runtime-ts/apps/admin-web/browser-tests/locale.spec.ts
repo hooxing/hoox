@@ -822,6 +822,16 @@ test("main pages fit 1280px and 1470px with long tool names", async ({ page }) =
       expect(overflowing, `${path} at ${width}px`).toEqual([]);
     }
   }
+  // 有未保存改动时，矮窗口里不滚动也能点到保存。
+  await page.setViewportSize({ width: 1280, height: 500 });
+  await page.goto("/admin/evaluations/suite_locale/cases");
+  await page.locator(".eval-redesign-table tbody textarea").first().fill(caseName);
+  await expect(page.getByRole("button", { name: "保存变更" })).toBeInViewport({ ratio: 1 });
+  // 保存失败的提示在列表上方，要自动滚到能看见的位置。
+  await page.locator(".eval-redesign-table tbody textarea").first().fill("");
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  await page.getByRole("button", { name: "保存变更" }).click();
+  await expect(page.locator(".ant-alert-error")).toBeInViewport();
 });
 
 for (const locale of ["zh-CN", "en"] as const) {

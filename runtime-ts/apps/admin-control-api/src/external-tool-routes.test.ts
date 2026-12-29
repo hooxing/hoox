@@ -410,7 +410,16 @@ describe("统一后台外部工具 API", () => {
     expect(created.statusCode).toBe(201);
     expect(created.json().data.credentialConfigured).toBe(false);
     expect(created.json().data).not.toHaveProperty("credentialStatus");
-    expect(created.json().data).not.toHaveProperty("credentialSetupUrl");
+    expect(created.json().data.credentialSetupUrl).toBe(
+      "https://web.example.invalid/external-tools?draft=draft_one",
+    );
+    const unconfigured = { ...draft, credentialConfigured: false };
+    repository.overview.mockResolvedValueOnce({ drafts: [unconfigured], batches: [] });
+    const catalog = await app.inject({ url: base, headers: input.headers });
+    expect(catalog.json().data.drafts[0]).toMatchObject({
+      credentialSetupUrl: "https://web.example.invalid/external-tools?draft=draft_one",
+    });
+    expect(catalog.json().data.drafts[0]).not.toHaveProperty("credentialStatus");
     expect(created.body.includes("write-only-test")).toBe(false);
   });
 

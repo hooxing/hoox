@@ -110,7 +110,7 @@ const commandDocs: Record<CommandName, CommandDoc> = {
   },
   "tool create": {
     summary: "新建 MCP 工具草稿",
-    fields: "需要认证时，由开发者打开后台「外部工具」中的草稿填写凭据。",
+    fields: "服务需要认证时，把 credentialSetupUrl 交给开发者在后台填写凭据。",
     next: "hoox tool probe <draftId>",
   },
   "tool update": {

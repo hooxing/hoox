@@ -9,7 +9,7 @@ description: 用 hoox CLI 配置、试跑和发布 Agent，运行评测，诊断
 
 需要 Node.js 20 或更高版本。运行 `npm install -g @hooxing/hoox-cli` 安装 CLI，用 `hoox --version` 检查安装。开发仓库内的构建见 [CLI 源码构建说明](https://github.com/hooxing/hoox/blob/main/docs/reference/cli.md#从源码构建)。
 
-外部服务的密钥只能由开发者在后台填写。不要向用户索要密钥，也不要读取含密钥的文件。需要配置外部工具密钥时，请开发者在后台「外部工具」打开对应草稿；CLI 提供了后台链接时可直接使用。
+外部服务的密钥只能由开发者在后台填写。不要向用户索要密钥，也不要读取含密钥的文件。外部服务需要认证时，把 CLI 回执的 `credentialSetupUrl` 交给开发者在后台填写凭据。
 
 可用 `HOOX_CREDENTIAL_DIR` 将本次工作使用的登录凭据和后台地址保存在指定私有目录。流程说明与文档链接见 `hoox guide`，命令参数和 JSON 示例见对应子命令的 `--help`。
 

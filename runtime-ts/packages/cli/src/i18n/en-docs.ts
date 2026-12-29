@@ -103,7 +103,7 @@ const commandDocs: (typeof zhDocs)["commandDocs"] = {
   "tool create": {
     summary: "Create an MCP tool draft",
     fields:
-      "If authentication is needed, have the developer open the draft under External Tools in the admin console and enter the credential.",
+      "If the service requires authentication, give credentialSetupUrl to the developer so they can enter the credential in the admin console.",
     next: "hoox tool probe <draftId>",
   },
   "tool update": {

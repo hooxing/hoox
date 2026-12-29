@@ -59,9 +59,14 @@ function mount({
 } = {}) {
   const fetcher = vi.fn<typeof fetch>(async (path) => {
     if (path === "/v1/admin/control/access") return response({ allowed: true });
+    if (path === "/v1/admin/control/agent-access")
+      return response({ canRead: true, canWrite: true, canPublish: true });
     if (path === list)
       return response({
         canManage,
+        builtinToolLimit: [],
+        pinnedModelOptions: [],
+        skillOptions: [],
         externalToolOptions,
         items: ["first", "second", ...disabledAgents].map((name) => ({
           definition: {
@@ -74,6 +79,7 @@ function mount({
     for (const name of ["first", "second"]) {
       if (path === `${list}/agent_${name}/revisions`)
         return response({
+          definition: { id: `agent_${name}`, status: "published" },
           items: ["draft", "published", "revoked"].map((status, i) => ({
             id: `rev_${name}_${status}`,
             revision: 3 - i,
@@ -88,6 +94,16 @@ function mount({
           content: {
             displayName: name,
             tools: withTools ? tools : { mode: "platform_default" },
+            // Agent 页打开版本时还要读这些。
+            model: { mode: "platform_default" },
+            description: "",
+            operatorInstructions: "",
+            welcomeMessage: "",
+            suggestedQuestions: [],
+            skillVersions: [],
+            includeTenantSkills: true,
+            sandboxIdleAction: "pause",
+            memory: { mode: "platform_default" },
           },
         });
     }
@@ -173,6 +189,18 @@ describe("后台 Playground", () => {
     expect(document.getElementById(helpId ?? "")?.textContent).toContain(
       "沙箱命令和 Skill 脚本仍会真实联网执行。",
     );
+  });
+
+  it("「完整运行记录」进入该 Agent 的运行详情，返回写「返回对话」", async () => {
+    const { page } = mount();
+    await chooseDraft(page);
+    await submit(page);
+    const link = [...page.querySelectorAll<HTMLElement>(".trace-head a, .trace-head button")].find(
+      (item) => item.textContent === "完整运行记录",
+    );
+    act(() => link?.click());
+    await settle();
+    expect(page.querySelector(".agent-ebar-back")?.getAttribute("aria-label")).toBe("返回对话");
   });
 
   it("提示缺少模拟值的工具，并打开设定、聚焦和填入对应键的示例", async () => {
@@ -304,9 +332,7 @@ describe("后台 Playground", () => {
       `/v1/admin/control/runs/${receipt.tenantId}/${receipt.runId}`,
     ]);
     expect(page.querySelector(".trace-head")?.textContent).toContain("24 Token");
-    expect(page.querySelector(".trace-head a")?.getAttribute("href")).toContain(
-      `runs/${receipt.tenantId}/${receipt.runId}`,
-    );
+    expect(button(page, "完整运行记录").closest(".trace-head")).not.toBeNull();
     expect(page.querySelector(".run-trace button")?.textContent ?? "").not.toContain("查看正文");
   });
 

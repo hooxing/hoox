@@ -195,7 +195,7 @@ const withoutMilestones = (text: string) => text.replace(MILESTONE, "").trim() |
 // 运行时为模型加在用户原话前面的块；只在展示时略过，原始内容不动。
 const RUNTIME_BLOCK = /^\[(RUNTIME_[A-Z_]+) [^\]\n]*\]\n[\s\S]*?\n\[\/\1\]\n/u;
 
-/** 列表和内容区显示的用户原话。主会话里记忆、技能文字也排在原话前面，一并略过。 */
+/** 列表和内容区显示的用户原话。首轮里记忆、技能文字也排在原话前面，一并略过。 */
 function userWords(text: string, userInput: string | undefined): string {
   let rest = text;
   while (RUNTIME_BLOCK.test(rest)) rest = rest.replace(RUNTIME_BLOCK, "");
@@ -208,6 +208,8 @@ export function stepsFromTrajectory(
   active: boolean,
   userInput?: string | undefined,
 ): TraceStep[] {
+  // userInput 是首轮原话；中途插话可能恰好以它结尾，不能据此截短。
+  const prompt = records.find((record) => record.sessionLabel === "" && record.label === "USER");
   return records.map((record) => {
     const detail = object(record.detail);
     const base = {
@@ -229,7 +231,7 @@ export function stepsFromTrajectory(
       return {
         ...base,
         kind: "input",
-        text: userWords(text, record.sessionLabel === "" ? userInput : undefined),
+        text: userWords(text, record === prompt ? userInput : undefined),
       };
     }
     if (record.kind === "assistant" || record.kind === "reasoning") {

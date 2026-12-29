@@ -378,11 +378,17 @@ describe("运行轨迹", () => {
   });
 
   it("嵌入试跑侧栏时只留状态、轨迹和完整记录链接", async () => {
-    const view = trace(apiFor(detail(true)), { embedded: true });
+    const onOpenFullRun = vi.fn();
+    const view = trace(apiFor(detail(true)), { embedded: true, onOpenFullRun });
     await settle();
     expect(view.querySelector("h1")).toBeNull();
     expect(view.querySelector('button[aria-label="更多"]')).toBeNull();
-    expect(view.querySelector("a")?.getAttribute("href")).toContain("runs/tenant_a/run_1");
+    await act(async () =>
+      [...view.querySelectorAll("button")]
+        .find((item) => item.textContent === "完整运行记录")
+        ?.click(),
+    );
+    expect(onOpenFullRun).toHaveBeenCalledOnce();
     expect(rows(view).length).toBeGreaterThan(0);
   });
 
@@ -654,6 +660,18 @@ describe("轨迹数据", () => {
     // 不知道用户原话时只去掉运行时块。
     const [unknown] = stepsFromTrajectory(records, false);
     expect(unknown?.kind === "input" && unknown.text).toBe("以下是记忆\n生成月报");
+  });
+
+  it("中途插话恰好以首轮原话结尾时保留整句", () => {
+    const records = projectTrace([
+      ev(1, { type: "prompt", text: "继续" }),
+      ev(2, { type: "steer", text: "按昨天口径继续" }),
+    ]).records;
+    const steps = stepsFromTrajectory(records, false, "继续");
+    expect(steps.map((step) => step.kind === "input" && step.text)).toEqual([
+      "继续",
+      "按昨天口径继续",
+    ]);
   });
 
   it("主、子 Agent 分 Session 投影并按时间排序，同毫秒保持原顺序", () => {

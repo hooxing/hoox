@@ -1113,6 +1113,20 @@ describe("运行筛查管理后台前端", () => {
     expect(findButton(dialog, "开始筛查").disabled).toBe(false);
   });
 
+  it("读不到筛查设置时只说明原因，不渲染表单，也不请求费用预估", async () => {
+    const mocks = createMocks();
+    vi.mocked(mocks.screeningApi.getSettings).mockRejectedValue(
+      new AdminApiError("没有权限", 403, false),
+    );
+    const root = renderApp("tab=runs&screen=1", mocks);
+    await settle();
+    await act(async () => findButton(root, "设置在平台管理").click());
+    await settle();
+    expect(root.querySelector(".screening-settings [role=alert]")).not.toBeNull();
+    expect(root.querySelector(".screening-settings-section")).toBeNull();
+    expect(mocks.screeningApi.previewGroup).not.toHaveBeenCalled();
+  });
+
   it("升级沿用的自动筛查写明覆盖范围，改动 Agent 范围须确认后才保存", async () => {
     const mocks = createMocks();
     vi.mocked(mocks.screeningApi.getSettings).mockResolvedValue({

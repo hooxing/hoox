@@ -208,6 +208,19 @@ describe("返回原处与落点", () => {
     expect(document.body.querySelector(".ant-drawer-open")).not.toBeNull();
   });
 
+  it("在运行详情里点页签回到运行列表", async () => {
+    const root = await open(
+      historyApi(),
+      "/agent-definitions/agent_refund?tab=runs&trace=run_a&traceSpace=tenant_a",
+    );
+    expect(root.querySelector(".run-trace")).not.toBeNull();
+
+    act(() => button(root, "运行记录").click());
+    await settle();
+    expect(root.querySelector(".run-trace")).toBeNull();
+    expect(root.querySelector(".runs-section")).not.toBeNull();
+  });
+
   it("从一次评测返回时保留版本筛选", async () => {
     const api = historyApi();
     const root = await open(

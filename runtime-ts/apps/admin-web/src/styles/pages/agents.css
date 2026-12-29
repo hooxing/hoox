@@ -3456,6 +3456,22 @@ html[lang="en"] .agent-cap-label {
   }
 }
 
+/* 英文四个页签加两个版本标签时放不下 Agent 名称：返回只写短词，页签和语言按钮收窄。 */
+@media (max-width: 1500px) {
+  html[lang="en"] .agent-ebar-back-full {
+    display: none;
+  }
+  html[lang="en"] .agent-ebar-back-short {
+    display: inline;
+  }
+  html[lang="en"] .agent-ebar-tabs button {
+    padding-inline: 9px;
+  }
+  html[lang="en"] .agent-workspace-bar .ui-language-trigger .ui-switch-text {
+    display: none;
+  }
+}
+
 @media (max-width: 1350px) {
   .agent-ebar-back-full {
     display: none;

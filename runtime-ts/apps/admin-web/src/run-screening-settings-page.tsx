@@ -95,8 +95,9 @@ export function RunScreeningSettingsPage({
   );
 
   // 开启或查看全量筛查配置时，用近 7 天真实运行量估算每 7 天和每 30 天费用。
+  const readable = settings !== undefined;
   useEffect(() => {
-    if (loading) return;
+    if (!readable) return;
     let active = true;
     setEstimating(true);
     const now = new Date();
@@ -120,7 +121,7 @@ export function RunScreeningSettingsPage({
     return () => {
       active = false;
     };
-  }, [api, effectiveAgentIds, loading]);
+  }, [api, effectiveAgentIds, readable]);
 
   const trimmedKey = apiKeyInput.trim();
   const willHaveKey = clearKey ? false : Boolean(settings?.credentialConfigured || trimmedKey);
@@ -216,7 +217,7 @@ export function RunScreeningSettingsPage({
         <div className="eval-redesign-state">
           <Spin aria-label={t("loadingEllipsis2")} />
         </div>
-      ) : (
+      ) : !settings ? null : (
         <div className="screening-drawer-stack">
           <section className="admin-card screening-settings-section">
             <div className="screening-settings-title">

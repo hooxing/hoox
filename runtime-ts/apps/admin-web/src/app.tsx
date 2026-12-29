@@ -65,7 +65,13 @@ import {
 import { AgentBreadcrumbTarget, AgentDefinitionsPage } from "./agent-definitions.js";
 import type { AgentOnboardingApi } from "./agent-next-step.js";
 import { AgentRunsTab, useRunsBack } from "./agent-runs-tab.js";
-import { agentPath, agentRunPath, runBackLabel, writeRunsView } from "./agent-runs-view.js";
+import {
+  agentPath,
+  agentRunPath,
+  type RunBackState,
+  runBackLabel,
+  writeRunsView,
+} from "./agent-runs-view.js";
 import { AgentWorkspaceShellContext, type LeaveGuardFn } from "./agent-workspace-shell.js";
 import {
   AdminApiError,
@@ -1912,9 +1918,11 @@ function AgentDefinitionsRoute({
       }
       onTabChange={(tab) => {
         if (kind !== "detail") return;
-        const next = new URLSearchParams(searchParams);
+        // 换页签或重点「运行记录」都回到页签顶层，运行详情的来处随之作废。
+        const next = writeRunsView(searchParams, { screening: false });
         next.set("tab", tab);
-        setSearchParams(next, { replace: true, state: location.state });
+        const { runBack: _stale, ...state } = (location.state ?? {}) as RunBackState;
+        setSearchParams(next, { replace: true, state });
       }}
       loadPlatformDefaults={loadPlatformDefaults}
       loadPinnedModelCatalog={loadPinnedModelCatalog}

@@ -53,6 +53,7 @@ const examples: (typeof zhDocs)["examples"] = {
       "Score 1 if only stores in operation are counted; at most 0.3 if closed stores are included.",
   },
   toolName: "Ticket directory",
+  httpToolDescription: "Look up a ticket by ID.",
   providerName: "Grading service",
   modelName: "Example grader",
   skill: {
@@ -94,6 +95,8 @@ const commandDocs: (typeof zhDocs)["commandDocs"] = {
   },
   "catalog tools": {
     summary: "List published external tools and drafts",
+    fields:
+      "Find MCP drafts in drafts and HTTP draft generation and credentialConfigured in httpDrafts.",
     next: "Put the version ID in the Agent configuration's tools.",
   },
   "catalog workspaces": {
@@ -539,6 +542,28 @@ ${links}
 `;
 }
 
+const httpDraftHelp =
+  "Replace the .invalid example address with your HTTPS endpoint allowed by the outbound policy. Keep secrets out of fixed parameters. Enter credentials in the admin console.";
+
+const httpToolDocs: (typeof zhDocs)["httpToolDocs"] = {
+  createHttpToolDraft: {
+    summary: "Create an HTTP tool draft",
+    fields: `Set expectedGeneration to 0 and put the HTTP request definition in settings.httpSpec. If the service requires authentication, give credentialSetupUrl to the developer so they can enter the credential in the admin console. ${httpDraftHelp}`,
+    next: "hoox tool publish <draftId> --http",
+  },
+  updateHttpToolDraft: {
+    summary: "Edit an HTTP tool draft",
+    fields: `Submit the complete settings. Use expectedGeneration: 0 to update a new draft. For later updates, use the generation from the last receipt or httpDrafts in hoox catalog tools. If the service requires authentication, give credentialSetupUrl to the developer so they can enter the credential in the admin console. ${httpDraftHelp}`,
+    next: "hoox tool publish <draftId> --http",
+  },
+  publishHttpToolDraft: {
+    summary: "Publish an HTTP tool",
+    fields:
+      "Use expectedGeneration: 0 to publish a new draft directly. After an update or credential setup, use the current generation from the receipt or httpDrafts in hoox catalog tools.",
+    next: "Get the version ID with hoox catalog tools.",
+  },
+};
+
 export const enDocs: typeof zhDocs = {
   help,
   introduction,
@@ -547,6 +572,8 @@ export const enDocs: typeof zhDocs = {
   guideIndex,
   links,
   commandDocs,
+  httpToolDocs,
+  httpToolHelp: "Use --http for HTTP tools. See --http --help for the HTTP request example.",
   builtinDocs,
   userAppStatusGrant,
   examples,

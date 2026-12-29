@@ -38,6 +38,7 @@ const admin = createAdminControlApiApp(
     auth: unusedPort,
     control: {},
     externalTools: unusedPort,
+    httpTools: unusedPort,
     identity: unusedPort,
     independentEvaluations: unusedPort,
     integrations: unusedPort,
@@ -64,6 +65,8 @@ try {
 function jsonSchema(schema) {
   if (!schema || typeof schema !== "object") return schema;
   const { $id, ...result } = schema;
+  if (typeof result.$ref === "string" && /^[A-Za-z][A-Za-z0-9_]*$/u.test(result.$ref))
+    result.$ref = `#/components/schemas/${result.$ref}`;
   for (const key of ["properties", "patternProperties", "$defs"]) {
     if (result[key])
       result[key] = Object.fromEntries(

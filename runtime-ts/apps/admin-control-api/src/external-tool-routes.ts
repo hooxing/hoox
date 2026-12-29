@@ -3,7 +3,9 @@ import {
   type ExternalToolAdminService,
   ExternalToolAdminError,
 } from "@hoox/admin-control";
+import type { AuthPrincipal } from "@hoox/identity/auth";
 import {
+  adminOperations,
   type AdminCreateHttpDraft,
   AdminCreateHttpDraftSchema,
   AdminUpdateHttpDraftSchema,
@@ -63,7 +65,7 @@ export function registerExternalToolRoutes(
   service: ExternalToolAdminService,
   helpers: {
     httpTools?: HttpToolAdminService | undefined;
-    principal: (request: FastifyRequest) => Promise<{ userId: string; adminSession?: true }>;
+    principal: (request: FastifyRequest) => Promise<AuthPrincipal>;
     success: (request: FastifyRequest, data: unknown) => unknown;
     requireJson: (request: FastifyRequest) => void;
     idempotencyKey: (request: FastifyRequest) => string;
@@ -108,6 +110,11 @@ export function registerExternalToolRoutes(
       return success(request, {
         ...overview,
         drafts: overview.drafts.map((draft) => withCredentialSetupUrl(request, draft)),
+        ...(overview.httpDrafts && {
+          httpDrafts: overview.httpDrafts.map((draft) =>
+            withCredentialSetupUrl(request, draft, "external-tools/http"),
+          ),
+        }),
       });
     },
   );
@@ -256,32 +263,45 @@ export function registerExternalToolRoutes(
     actorUserId: await browserActor(request),
     idempotencyKey: idempotencyKey(request),
   });
+  const httpDraftCommand = async (request: FastifyRequest) => {
+    const identity = await principal(request);
+    if (
+      !identity.adminSession &&
+      !(
+        helpers.isCliRequest?.(request) &&
+        identity.adminAccessToken?.delegatedScopes?.includes(
+          adminOperations.createHttpToolDraft.permission,
+        )
+      )
+    )
+      throw new ExternalToolAdminError("NOT_AUTHORIZED", "请在后台网页管理 HTTP 工具");
+    return { actorUserId: identity.userId, idempotencyKey: idempotencyKey(request) };
+  };
   const httpJson = {
     validatorCompiler: strictValidator,
     preValidation: async (request: FastifyRequest) => requireJson(request),
   };
-  const drafts = `${base}/http-drafts`;
-  const draft = `${drafts}/:draftId`;
+  const draft = adminOperations.updateHttpToolDraft.path;
   app.get(
     `${base}/http`,
     { schema: { response: response(AdminHttpOverviewSchema) } },
     async (request) => success(request, await http.overview(await browserActor(request))),
   );
   app.post<{ Body: AdminCreateHttpDraft }>(
-    drafts,
+    adminOperations.createHttpToolDraft.path,
     {
       ...httpJson,
       schema: { body: AdminCreateHttpDraftSchema, response: response(AdminHttpDraftDtoSchema) },
     },
-    async (request, reply) =>
-      reply
+    async (request, reply) => {
+      const saved = await http.save(
+        { ...(await httpDraftCommand(request)), ...request.body },
+        true,
+      );
+      return reply
         .code(201)
-        .send(
-          success(
-            request,
-            await http.save({ ...(await browserCommand(request)), ...request.body }, true),
-          ),
-        ),
+        .send(success(request, withCredentialSetupUrl(request, saved, "external-tools/http")));
+    },
   );
   app.put<{ Params: DraftPath; Body: Omit<AdminCreateHttpDraft, "draftId"> }>(
     draft,
@@ -293,14 +313,13 @@ export function registerExternalToolRoutes(
         response: response(AdminHttpDraftDtoSchema),
       },
     },
-    async (request) =>
-      success(
-        request,
-        await http.save(
-          { ...(await browserCommand(request)), ...request.params, ...request.body },
-          false,
-        ),
-      ),
+    async (request) => {
+      const saved = await http.save(
+        { ...(await httpDraftCommand(request)), ...request.params, ...request.body },
+        false,
+      );
+      return success(request, withCredentialSetupUrl(request, saved, "external-tools/http"));
+    },
   );
   app.put<{ Params: DraftPath; Body: AdminSetMcpDraftCredential }>(
     `${draft}/credential`,
@@ -344,7 +363,7 @@ export function registerExternalToolRoutes(
       ),
   );
   app.post<{ Params: DraftPath; Body: AdminExternalToolGeneration }>(
-    `${draft}/publish`,
+    adminOperations.publishHttpToolDraft.path,
     {
       ...probeTimeoutOptions,
       ...httpJson,
@@ -359,7 +378,7 @@ export function registerExternalToolRoutes(
         success(
           request,
           await http.publish({
-            ...(await browserCommand(request)),
+            ...(await httpDraftCommand(request)),
             ...request.params,
             ...request.body,
           }),

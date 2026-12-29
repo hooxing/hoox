@@ -818,21 +818,6 @@ export function EvaluationResultDrawer({
                   <div className="eval-io-body">{detail.content.inputText || t("emptyInput")}</div>
                 </div>
                 <EvaluationToolResponses responses={detail.content.toolResponses} />
-                {detail.content.actualToolCalls?.some((call) => call.configured) && (
-                  <Space wrap>
-                    {[
-                      ...new Set(
-                        detail.content.actualToolCalls
-                          .filter((call) => call.configured)
-                          .map((call) => call.toolName),
-                      ),
-                    ].map((toolName) => (
-                      <Tag key={toolName}>
-                        {toolName} · {t("configuredToolResponseUsed")}
-                      </Tag>
-                    ))}
-                  </Space>
-                )}
                 {detail.content.attachments.length > 0 && (
                   <div className="eval-io-block">
                     <div className="eval-io-head">

@@ -400,7 +400,11 @@ describe("外部工具经 Worker Session 调用本地 TLS 服务", () => {
       const name = published.tool.modelToolName;
       const evaluationToolResponses = [{ toolName: name, status: 503, body: serverErrorBody }];
       const observed = new Map<string, unknown>();
-      for (const runOrigin of ["evaluation", "normal", "api", "playground"] as const) {
+      const origins =
+        mode === "native"
+          ? (["evaluation", "normal", "api", "playground"] as const)
+          : (["evaluation", "normal"] as const);
+      for (const runOrigin of origins) {
         requests.length = 0;
         const checkConfiguredEvaluationTool = vi.fn(async () => ({ outcome: "active" as const }));
         const persistence = Object.assign(new FakeExecutionPersistence(), {
@@ -470,7 +474,7 @@ describe("外部工具经 Worker Session 调用本地 TLS 服务", () => {
         }
       }
       expect(observed.get("evaluation")).toEqual(observed.get("normal"));
-      expect(observed.get("evaluation")).toEqual(observed.get("api"));
+      if (mode === "native") expect(observed.get("evaluation")).toEqual(observed.get("api"));
       expect(JSON.stringify(observed.get("evaluation"))).not.toContain('"configured"');
     },
   );

@@ -485,6 +485,8 @@ export class FakeExecutionPersistence implements ExecutionPersistencePort {
 
   readonly recordEvaluationToolEvidence: ExecutionPersistencePort["recordEvaluationToolEvidence"] =
     async () => {};
+  readonly checkConfiguredEvaluationTool: ExecutionPersistencePort["checkConfiguredEvaluationTool"] =
+    async () => ({ outcome: "unavailable" });
 
   async consumeExternalEffectPermit(
     input: Parameters<ExecutionPersistencePort["consumeExternalEffectPermit"]>[0],

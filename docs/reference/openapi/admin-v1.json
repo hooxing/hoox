@@ -5634,7 +5634,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Schema_f7b86d0e714442eb"
+                  "$ref": "#/components/schemas/Schema_9078ae89c66e5c75"
                 }
               }
             }
@@ -14680,7 +14680,7 @@
           }
         }
       },
-      "Schema_31f5a5ab9b195ba1": {
+      "Schema_952f428c3cef41ec": {
         "additionalProperties": false,
         "type": "object",
         "required": ["toolName"],
@@ -14706,10 +14706,6 @@
               }
             ]
           },
-          "configured": {
-            "const": true,
-            "type": "boolean"
-          },
           "arguments": {
             "type": "object",
             "patternProperties": {
@@ -14718,7 +14714,7 @@
           }
         }
       },
-      "Schema_a9802ffeb6c336a5": {
+      "Schema_4af1b3abb8685a9e": {
         "additionalProperties": false,
         "type": "object",
         "required": ["inputText", "assertions", "attachments", "explanations"],
@@ -14825,7 +14821,7 @@
             "maxItems": 128,
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/Schema_31f5a5ab9b195ba1"
+              "$ref": "#/components/schemas/Schema_952f428c3cef41ec"
             }
           },
           "actualArtifacts": {
@@ -14885,7 +14881,7 @@
           }
         }
       },
-      "Schema_f3c5d36efe806d1a": {
+      "Schema_27fafb5a646befc4": {
         "additionalProperties": false,
         "type": "object",
         "required": [
@@ -15007,7 +15003,7 @@
             "type": "boolean"
           },
           "content": {
-            "$ref": "#/components/schemas/Schema_a9802ffeb6c336a5"
+            "$ref": "#/components/schemas/Schema_4af1b3abb8685a9e"
           }
         }
       },
@@ -15256,7 +15252,7 @@
           }
         }
       },
-      "Schema_f7b86d0e714442eb": {
+      "Schema_9078ae89c66e5c75": {
         "additionalProperties": false,
         "type": "object",
         "required": ["version", "requestId", "data"],
@@ -15274,7 +15270,7 @@
           "data": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/Schema_f3c5d36efe806d1a"
+                "$ref": "#/components/schemas/Schema_27fafb5a646befc4"
               },
               {
                 "anyOf": [

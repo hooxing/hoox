@@ -2178,9 +2178,9 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
   async checkConfiguredEvaluationTool({
     fence,
     call,
-  }: Parameters<
-    NonNullable<ExecutionPersistencePort["checkConfiguredEvaluationTool"]>
-  >[0]): ReturnType<NonNullable<ExecutionPersistencePort["checkConfiguredEvaluationTool"]>> {
+  }: Parameters<ExecutionPersistencePort["checkConfiguredEvaluationTool"]>[0]): ReturnType<
+    ExecutionPersistencePort["checkConfiguredEvaluationTool"]
+  > {
     try {
       return await withRetriedTenantTransaction(
         this.pool,

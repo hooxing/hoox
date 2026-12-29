@@ -912,6 +912,8 @@ export class PiWorkerSessionFactory implements AgentSessionFactoryPort {
                     identityRootKey ? { identityRootKey } : {},
                   ).invoke(call),
           };
+    const configuredEvaluationTools =
+      input.origin === "evaluation" ? input.configuredEvaluationTools : undefined;
     const externalToolFactory =
       externalSnapshots.length === 0 || externalTransport === undefined
         ? undefined
@@ -926,31 +928,31 @@ export class PiWorkerSessionFactory implements AgentSessionFactoryPort {
               : {}),
             runOrigin: input.origin,
             playgroundMocks: input.origin === "playground" ? input.playgroundMocks : {},
-            ...(input.origin === "evaluation" && input.evaluationToolResponses !== undefined
-              ? { evaluationToolResponses: input.evaluationToolResponses }
-              : {}),
-            checkConfiguredEvaluationTool: async (call) => {
-              if (
-                input.origin !== "evaluation" ||
-                !durableToolCalls.has(call.callId) ||
-                invalidToolCalls.has(call.callId) ||
-                effectAuthorizationRequested.has(call.callId) ||
-                startedToolCalls.get(call.callId) !== call.toolName ||
-                input.checkConfiguredEvaluationTool === undefined
-              )
-                throw new Error("EXTERNAL_EFFECT_NOT_AUTHORIZED");
-              effectAuthorizationRequested.add(call.callId);
-              try {
-                await input.checkConfiguredEvaluationTool({
-                  ...call,
-                  callId: runtimeCallId(call.callId),
-                });
-              } catch (error) {
-                awaitRejectedToolReceipt(call.callId);
-                throw error;
-              }
-              configuredToolCalls.add(call.callId);
-            },
+            ...(configuredEvaluationTools && {
+              configuredEvaluationTools: {
+                responses: configuredEvaluationTools.responses,
+                check: async (call) => {
+                  if (
+                    !durableToolCalls.has(call.callId) ||
+                    invalidToolCalls.has(call.callId) ||
+                    effectAuthorizationRequested.has(call.callId) ||
+                    startedToolCalls.get(call.callId) !== call.toolName
+                  )
+                    throw new Error("EXTERNAL_EFFECT_NOT_AUTHORIZED");
+                  effectAuthorizationRequested.add(call.callId);
+                  try {
+                    await configuredEvaluationTools.check({
+                      ...call,
+                      callId: runtimeCallId(call.callId),
+                    });
+                  } catch (error) {
+                    awaitRejectedToolReceipt(call.callId);
+                    throw error;
+                  }
+                  configuredToolCalls.add(call.callId);
+                },
+              },
+            }),
             getCallContext: () => ({
               tenantId: input.scope.tenantId,
               threadId: input.scope.threadId,

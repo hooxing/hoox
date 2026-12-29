@@ -1821,28 +1821,30 @@ export class RunWorker {
     if (snapshot.origin !== "evaluation" || snapshot.evaluationToolResponses === undefined)
       return {};
     return {
-      evaluationToolResponses: snapshot.evaluationToolResponses,
-      checkConfiguredEvaluationTool: (call: ConfiguredEvaluationToolCall) =>
-        context.durableLane.run(async () => {
-          refreshLocalStop(context, cancellation, this.dependencies.shutdownSignal);
-          if (!context.stopped) {
-            try {
-              const result = await this.dependencies.persistence.checkConfiguredEvaluationTool?.({
-                fence: context.fence,
-                call,
-              });
-              if (result?.outcome !== "active") context.stopped = result?.outcome ?? "unavailable";
-            } catch {
-              context.stopped = "unavailable";
+      configuredEvaluationTools: {
+        responses: snapshot.evaluationToolResponses,
+        check: (call: ConfiguredEvaluationToolCall) =>
+          context.durableLane.run(async () => {
+            refreshLocalStop(context, cancellation, this.dependencies.shutdownSignal);
+            if (!context.stopped) {
+              try {
+                const result = await this.dependencies.persistence.checkConfiguredEvaluationTool({
+                  fence: context.fence,
+                  call,
+                });
+                if (result.outcome !== "active") context.stopped = result.outcome;
+              } catch {
+                context.stopped = "unavailable";
+              }
             }
-          }
-          refreshLocalStop(context, cancellation, this.dependencies.shutdownSignal);
-          if (context.stopped) {
-            closeEventAcceptance(context);
-            this.abortAuthorizationFailure(context, "tool_execution");
-            throw new Error("EXTERNAL_EFFECT_NOT_AUTHORIZED");
-          }
-        }),
+            refreshLocalStop(context, cancellation, this.dependencies.shutdownSignal);
+            if (context.stopped) {
+              closeEventAcceptance(context);
+              this.abortAuthorizationFailure(context, "tool_execution");
+              throw new Error("EXTERNAL_EFFECT_NOT_AUTHORIZED");
+            }
+          }),
+      },
     };
   }
 

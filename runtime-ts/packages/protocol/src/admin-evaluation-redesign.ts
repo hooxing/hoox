@@ -893,7 +893,6 @@ const CaseDetailContent = Type.Object(
           {
             toolName: Type.String({ minLength: 1, maxLength: 128 }),
             status: Type.Optional(literals("succeeded", "failed", "unknown")),
-            configured: Type.Optional(Type.Literal(true)),
             arguments: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
           },
           strict,

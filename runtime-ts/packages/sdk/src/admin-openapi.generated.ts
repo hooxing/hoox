@@ -435,10 +435,10 @@ type Schema_22b55acf78bbb5f5 = {
   rows: Array<Schema_8f4a1453b4481662 | Schema_4c260061ad6b791d>;
   nextCursor?: string;
 };
-type Schema_f7b86d0e714442eb = {
+type Schema_9078ae89c66e5c75 = {
   version: "v1";
   requestId: string;
-  data: Schema_f3c5d36efe806d1a | (Schema_d7c1de6e2292ea61 | Schema_194a66f404eaec7a);
+  data: Schema_27fafb5a646befc4 | (Schema_d7c1de6e2292ea61 | Schema_194a66f404eaec7a);
 };
 type Schema_976a1fb877edcf64 = {
   name: string;
@@ -884,7 +884,7 @@ type Schema_4c260061ad6b791d = {
   imported: true;
   name: "[已脱敏导入用例]";
 };
-type Schema_f3c5d36efe806d1a = {
+type Schema_27fafb5a646befc4 = {
   caseId: string;
   name: string;
   imported: boolean;
@@ -897,7 +897,7 @@ type Schema_f3c5d36efe806d1a = {
   run?: Schema_95d2ee59306b6ffe;
   metrics: Schema_8a9d941ee25df29f;
   contentAccess: true;
-  content: Schema_a9802ffeb6c336a5;
+  content: Schema_4af1b3abb8685a9e;
 };
 type Schema_d7c1de6e2292ea61 = {
   batchId: string;
@@ -1221,7 +1221,7 @@ type Schema_95d2ee59306b6ffe = {
   attempts: Array<Schema_8c24888e1f651eaf>;
   modelGenerationMs: number | null;
 };
-type Schema_a9802ffeb6c336a5 = {
+type Schema_4af1b3abb8685a9e = {
   priorTurns?: Array<Schema_dc58f7208ff93c9a>;
   judgement?: Schema_1931dff19e05474d;
   inputText: string;
@@ -1233,7 +1233,7 @@ type Schema_a9802ffeb6c336a5 = {
   source?: Schema_4d4ee407ef4a80cd;
   evidenceGaps?: { missingEvents: number; incompleteArguments: boolean };
   finalReply?: string;
-  actualToolCalls?: Array<Schema_31f5a5ab9b195ba1>;
+  actualToolCalls?: Array<Schema_952f428c3cef41ec>;
   actualArtifacts?: Array<{ name: string; mediaType: string }>;
   replyBasis?: "judged" | "historical" | "unjudged";
   explanations: Array<{ assertionIndex: number; reason: string }>;
@@ -1465,10 +1465,9 @@ type Schema_4d4ee407ef4a80cd = {
   importedByUserId: string;
   importAuditId: string;
 };
-type Schema_31f5a5ab9b195ba1 = {
+type Schema_952f428c3cef41ec = {
   toolName: string;
   status?: "succeeded" | "failed" | "unknown";
-  configured?: true;
   arguments?: { [key: string]: unknown };
 };
 type Schema_963b34066fe8613e = {
@@ -2010,7 +2009,7 @@ export interface Operations {
     headers: Record<string, never>;
     body: never;
     query: Record<string, never>;
-    response: Schema_f7b86d0e714442eb;
+    response: Schema_9078ae89c66e5c75;
   };
   getEvaluationLocalGraderEvidence: {
     path: { suiteId: string; batchId: string; caseId: string };

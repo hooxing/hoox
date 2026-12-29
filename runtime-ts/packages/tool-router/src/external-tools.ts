@@ -14,8 +14,7 @@ import {
 } from "@hoox/domain";
 import type { AdminHttpTrialResult } from "@hoox/protocol";
 import {
-  type ClaimedExecutionSnapshot,
-  type ConfiguredEvaluationToolCall,
+  type ConfiguredEvaluationTools,
   type ConsumedExternalEffectAuthorization,
   type ExternalEffectPermit,
   type ExternalToolCallContext,
@@ -237,8 +236,7 @@ export interface ExternalToolExecutionPorts {
   readonly platformHosts?: readonly string[];
   readonly runOrigin?: "normal" | "playground" | "evaluation" | "api";
   readonly playgroundMocks?: Readonly<Record<string, unknown>>;
-  readonly evaluationToolResponses?: ClaimedExecutionSnapshot["evaluationToolResponses"];
-  readonly checkConfiguredEvaluationTool?: (call: ConfiguredEvaluationToolCall) => Promise<void>;
+  readonly configuredEvaluationTools?: ConfiguredEvaluationTools;
   readonly resolveAddresses?: ExternalAddressResolver;
   readonly persistStarted: (input: {
     readonly callId: string;
@@ -276,10 +274,11 @@ export function createExternalToolAgentTool(
   credential?: string,
 ): AgentTool<TSchema, unknown> {
   const tool = validateExternalToolVersion(version);
-  const configured =
-    ports.runOrigin === "evaluation"
-      ? ports.evaluationToolResponses?.find((entry) => entry.toolName === tool.modelToolName)
-      : undefined;
+  const evaluationTools =
+    ports.runOrigin === "evaluation" ? ports.configuredEvaluationTools : undefined;
+  const configured = evaluationTools?.responses.find(
+    (entry) => entry.toolName === tool.modelToolName,
+  );
   const parameters = externalToolSchemaToTypeBox(tool.inputSchema as Record<string, unknown>);
   // Pi 预校验失败会跳过 execute，丢失受控回执并回显原参。让路由在授权前按发布的完整约束校验。
   registerRuntimeToolParameters(parameters, Type.Object({}, { additionalProperties: true }));
@@ -365,16 +364,10 @@ export function createExternalToolAgentTool(
         await ports.persistStarted({ callId, toolName: tool.modelToolName });
         return failed("PLAYGROUND_MOCK_NOT_CONFIGURED");
       }
-      if (configured !== undefined) {
+      if (evaluationTools && configured) {
         await ports.persistStarted({ callId, toolName: tool.modelToolName });
-        const body = Buffer.from(configured.body);
         try {
-          if (
-            ports.checkConfiguredEvaluationTool === undefined ||
-            body.byteLength > tool.maxResponseBytes
-          )
-            throw new Error("EXTERNAL_EFFECT_NOT_AUTHORIZED");
-          await ports.checkConfiguredEvaluationTool({
+          await evaluationTools.check({
             callId,
             toolName: tool.modelToolName,
             toolVersionId: tool.toolVersionId,
@@ -389,7 +382,7 @@ export function createExternalToolAgentTool(
         if (tool.source === "http" && rejected && (status < 400 || tool.resultPolicy !== "content"))
           return failed(responseFailureCode(status), status);
         return finishResponse({
-          body,
+          body: Buffer.from(configured.body),
           contentType:
             tool.source === "http" && isJsonText(configured.body)
               ? "application/json"

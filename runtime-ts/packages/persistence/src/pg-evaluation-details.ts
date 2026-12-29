@@ -313,9 +313,6 @@ async function attemptEvents(client: PoolClient, attempt: Attempt) {
           return {
             toolName,
             ...(status === undefined ? {} : { status }),
-            ...(typeof payload?.callId === "string" && configuredIds.has(payload.callId)
-              ? { configured: true as const }
-              : {}),
             ...(args === null ? {} : { arguments: args }),
           };
         })

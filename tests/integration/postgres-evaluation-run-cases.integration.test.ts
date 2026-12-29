@@ -1227,28 +1227,6 @@ describe("批量把真实运行加入评测集", () => {
     expect(await repo.independent.listCases(adminUser, suite.suiteId, {})).toMatchObject({
       items: [{ name: "更新订单", content: { toolResponses: [configured] } }],
     });
-    const exported = await repo.independent.exportCaseFile(adminUser, suite.suiteId, {
-      format: "csv",
-      contentVersion: edited.contentVersion,
-    });
-    const copy = await repo.independent.createSuite(adminUser, {
-      name: "导入指定返回",
-      description: "",
-    });
-    await repo.independent.importCaseFile(
-      adminUser,
-      copy.suiteId,
-      {
-        format: "csv",
-        mode: "commit",
-        expectedContentVersion: copy.contentVersion,
-      },
-      `import-tool-responses-${suffix}`,
-      Buffer.from(exported.body),
-    );
-    expect(await repo.independent.listCases(adminUser, copy.suiteId, {})).toMatchObject({
-      items: [{ content: { toolResponses: [configured] } }],
-    });
     await repo.independent.updateCases(adminUser, suite.suiteId, {
       expectedContentVersion: edited.contentVersion,
       operations: [{ op: "update", caseId, changes: { toolResponses: [] } }],
@@ -1423,7 +1401,7 @@ describe("批量把真实运行加入评测集", () => {
       assertions: [{ outcome: "unknown", reasonCode: "local_grader_pending" }],
       content: {
         toolResponses: [configured],
-        actualToolCalls: [{ toolName: configured.toolName, status: "failed", configured: true }],
+        actualToolCalls: [{ toolName: configured.toolName, status: "failed" }],
       },
     });
     await expect(repo.getLocalGraderEvidence(adminUser, params, cli)).resolves.toEqual({

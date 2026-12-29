@@ -2032,6 +2032,10 @@ function AgentHistory({
       ? compare.data
       : undefined;
 
+  // 保存后的版本列表读取失败时，列表还停在旧版本；工作区比它新，不能拿旧版本回填。
+  const draftAheadOfHistory =
+    draftSeedRevisionId !== undefined && !items.some((item) => item.id === draftSeedRevisionId);
+
   // 同步当前加载的版本到工作区（未编辑脏稿时随当前版本刷新基线与 generation；脏稿期间冻结基线 generation，绝不拿旧内容配新 generation 去存）
   useLayoutEffect(() => {
     if (!safeActiveData || safeActiveData.id !== configRevisionId) return;
@@ -2041,7 +2045,7 @@ function AgentHistory({
       }
       return;
     }
-    if (isDraftDirty && !isReadOnly) return;
+    if (!isReadOnly && (isDraftDirty || draftAheadOfHistory)) return;
     const next = createAgentDraftWorkspace(safeActiveData.content, defaultHarnessPrompt);
     draftWorkspaceRef.current = next;
     setDraftWorkspace(next);
@@ -2054,6 +2058,7 @@ function AgentHistory({
     configRevisionId,
     defaultHarnessPrompt,
     definition,
+    draftAheadOfHistory,
     draftSeedRevisionId,
     draftWorkspace,
     isDraftDirty,
@@ -2069,15 +2074,18 @@ function AgentHistory({
         ? createAgentDraftWorkspace(safeActiveData.content, defaultHarnessPrompt)
         : undefined;
     }
-    return draftWorkspace !== undefined && draftSeedRevisionId === configRevisionId
+    // 有未保存改动时一直显示自己的那份，他人的新版本由保存时的 generation 冲突拦下。
+    return isDraftDirty || draftAheadOfHistory || draftSeedRevisionId === configRevisionId
       ? draftWorkspace
       : undefined;
   }, [
     activeConfigReady,
     configRevisionId,
     defaultHarnessPrompt,
+    draftAheadOfHistory,
     draftSeedRevisionId,
     draftWorkspace,
+    isDraftDirty,
     isReadOnly,
     safeActiveData,
   ]);

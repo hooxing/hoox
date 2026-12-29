@@ -1182,4 +1182,68 @@ describe("Agent 卡片列表、共用顶栏与左配置右试跑", () => {
       9,
     );
   });
+
+  it("13. 保存后版本读取失败时保留已存内容；重连读出他人的新草稿时，仍保留继续编辑的内容并按自己的 generation 报冲突", async () => {
+    const { api, rev8 } = makeAgentApi();
+    const mine = makeRevision({
+      id: "rev_9_mine",
+      revision: 9,
+      content: { ...rev8.content, displayName: "甲保存的名称" },
+    });
+    const theirs = makeRevision({ id: "rev_10_other", revision: 10 });
+    let definition = makeDefinition({ generation: 8 });
+    let items = [toSummary(rev8, false)];
+    let offline = false;
+    vi.mocked(api.listAgentRevisions).mockImplementation(async () => {
+      if (offline) throw new Error("network");
+      return { definition, items };
+    });
+    vi.mocked(api.readAgentRevision).mockImplementation(
+      async (_id, revisionId) =>
+        [rev8, mine, theirs].find((item) => item.id === revisionId) ?? rev8,
+    );
+    vi.mocked(api.saveAgentRevision)
+      .mockImplementationOnce(async () => {
+        offline = true;
+        return mine;
+      })
+      .mockRejectedValue(new AdminApiError("conflict", 409, false));
+    const startRun = vi.fn(
+      async (): Promise<PlaygroundReceipt> => ({ tenantId: "t_1", threadId: "th", runId: "r" }),
+    );
+
+    const view = render(
+      <AntApp>
+        <AgentDefinitionsPage
+          api={api}
+          evaluationRedesignApi={makeEvalApi()}
+          destination={{ kind: "detail", id: "agent_gw" }}
+          playgroundRunApi={makeRunApi()}
+          playgroundStartRun={startRun}
+          onOpen={vi.fn()}
+          onBack={vi.fn()}
+        />
+      </AntApp>,
+    );
+    await settle();
+    const name = () => view.querySelector<HTMLInputElement>('input[aria-label="显示名称"]');
+    enter(name()!, "甲保存的名称");
+    act(() => button(view, "保存").click());
+    await settle();
+    expect(name()?.value).toBe("甲保存的名称");
+
+    enter(name()!, "甲继续改的名称");
+    offline = false;
+    definition = makeDefinition({ generation: 10 });
+    items = [toSummary(theirs, false), toSummary(mine, false), toSummary(rev8, false)];
+    act(() => button(view, "立即重连").click());
+    await settle();
+    expect(name()?.value).toBe("甲继续改的名称");
+
+    enter(view.querySelector<HTMLTextAreaElement>('textarea[aria-label="用户消息"]')!, "试一下");
+    act(() => view.querySelector<HTMLButtonElement>('button[aria-label="发送"]')!.click());
+    await settle();
+    expect(vi.mocked(api.saveAgentRevision).mock.calls[1]?.[1].expectedGeneration).toBe(9);
+    expect(startRun).not.toHaveBeenCalled();
+  });
 });

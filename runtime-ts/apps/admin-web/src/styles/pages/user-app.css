@@ -17,9 +17,12 @@
   font-size: 13px;
   color: var(--ink-secondary);
 }
-.branding-settings input:not([type="checkbox"]),
-.identity-console input:not([type="checkbox"]),
 .identity-console select {
+  width: 100%;
+  min-width: 0;
+}
+.branding-settings input:not([type="checkbox"]),
+.identity-console input:not([type="checkbox"]) {
   width: 100%;
   min-width: 0;
   min-height: var(--control-h);
@@ -318,10 +321,6 @@
   min-width: 0;
   height: var(--control-h);
   padding: 0 10px;
-  border: 1px solid var(--border-default);
-  border-radius: 8px;
-  background: var(--surface-raised);
-  color: var(--text-primary);
   font-size: 13.5px;
 }
 

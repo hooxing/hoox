@@ -503,26 +503,6 @@
   gap: var(--space-3);
 }
 
-.agent-inline-select {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-  color: var(--text-secondary);
-  font-size: var(--text-xs);
-}
-
-.agent-inline-select select {
-  min-width: 240px;
-  height: 32px;
-  padding: 0 10px;
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-md);
-  background: var(--surface-raised);
-  color: var(--text-primary);
-  font: inherit;
-  font-size: var(--text-xs);
-}
-
 /* 配置 Tab */
 .agent-display-split {
   display: grid;
@@ -616,22 +596,6 @@
   justify-content: space-between;
   gap: var(--space-2);
   padding: 10px 14px;
-}
-
-.agent-harness-toggle {
-  display: flex;
-  flex: 1;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
 }
 
 .agent-harness-title-wrap {
@@ -903,17 +867,6 @@
   gap: var(--space-3);
   padding: 14px;
   border-top: 1px solid var(--border-subtle);
-}
-
-.agent-toggle-line {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-  padding: 12px 14px;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-md);
-  background: var(--surface-sunken);
 }
 
 .agent-browser-box {
@@ -1494,20 +1447,9 @@
 
 @media (max-width: 680px) {
   .agent-context-left,
-  .agent-inline-select,
   .agent-inline-picker {
     width: 100%;
     min-width: 0;
-  }
-
-  .agent-inline-select {
-    display: grid;
-  }
-
-  .agent-inline-select select,
-  .agent-inline-picker select {
-    min-width: 0;
-    max-width: 100%;
   }
 
   .agent-choice-grid,

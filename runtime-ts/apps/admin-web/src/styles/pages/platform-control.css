@@ -453,7 +453,7 @@
 .sandbox-configuration td input[type="number"] {
   width: 58px;
 }
-.sandbox-configuration :is(button, select):not(.primary-button, .quiet-button) {
+.sandbox-configuration button:not(.primary-button, .quiet-button) {
   width: fit-content;
   max-width: 100%;
   min-height: 32px;
@@ -463,15 +463,18 @@
   background: var(--surface-card);
   color: var(--ink-primary);
 }
-.sandbox-configuration :is(button:disabled, select:disabled) {
+.sandbox-configuration button:disabled {
   opacity: var(--opacity-disabled);
 }
 .sandbox-configuration button {
   justify-self: start;
 }
-.sandbox-configuration select:not(.primary-button, .quiet-button) {
+.sandbox-configuration select {
+  width: fit-content;
+  max-width: 100%;
   height: var(--control-h);
-  border-radius: var(--radius-input);
+  min-height: 32px;
+  padding-block: 4px;
 }
 .sandbox-configuration fieldset p {
   margin: 0;
@@ -709,7 +712,7 @@
   padding-inline: 10px;
   font-size: 13px;
 }
-.sandbox-configuration .admin-table select:not(.primary-button, .quiet-button) {
+.sandbox-configuration .admin-table select {
   padding-inline: 10px 28px;
   font-size: 13px;
 }

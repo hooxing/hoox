@@ -261,6 +261,16 @@ function mapHttp(row: HttpRow): AdminHttpDraftDto {
     candidateVersionId: httpCandidateId(row.draft_id, generation),
   };
 }
+function fixedHttpPathValues(spec: AdminHttpDraftDto["httpSpec"]) {
+  return Object.fromEntries(
+    spec.parameters.flatMap((parameter) =>
+      parameter.location === "path" && parameter.source === "fixed"
+        ? [[parameter.name, String(parameter.value)]]
+        : [],
+    ),
+  );
+}
+
 async function requireHttpDraft(client: PoolClient, input: HttpDraftCommand, lock = true) {
   const { rows } = await client.query<HttpRow>(
     `SELECT ${httpColumns} FROM external_tool_registration_drafts WHERE source='http' AND draft_id=$1 ${lock ? "FOR UPDATE" : ""}`,
@@ -441,6 +451,13 @@ export class PgExternalToolAdminRepository
         const drafts = await client.query<DraftRow>(
           `SELECT ${draftColumns} FROM external_tool_registration_drafts d WHERE d.source='mcp' ORDER BY d.updated_at DESC, d.draft_id`,
         );
+        const httpDrafts = includeHttp
+          ? await client.query<
+              Pick<DraftRow, "draft_id" | "display_name" | "generation" | "credential_configured">
+            >(
+              `SELECT draft_id,display_name,generation::text,credential_configured FROM external_tool_registration_drafts WHERE source='http' ORDER BY updated_at DESC,draft_id`,
+            )
+          : undefined;
         const batches = await client.query<BatchRow & { legacy_batch: boolean }>(
           "SELECT batch_id,draft_id,sequence,draft_generation::text,display_name,source,server_name,endpoint,created_by,created_at,legacy_batch FROM external_tool_publish_batches ORDER BY created_at DESC, batch_id",
         );
@@ -456,6 +473,14 @@ export class PgExternalToolAdminRepository
         }
         return {
           drafts: drafts.rows.map(mapDraft),
+          ...(httpDrafts && {
+            httpDrafts: httpDrafts.rows.map((row) => ({
+              draftId: row.draft_id,
+              displayName: row.display_name,
+              generation: Number(row.generation),
+              credentialConfigured: row.credential_configured,
+            })),
+          }),
           batches: batches.rows
             .filter((row) => row.source === "mcp" || row.legacy_batch || byBatch.has(row.batch_id))
             .map((row) => mapBatch(row, byBatch.get(row.batch_id) ?? [])),
@@ -528,6 +553,8 @@ export class PgExternalToolAdminRepository
           (previous.endpoint !== s.endpoint ||
             before.pathTemplate !== s.httpSpec.pathTemplate ||
             before.method !== s.httpSpec.method ||
+            digestCanonical(fixedHttpPathValues(before)) !==
+              digestCanonical(fixedHttpPathValues(s.httpSpec)) ||
             digestCanonical(before.auth) !== digestCanonical(s.httpSpec.auth))
         )
           throw new ExternalToolAdminError("CONFLICT", "请先清除草稿密钥，再修改地址、方法或鉴权");

@@ -9,6 +9,10 @@
 - 试跑（后台和 `hoox playground`）里没填模拟返回的 HTTP 和 MCP 工具现在真的调用，读写和续聊都一样，使用与正式运行相同的凭据、出站限制和审计。此前这类调用不发出请求，直接记为失败。写操作会改动目标系统，有 `playground:run` 权限的命令行凭据也能触发。填了模拟返回的工具仍不调用，客户端工具和评测不变。
 - 后台试跑去掉模拟返回的待配置提示，模拟返回值仍可填写。
 
+### 安全
+
+- 生产依赖 `tar` 升到 8.1.9、`minimatch` 升到 11.0.25（[GHSA-4fq2-59rh-c7cw](https://github.com/advisories/GHSA-4fq2-59rh-c7cw)、[GHSA-p9q2-3w37-w9wr](https://github.com/advisories/GHSA-p9q2-3w37-w9wr)）。
+
 ## v0.1.10 - 2026-12-29
 
 ### 新增

@@ -1235,15 +1235,20 @@ it("Agent 评测跨集分页，每个评测集按 Agent 汇总最近完成批次
     ["history_finished", 2],
     ["history_repeat", 1],
   ]);
+  expect(repeated.items[0]?.caseSetDigest).toBeUndefined();
   const latestEvaluated = data<BatchPage>(
     await request(admin, "GET", `${history}&revisionId=${evaluated}&latestPerSuite=true`),
   );
   expect(latestEvaluated.items.map(({ batchId }) => batchId)).toEqual(["history_repeat"]);
-  const latestAll = data<BatchPage>(await request(admin, "GET", `${history}&latestPerSuite=true`));
-  expect(latestAll.items.map(({ batchId }) => batchId)).toEqual([
-    "history_new",
-    "history_other_suite",
-  ]);
+  const latestPage1 = data<BatchPage>(
+    await request(admin, "GET", `${history}&latestPerSuite=true&limit=1`),
+  );
+  expect(latestPage1.items.map(({ batchId }) => batchId)).toEqual(["history_new"]);
+  expect(latestPage1.nextCursor).toBeDefined();
+  const latestPage2 = data<BatchPage>(
+    await request(admin, "GET", `${history}&latestPerSuite=true&cursor=${latestPage1.nextCursor}`),
+  );
+  expect(latestPage2.items.map(({ batchId }) => batchId)).toEqual(["history_other_suite"]);
   expect(
     (await request(admin, "GET", `${history}&latestPerSuite=true&cursor=${page.nextCursor}`))
       .statusCode,
@@ -1263,9 +1268,43 @@ it("Agent 评测跨集分页，每个评测集按 Agent 汇总最近完成批次
     },
     { definitionId: second.definitionId, batchCount: 1, latestCompletedBatch: null },
   ]);
+  // 同 created_at 按 id DESC 排序，并在带真实用例作业时仅对 latestPerSuite 返回题目集合摘要。
+  const tieTime = new Date(Date.now() - 10 * 60_000).toISOString();
+  await database.admin.query(
+    `INSERT INTO agent_evaluation_runs
+       (id,definition_id,revision_id,suite_id,suite_version,tenant_id,created_by,status,
+        max_concurrency,total_cases,passed_cases,failed_cases,created_at,finished_at)
+     VALUES
+       ('history_tie_a',$1,$2,$3,1,$4,$5,'completed',1,1,1,0,$6,$6),
+       ('history_tie_b',$1,$2,$3,1,$4,$5,'completed',1,1,0,1,$6,$6)`,
+    [first.definitionId, evaluated, one.suiteId, admin.scope.tenantId, admin.user.id, tieTime],
+  );
+  await database.admin.query(
+    `INSERT INTO agent_evaluation_cases(id,suite_id,name,input_text,assertions)
+     VALUES ('case_digest_1',$1,'摘要题','输入','[]'::jsonb)
+     ON CONFLICT (suite_id,id) DO NOTHING`,
+    [one.suiteId],
+  );
+  await database.admin.query(
+    `INSERT INTO agent_evaluation_case_jobs
+       (evaluation_run_id,suite_id,case_id,status,tenant_id,case_snapshot,case_name,assertions_snapshot)
+     VALUES ('history_tie_b',$1,'case_digest_1','completed',$2,'{}'::jsonb,'摘要题','[]'::jsonb)`,
+    [one.suiteId, admin.scope.tenantId],
+  );
+  const tiedLatest = data<BatchPage>(
+    await request(admin, "GET", `${history}&revisionId=${evaluated}&latestPerSuite=true`),
+  );
+  expect(tiedLatest.items.map(({ batchId }) => batchId)).toEqual(["history_tie_b"]);
+  expect(tiedLatest.items[0]?.caseSetDigest).toMatch(/^[0-9a-f]{32}$/u);
+  const plainAfterTie = data<BatchPage>(
+    await request(admin, "GET", `${history}&revisionId=${evaluated}&limit=1`),
+  );
+  expect(plainAfterTie.items[0]?.caseSetDigest).toBeUndefined();
   denied(await request(b.side.member, "GET", history), 403);
+  denied(await request(b.side.member, "GET", `${history}&latestPerSuite=true`), 403);
   denied(await request(b.side.member, "GET", suiteAgents), 403);
   denied(await request(a, "GET", history), 403);
+  denied(await request(a, "GET", `${history}&latestPerSuite=true`), 403);
   denied(await request(a, "GET", suiteAgents), 403);
 });
 

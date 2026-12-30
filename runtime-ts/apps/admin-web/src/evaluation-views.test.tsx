@@ -3,7 +3,8 @@
 import { evaluationRedesignFixtures } from "@hoox/protocol/testing";
 import { act } from "react";
 import { describe, expect, it, vi } from "vitest";
-import type { SkillAdminApiContract } from "./api.js";
+import { storeAdminSession } from "./admin-session.js";
+import { AdminApiError, type SkillAdminApiContract } from "./api.js";
 import { App } from "./app.js";
 import type { AdminControlApiContract } from "./control-api.js";
 import { computeComparisonVerdict, type HistoryBatch } from "./evaluation-agent-history.js";
@@ -37,6 +38,7 @@ const run = (
   unknownCases: 0,
   passRate: 0.75,
   canCancel: false,
+  caseSetDigest: "digest_refund",
   ...extra,
 });
 
@@ -183,6 +185,7 @@ describe("Agent「评测」页签", () => {
       failedCases: 0,
       totalCases: 10,
       passRate: 1,
+      caseSetDigest: "digest_promo",
     });
     const allItems = [completedDraft, older, onlineOnlySuite];
     const api = createRedesignApiFixture({
@@ -294,6 +297,253 @@ describe("Agent「评测」页签", () => {
     expect(historyRows(manyRoot)).toHaveLength(6);
     await click(button(manyRoot, "收起"));
     expect(historyRows(manyRoot)).toHaveLength(4);
+
+    // 仍有下一页时不能虚报总数，按钮只写「展开更多」。
+    const pagedApi = createRedesignApiFixture({
+      listAgentBatches: vi.fn(async (query) =>
+        query.latestPerSuite
+          ? { items: [older] }
+          : { items: sixRuns.slice(0, 5), nextCursor: "cursor_next" },
+      ),
+    });
+    const pagedRoot = await open(pagedApi, "/agent-definitions/agent_refund?tab=verify");
+    await click(historyToggle(pagedRoot));
+    expect(button(pagedRoot, "展开更多")).not.toBeNull();
+    expect(pagedRoot.textContent).not.toContain("展开全部 5+");
+  });
+
+  it("快捷发起复用会话守卫：延迟读套件后换会话、撤权或套件不可运行时都不发 POST", async () => {
+    const completedDraft = run("batch_draft_done", "2026-11-29T10:00:00.000Z", 2, {
+      passedCases: 4,
+      failedCases: 0,
+      passRate: 1,
+    });
+    const baseItems = [completedDraft, older];
+    const baseList = vi.fn(async (query) => ({
+      items: baseItems.filter(
+        (item) => !query.revisionId || item.target.revisionId === query.revisionId,
+      ),
+    }));
+
+    // 1. 延迟 getSuite 返回前切换会话令牌 -> 不发 launchBatches。
+    storeAdminSession({
+      accessToken: "hoox_session_before_switch",
+      expiresAt: "2099-01-01T00:00:00.000Z",
+    });
+    type SuiteDetailResult = Awaited<ReturnType<EvaluationRedesignApiContract["getSuite"]>>;
+    let resolveSuite: ((value: SuiteDetailResult) => void) | undefined;
+    const sessionApi = createRedesignApiFixture({
+      listAgentBatches: baseList,
+      getSuite: vi.fn(
+        () =>
+          new Promise<SuiteDetailResult>((resolve) => {
+            resolveSuite = resolve;
+          }),
+      ),
+    });
+    const sessionRoot = await open(sessionApi, "/agent-definitions/agent_refund?tab=verify");
+    act(() => {
+      sessionRoot
+        .querySelector<HTMLButtonElement>('button[aria-label="再测一次：退款回归"]')
+        ?.click();
+    });
+    await settle();
+    act(() => {
+      storeAdminSession({
+        accessToken: "hoox_session_after_switch",
+        expiresAt: "2099-01-01T00:00:00.000Z",
+      });
+    });
+    resolveSuite?.(evaluationRedesignFixtures.suiteVisible.data);
+    await settle();
+    expect(sessionApi.launchBatches).not.toHaveBeenCalled();
+    storeAdminSession();
+
+    // 2. getSuite 返回 403 -> 失权且不发 launchBatches。
+    const deniedApi = createRedesignApiFixture({
+      listAgentBatches: baseList,
+      getSuite: vi.fn(async () => {
+        throw new AdminApiError("无权限", 403, false, "FORBIDDEN");
+      }),
+    });
+    const deniedRoot = await open(deniedApi, "/agent-definitions/agent_refund?tab=verify");
+    await click(
+      deniedRoot.querySelector<HTMLButtonElement>('button[aria-label="再测一次：退款回归"]'),
+    );
+    expect(deniedApi.launchBatches).not.toHaveBeenCalled();
+    expect(deniedRoot.textContent).toContain("会话失效或权限已变化");
+
+    // 3. 套件不可运行（无发起权限或空题）-> 不发 launchBatches。
+    const blockedApi = createRedesignApiFixture({
+      listAgentBatches: baseList,
+      getSuite: vi.fn(async () => ({
+        ...evaluationRedesignFixtures.suiteVisible.data,
+        permissions: { canWrite: true, canExport: true, canLaunch: false },
+      })),
+    });
+    const blockedRoot = await open(blockedApi, "/agent-definitions/agent_refund?tab=verify");
+    await click(
+      blockedRoot.querySelector<HTMLButtonElement>('button[aria-label="再测一次：退款回归"]'),
+    );
+    expect(blockedApi.launchBatches).not.toHaveBeenCalled();
+  });
+
+  it("单列读取失败时写「读取失败」并支持重试，不误写为「没测过」", async () => {
+    const completedDraft = run("batch_draft_done", "2026-11-29T10:00:00.000Z", 2, {
+      passedCases: 4,
+      failedCases: 0,
+      passRate: 1,
+    });
+    let draftShouldFail = true;
+    const api = createRedesignApiFixture({
+      listAgentBatches: vi.fn(async (query) => {
+        if (query.latestPerSuite && query.revisionId === "rev_draft") {
+          if (draftShouldFail) throw new AdminApiError("服务暂不可用", 503, true);
+          return { items: [completedDraft] };
+        }
+        if (query.latestPerSuite && query.revisionId === "rev_published") {
+          return { items: [older] };
+        }
+        return { items: [older] };
+      }),
+    });
+    const root = await open(api, "/agent-definitions/agent_refund?tab=verify");
+
+    const row = compareRows(root)[0];
+    expect(row?.textContent).toContain("读取失败");
+    expect(row?.textContent).not.toContain("没测过");
+    expect(row?.textContent).not.toContain("测一下");
+
+    draftShouldFail = false;
+    await click(row?.querySelector<HTMLButtonElement>(".ev-cell-error button"));
+    expect(compareRows(root)[0]?.textContent).toContain("通过 4/4");
+    expect(compareRows(root)[0]?.textContent).toContain("变好");
+  });
+
+  it("历史行可取消任意进行中批次且不打开详情，取消后刷新列表", async () => {
+    const onlineRunning = run("batch_online_run", "2026-11-28T10:00:00.000Z", 1, {
+      status: "running",
+      canCancel: true,
+    });
+    const draftRunning = run("batch_draft_run", "2026-11-29T10:00:00.000Z", 2, {
+      status: "running",
+      canCancel: true,
+    });
+    let onlineCancelled = false;
+    const currentItems = () => [
+      draftRunning,
+      onlineCancelled
+        ? { ...onlineRunning, status: "cancelled" as const, canCancel: false }
+        : onlineRunning,
+    ];
+    const api = createRedesignApiFixture({
+      listAgentBatches: vi.fn(async (query) => ({
+        items: currentItems().filter(
+          (item) => !query.revisionId || item.target.revisionId === query.revisionId,
+        ),
+      })),
+      cancelBatch: vi.fn(async (_suiteId, batchId) => {
+        if (batchId === "batch_online_run") onlineCancelled = true;
+        return { batchId, cancellation: "requested" as const };
+      }),
+    });
+    const root = await open(api, "/agent-definitions/agent_refund?tab=verify");
+
+    await click(historyToggle(root));
+    const cancelBtns = root.querySelectorAll<HTMLButtonElement>(".ev-history-cancel");
+    expect(cancelBtns).toHaveLength(2);
+    // 点历史里线上那一条的取消钮，不应跳转到单次评测详情。
+    await click(cancelBtns[1]);
+    expect(api.cancelBatch).toHaveBeenCalledWith("suite_refund", "batch_online_run");
+    expect(root.querySelector(".ev-summary")).toBeNull();
+    expect(root.querySelectorAll(".ev-history-cancel")).toHaveLength(1);
+  });
+
+  it("快捷发起后等待对比表刷新完成再恢复按钮，避免重复发起", async () => {
+    const completedDraft = run("batch_draft_done", "2026-11-29T10:00:00.000Z", 2, {
+      passedCases: 4,
+      failedCases: 0,
+      passRate: 1,
+    });
+    const launchedRun = run("batch_launched_new", "2026-11-30T10:00:00.000Z", 2, {
+      status: "queued",
+      passedCases: 0,
+      failedCases: 0,
+      canCancel: true,
+    });
+    let launched = false;
+    let releaseRefetch: (() => void) | undefined;
+    const api = createRedesignApiFixture({
+      listAgentBatches: vi.fn(async (query) => {
+        if (launched && query.latestPerSuite && query.revisionId === "rev_draft") {
+          await new Promise<void>((resolve) => {
+            releaseRefetch = resolve;
+          });
+          return { items: [launchedRun] };
+        }
+        const items = launched ? [launchedRun, completedDraft, older] : [completedDraft, older];
+        return {
+          items: items.filter(
+            (item) => !query.revisionId || item.target.revisionId === query.revisionId,
+          ),
+        };
+      }),
+      launchBatches: vi.fn(async () => {
+        launched = true;
+        return {
+          batchId: launchedRun.batchId,
+          batchIds: [launchedRun.batchId],
+          batches: [evaluationRedesignFixtures.batch.data],
+          missingTools: [],
+        };
+      }),
+    });
+    const root = await open(api, "/agent-definitions/agent_refund?tab=verify");
+    const rerunBtn = () =>
+      root.querySelector<HTMLButtonElement>('button[aria-label="再测一次：退款回归"]');
+
+    act(() => rerunBtn()?.click());
+    await settle();
+    expect(api.launchBatches).toHaveBeenCalledTimes(1);
+    // 刷新尚未完成，按钮仍处于加载态，再次点击不会发出第二次 POST。
+    expect(rerunBtn()?.className).toContain("ant-btn-loading");
+    act(() => rerunBtn()?.click());
+    await settle();
+    expect(api.launchBatches).toHaveBeenCalledTimes(1);
+
+    releaseRefetch?.();
+    await settle();
+    expect(compareRows(root)[0]?.textContent).toContain("排队中");
+  });
+
+  it("从历史进详情再返回时保持历史展开；无线上版时只显示草稿列", async () => {
+    const api = historyApi();
+    const root = await open(api, "/agent-definitions/agent_refund?tab=verify");
+
+    await click(historyToggle(root));
+    expect(historyToggle(root)?.getAttribute("aria-expanded")).toBe("true");
+    await click(root.querySelector(".ev-history-open-btn"));
+    expect(root.querySelector(".ev-summary")).not.toBeNull();
+
+    await click(backButton(root));
+    expect(historyToggle(root)?.getAttribute("aria-expanded")).toBe("true");
+    expect(historyRows(root)).toHaveLength(2);
+
+    // 只有草稿、尚未发布线上版。
+    const baseAgent = createAgentFixture();
+    const revisions = await baseAgent.listAgentRevisions("agent_refund");
+    const { currentRevisionId: _removed, ...draftDefinition } = revisions.definition;
+    const draftOnlyAgent = {
+      ...baseAgent,
+      listAgentRevisions: vi.fn(async () => ({
+        ...revisions,
+        definition: { ...draftDefinition, status: "draft" as const },
+        items: revisions.items.filter((item) => item.status === "draft"),
+      })),
+    };
+    const draftRoot = await open(api, "/agent-definitions/agent_refund?tab=verify", draftOnlyAgent);
+    expect(draftRoot.querySelector(".ev-card-head h2")?.textContent).toBe("草稿评测结果");
+    expect(draftRoot.querySelector(".ev-card-head-hint")?.textContent).toBe("尚未发布线上版");
   });
 });
 
@@ -325,7 +575,7 @@ describe("变化判定规则（computeComparisonVerdict）", () => {
     expect(computeComparisonVerdict(online, baseBatch({ unknownCases: 1, failedCases: 0 }))).toBe(
       "incomparable",
     );
-    // 评测集版本、题数或抽跑题目集合不同时一律不给变好/变差/持平，界面写「—」。
+    // 评测集版本、题数、抽跑题目集合不同或缺少题目摘要时一律不给变好/变差/持平，界面写「—」。
     expect(
       computeComparisonVerdict(
         online,
@@ -344,6 +594,13 @@ describe("变化判定规则（computeComparisonVerdict）", () => {
         baseBatch({ caseSetDigest: "digest_other", passedCases: 6, failedCases: 0 }),
       ),
     ).toBe("none");
+    const { caseSetDigest: _omitOnline, ...onlineWithoutDigest } = online;
+    const { caseSetDigest: _omitDraft, ...draftWithoutDigest } = baseBatch({
+      passedCases: 6,
+      failedCases: 0,
+    });
+    expect(computeComparisonVerdict(online, draftWithoutDigest)).toBe("none");
+    expect(computeComparisonVerdict(onlineWithoutDigest, draftWithoutDigest)).toBe("none");
     expect(computeComparisonVerdict(online, baseBatch({ status: "failed" }))).toBe("none");
   });
 });

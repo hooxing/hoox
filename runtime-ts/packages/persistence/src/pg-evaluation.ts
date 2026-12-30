@@ -102,7 +102,7 @@ type HistoryBatch = EvaluationData<"listAgentBatches">["items"][number];
 type HistoryBatchRow = Omit<BatchRow, "cancelled_cases" | "max_concurrency"> & {
   suite_name: string;
   revision: string;
-  case_set_digest: string | null;
+  case_set_digest?: string | null;
   samples: HistoryBatch["samples"] | null;
 };
 type UsageRow = {
@@ -128,13 +128,15 @@ const historyBatchColumns = `b.id,b.definition_id,b.revision_id,b.suite_id,b.sui
   b.cancel_requested_at,b.created_at,b.finished_at,b.sample_group_id,
   CASE WHEN revoked.revision_id IS NOT NULL THEN 'revoked' ELSE r.status END AS revision_status,
   r.revision::text,suite.name AS suite_name,
-  COALESCE(
-    (SELECT md5(string_agg(j.case_id,',' ORDER BY j.case_id)) FROM agent_evaluation_case_jobs j WHERE j.evaluation_run_id=b.id),
-    (SELECT md5(string_agg(res.case_id,',' ORDER BY res.case_id)) FROM agent_evaluation_results res WHERE res.evaluation_run_id=b.id)
-  ) AS case_set_digest,
   (SELECT jsonb_agg(jsonb_build_object('batchId',run.id,'passedCases',run.passed_cases,
     'totalCases',run.total_cases,'status',${evaluationBatchStatusSql("run")}) ORDER BY run.created_at,run.id)
    FROM agent_evaluation_runs run WHERE run.suite_id=b.suite_id AND run.sample_group_id=b.sample_group_id) AS samples`;
+// 仅按套件取最新比较时才聚合题目集合摘要，避免普通历史与轮询重复扫描作业表。
+const latestPerSuiteBatchColumns = `${historyBatchColumns},
+  COALESCE(
+    (SELECT md5(string_agg(j.case_id,',' ORDER BY j.case_id)) FROM agent_evaluation_case_jobs j WHERE j.evaluation_run_id=b.id),
+    (SELECT md5(string_agg(res.case_id,',' ORDER BY res.case_id)) FROM agent_evaluation_results res WHERE res.evaluation_run_id=b.id)
+  ) AS case_set_digest`;
 const historyBatchJoins = `JOIN agent_evaluation_suites suite ON suite.id=b.suite_id
   JOIN agent_revisions r ON r.id=b.revision_id AND r.definition_id=b.definition_id
   LEFT JOIN agent_revision_revocations revoked ON revoked.revision_id=b.revision_id`;
@@ -1406,7 +1408,7 @@ export class PgEvaluationRepository {
              SELECT prior.created_at,prior.id FROM agent_evaluation_runs prior WHERE prior.id=$4))
            ORDER BY b.created_at DESC,b.id DESC LIMIT $5
          )
-         SELECT ${historyBatchColumns} FROM page b ${historyBatchJoins}
+         SELECT ${latestPerSuite ? latestPerSuiteBatchColumns : historyBatchColumns} FROM page b ${historyBatchJoins}
          ORDER BY b.created_at DESC,b.id DESC`,
         [definitionId, suiteId ?? null, revisionId ?? null, page.after, limit + 1],
       );

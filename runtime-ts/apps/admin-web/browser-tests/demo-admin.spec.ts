@@ -494,16 +494,21 @@ test("手机尺寸下示例后台不横向溢出", async ({ page }) => {
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });
 
-for (const [lang, tab, compareTwo, startCompare] of [
-  ["zh-CN", "评测", "对比两次", "开始对比"],
-  ["en", "Evaluations", "Compare two", "Compare"],
+for (const [lang, tab, compareTwo, startCompare, latestScore, verdict] of [
+  ["zh-CN", "评测", "对比两次", "开始对比", "通过 3/3", "持平"],
+  ["en", "Evaluations", "Compare two", "Compare", "Passed 3/3", "Same"],
 ] as const) {
   test(`手机尺寸下 Agent 评测记录与对比不超出屏幕（${lang}）`, async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(`${base}/${agent}?lang=${lang}`);
     await page.getByRole("tab", { name: tab }).click();
     const fits = () => page.evaluate(() => document.documentElement.scrollWidth);
-    await expect(page.locator(".ev-compare-section")).toBeVisible();
+    const compareRow = page.locator(".ev-compare-section tbody tr").first();
+    await expect(compareRow).toBeVisible();
+    // 线上最新是第 3 次连跑（3/3），与草稿（3/3）持平。
+    await expect(compareRow.locator("td").nth(1)).toContainText(latestScore);
+    await expect(compareRow.locator("td").nth(2)).toContainText(latestScore);
+    await expect(compareRow.locator(".ev-verdict")).toHaveText(verdict);
     expect(await fits()).toBeLessThanOrEqual(390);
     await page.locator(".ev-history-toggle").click();
     await page.getByRole("button", { name: compareTwo, exact: true }).click();

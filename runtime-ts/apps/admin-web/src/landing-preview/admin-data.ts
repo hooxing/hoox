@@ -321,6 +321,7 @@ const batches = versions.slice(0, 2).map((revision, index) => ({
   cancelledCases: 0,
   maxConcurrency: 4,
   canCancel: false,
+  caseSetDigest: "sample_report_checks_v2",
   metrics,
 }));
 const cases = [

@@ -19,9 +19,15 @@ export interface EvaluationView {
   readonly compare?: readonly [string, string] | undefined;
   readonly launch?: boolean | undefined;
   readonly highlight?: readonly string[] | undefined;
-  /** 进子页面前记录列表的筛选，返回时恢复。 */
+  /** 历史记录是否展开；进入详情或对比后通过 `list` 保留。 */
+  readonly historyOpen?: boolean | undefined;
+  /** 进子页面前记录列表的筛选与展开态，返回时恢复。 */
   readonly list?:
-    | { readonly suiteId?: string | undefined; readonly revisionId?: string | undefined }
+    | {
+        readonly suiteId?: string | undefined;
+        readonly revisionId?: string | undefined;
+        readonly historyOpen?: boolean | undefined;
+      }
     | undefined;
 }
 
@@ -46,11 +52,13 @@ export function readEvaluationView(search: URLSearchParams): EvaluationView {
     ...(base && other ? { compare: [base, other] as const } : {}),
     ...(search.get("launch") ? { launch: true } : {}),
     ...(highlight?.length ? { highlight } : {}),
-    ...(search.has("listSuite") || search.has("listVersion")
+    ...(search.get("history") ? { historyOpen: true } : {}),
+    ...(search.has("listSuite") || search.has("listVersion") || search.has("listHistory")
       ? {
           list: {
             suiteId: search.get("listSuite") ?? undefined,
             revisionId: search.get("listVersion") ?? undefined,
+            ...(search.get("listHistory") ? { historyOpen: true } : {}),
           },
         }
       : {}),
@@ -66,8 +74,10 @@ export function writeEvaluationView(view: EvaluationView): URLSearchParams {
   if (view.compare) search.set("compare", view.compare.join(","));
   if (view.launch) search.set("launch", "1");
   if (view.highlight?.length) search.set("highlight", view.highlight.join(","));
+  if (view.historyOpen) search.set("history", "1");
   if (view.list?.suiteId) search.set("listSuite", view.list.suiteId);
   if (view.list?.revisionId) search.set("listVersion", view.list.revisionId);
+  if (view.list?.historyOpen) search.set("listHistory", "1");
   return search;
 }
 
@@ -81,6 +91,7 @@ export function AgentEvaluationTab({
   agentName,
   revisions,
   onlineRevisionId,
+  draftRevisionId,
   viewingRevisionId,
   view,
   onView: navigateView,
@@ -96,6 +107,7 @@ export function AgentEvaluationTab({
   readonly agentName: string;
   readonly revisions: readonly AgentRevisionSummaryItem[];
   readonly onlineRevisionId: string | undefined;
+  readonly draftRevisionId: string | undefined;
   /** 发起评测时默认选它。 */
   readonly viewingRevisionId: string | undefined;
   readonly view: EvaluationView;
@@ -110,6 +122,7 @@ export function AgentEvaluationTab({
   const filters = {
     ...(view.suiteId ? { suiteId: view.suiteId } : {}),
     ...(view.revisionId ? { revisionId: view.revisionId } : {}),
+    ...(view.historyOpen ? { historyOpen: true } : {}),
   };
   const onView = (next: EvaluationView, options?: { readonly replace?: boolean }) =>
     navigateView(
@@ -196,10 +209,24 @@ export function AgentEvaluationTab({
       definitionId={definitionId}
       revisions={revisions}
       onlineRevisionId={onlineRevisionId}
+      draftRevisionId={draftRevisionId}
       suiteId={view.suiteId}
       revisionId={view.revisionId}
+      historyOpen={view.historyOpen === true}
       highlight={view.highlight ?? []}
-      onFilter={(filter) => onView(filter, { replace: true })}
+      onFilter={(filter) =>
+        onView({ ...filter, ...(view.historyOpen ? { historyOpen: true } : {}) }, { replace: true })
+      }
+      onHistoryOpenChange={(open) =>
+        onView(
+          {
+            ...(view.suiteId ? { suiteId: view.suiteId } : {}),
+            ...(view.revisionId ? { revisionId: view.revisionId } : {}),
+            ...(open ? { historyOpen: true } : {}),
+          },
+          { replace: true },
+        )
+      }
       onOpen={(batch) => onView({ ...filters, suiteId: batch.suiteId, run: batch.batchId })}
       onCompare={(base, other) =>
         onView({ suiteId: base.suiteId, compare: [base.batchId, other.batchId] })

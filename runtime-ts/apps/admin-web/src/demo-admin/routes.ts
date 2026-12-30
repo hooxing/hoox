@@ -1,19 +1,20 @@
-import { sampleHttpTools } from "./sample/http-tools.js";
 import { modelApi, providers } from "../landing-preview/admin-data.js";
 import { agentList, revision, revisionHistory } from "./sample/agents.js";
 import {
+  agentBatches,
   batches,
   cases,
   detailBatchId,
-  agentBatches,
   evaluationApi,
   listSummary,
   matrixFor,
   reviewerModels,
+  sampleCaseSetDigest,
   suite,
   suiteAgents,
   suiteId,
 } from "./sample/evaluations.js";
+import { sampleHttpTools } from "./sample/http-tools.js";
 import { sourceId } from "./sample/ids.js";
 import * as platform from "./sample/platform.js";
 import * as runs from "./sample/runs.js";
@@ -80,20 +81,44 @@ export const routes: readonly Route[] = [
 
   get("/evaluations/batches", (request) => {
     // 查询参数里的标识是对外标识，路径参数之外需要自己换回。
+    const definition = sourceId(request.query.get("definitionId") ?? "");
     const suite = sourceId(request.query.get("suiteId") ?? "");
     const revision = sourceId(request.query.get("revisionId") ?? "");
-    return {
-      items: agentBatches.filter(
+    const latestPerSuite = request.query.get("latestPerSuite") === "true";
+    const filtered = agentBatches
+      .filter(
         (batch) =>
+          (!definition || batch.target.definitionId === definition) &&
           (!suite || batch.suiteId === suite) &&
           (!revision || batch.target.revisionId === revision),
-      ),
+      )
+      .sort(
+        (left, right) =>
+          right.createdAt.localeCompare(left.createdAt) ||
+          right.batchId.localeCompare(left.batchId),
+      );
+    if (!latestPerSuite) return { items: filtered };
+    const seen = new Set<string>();
+    return {
+      items: filtered
+        .filter((batch) => {
+          if (seen.has(batch.suiteId)) return false;
+          seen.add(batch.suiteId);
+          return true;
+        })
+        .map((batch) => ({ ...batch, caseSetDigest: sampleCaseSetDigest })),
     };
   }),
   get(`/evaluation-suites/${segment}/agents`, (_, id) => ({
     items: id === suiteId ? suiteAgents : [],
   })),
-  get("/evaluation-suites", () => ({ canCreate: true, items: [listSummary] })),
+  get("/evaluation-suites", (request) => {
+    const definition = sourceId(request.query.get("definitionId") ?? "");
+    return {
+      canCreate: true,
+      items: !definition || listSummary.usedDefinitionIds.includes(definition) ? [listSummary] : [],
+    };
+  }),
   get(`/evaluation-suites/${segment}`, (_, id) => (id === suiteId ? suite : undefined)),
   get(`/evaluation-suites/${segment}/cases`, () => ({
     contentAccess: true,

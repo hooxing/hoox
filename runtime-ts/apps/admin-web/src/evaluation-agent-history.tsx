@@ -1,14 +1,12 @@
 import {
-  FileDoneOutlined,
-  FileTextOutlined,
-  LoadingOutlined,
+  CaretDownOutlined,
+  CaretRightOutlined,
   RedoOutlined,
   RightOutlined,
-  StopOutlined,
 } from "@ant-design/icons";
-import type { EvaluationRedesignResponse } from "@hoox/protocol";
+import type { EvaluationRedesignResponse, EvaluationSuiteSummary } from "@hoox/protocol";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Alert, Button, Checkbox, Spin } from "antd";
+import { Alert, Button, message, Spin } from "antd";
 import { useState } from "react";
 import { displayError } from "./admin-error-message.js";
 import {
@@ -17,81 +15,178 @@ import {
   VersionBadge,
   versionKindFor,
 } from "./agent-ui.js";
+import { isWriteDiscarded } from "./api.js";
 import type { EvaluationRedesignApiContract } from "./evaluation-redesign-api.js";
 import {
   batchStatusLabels,
   evaluationRedesignKey,
   isBatchActive,
+  requireLaunchableEvaluationSuite,
+  useEvaluationOperationGuard,
   useEvaluationSessionIdentity,
 } from "./evaluation-redesign-session.js";
 import type { AgentRevisionSummaryItem } from "./evaluation-revision-labels.js";
-import {
-  baselineFirst,
-  RevokedNotice,
-  Score,
-  ScoreBar,
-  useEvaluationView,
-  useRevokeOnDenied,
-} from "./evaluation-view-shared.js";
-import { useAdminCopy } from "./i18n/copy.js";
+import { baselineFirst, RevokedNotice, ScoreBar } from "./evaluation-view-shared.js";
+import { type AdminTranslate, useAdminCopy } from "./i18n/copy.js";
 
 export type HistoryBatch = EvaluationRedesignResponse<"listAgentBatches">["data"]["items"][number];
+
+const HISTORY_PREVIEW_COUNT = 4;
+
+export type ComparisonVerdict =
+  | "better"
+  | "worse"
+  | "same"
+  | "running"
+  | "queued"
+  | "incomplete"
+  | "incomparable"
+  | "none";
+
+/**
+ * 仅在两边都已跑完、无无法判定题且两侧均带相同的题目集合摘要时给出「变好／变差／持平」；
+ * 进行中、取消或含无法判定题展示对应状态，其余（未测、改题、缺摘要或抽跑不同子集）统一返回 `none`（界面写「—」）。
+ */
+export function computeComparisonVerdict(
+  online: HistoryBatch | undefined,
+  draft: HistoryBatch | undefined,
+): ComparisonVerdict {
+  if (!online || !draft) return "none";
+  if (draft.status === "running" || online.status === "running") return "running";
+  if (draft.status === "queued" || online.status === "queued") return "queued";
+  if (draft.status === "cancelled" || online.status === "cancelled") return "incomplete";
+  if (online.status !== "completed" || draft.status !== "completed") return "none";
+  if (online.unknownCases > 0 || draft.unknownCases > 0) return "incomparable";
+  if (
+    online.totalCases === 0 ||
+    draft.totalCases === 0 ||
+    online.suiteVersion !== draft.suiteVersion ||
+    online.totalCases !== draft.totalCases ||
+    online.passedCases + online.failedCases !== online.totalCases ||
+    draft.passedCases + draft.failedCases !== draft.totalCases ||
+    !online.caseSetDigest ||
+    !draft.caseSetDigest ||
+    online.caseSetDigest !== draft.caseSetDigest
+  ) {
+    return "none";
+  }
+  if (draft.passedCases > online.passedCases) return "better";
+  if (draft.passedCases < online.passedCases) return "worse";
+  return "same";
+}
 
 export interface AgentEvaluationHistoryProps {
   readonly api: EvaluationRedesignApiContract;
   readonly definitionId: string;
   readonly revisions: readonly AgentRevisionSummaryItem[];
   readonly onlineRevisionId: string | undefined;
+  readonly draftRevisionId: string | undefined;
   readonly suiteId: string | undefined;
   readonly revisionId: string | undefined;
+  readonly historyOpen: boolean;
   readonly highlight: readonly string[];
   readonly onFilter: (filter: { suiteId?: string; revisionId?: string }) => void;
+  readonly onHistoryOpenChange: (open: boolean) => void;
   readonly onOpen: (batch: HistoryBatch) => void;
   readonly onCompare: (base: HistoryBatch, other: HistoryBatch) => void;
   readonly onLaunch: () => void;
 }
 
 export function AgentEvaluationHistory(props: AgentEvaluationHistoryProps) {
-  const { session } = useEvaluationSessionIdentity(props.api);
+  const { session, sessionToken } = useEvaluationSessionIdentity(props.api);
   // 换了登录会话就整页重建，不沿用上一会话读到的内容和失权结论。
-  return <SessionAgentEvaluationHistory key={session} {...props} />;
+  return (
+    <SessionAgentEvaluationHistory
+      key={session}
+      session={session}
+      sessionToken={sessionToken}
+      {...props}
+    />
+  );
 }
 
 function SessionAgentEvaluationHistory({
+  session,
+  sessionToken,
   api,
   definitionId,
   revisions,
   onlineRevisionId,
+  draftRevisionId,
   suiteId,
   revisionId,
+  historyOpen,
   highlight,
   onFilter,
+  onHistoryOpenChange,
   onOpen,
   onCompare,
   onLaunch,
-}: AgentEvaluationHistoryProps) {
+}: AgentEvaluationHistoryProps & {
+  readonly session: string;
+  readonly sessionToken: string | undefined;
+}) {
   const { t } = useAdminCopy();
-  const view = useEvaluationView(api);
+  const guard = useEvaluationOperationGuard(session, sessionToken);
   const queryClient = useQueryClient();
+
+  const hasFilter = Boolean(suiteId || revisionId || highlight.length > 0);
+  const [collapsedWithFilter, setCollapsedWithFilter] = useState(false);
+  const [historyExpanded, setHistoryExpanded] = useState(false);
+  const [compareMode, setCompareMode] = useState(false);
   const [picked, setPicked] = useState<readonly HistoryBatch[]>([]);
 
-  const historyKey = evaluationRedesignKey(
-    view.session,
-    "history",
-    definitionId,
-    suiteId,
-    revisionId,
-  );
-  const history = useInfiniteQuery({
-    enabled: !view.revoked,
-    queryKey: historyKey,
-    queryFn: ({ pageParam }) =>
-      api.listAgentBatches({
+  const onlineRevision = onlineRevisionId
+    ? revisions.find((item) => item.id === onlineRevisionId)
+    : undefined;
+  const draftRevision = draftRevisionId
+    ? revisions.find((item) => item.id === draftRevisionId)
+    : undefined;
+
+  const useLatestQuery = (
+    slot: "online" | "draft",
+    targetRevision: AgentRevisionSummaryItem | undefined,
+  ) =>
+    useQuery({
+      enabled: !guard.revoked && targetRevision !== undefined,
+      queryKey: evaluationRedesignKey(
+        session,
+        "latest-per-suite",
         definitionId,
-        ...(suiteId ? { suiteId } : {}),
-        ...(revisionId ? { revisionId } : {}),
-        ...(pageParam ? { cursor: pageParam } : {}),
-      }),
+        slot,
+        targetRevision?.id,
+      ),
+      queryFn: () =>
+        guard.run(() =>
+          api.listAgentBatches({
+            definitionId,
+            ...(targetRevision ? { revisionId: targetRevision.id } : {}),
+            latestPerSuite: true,
+            limit: 100,
+          }),
+        ),
+      staleTime: 0,
+      gcTime: 0,
+      retry: false,
+      refetchInterval: (query) =>
+        query.state.data?.items.some((item) => isBatchActive(item.status)) ? 2_000 : false,
+    });
+
+  const onlineLatest = useLatestQuery("online", onlineRevision);
+  const draftLatest = useLatestQuery("draft", draftRevision);
+
+  const history = useInfiniteQuery({
+    enabled: !guard.revoked,
+    queryKey: evaluationRedesignKey(session, "history", definitionId, suiteId, revisionId),
+    queryFn: ({ pageParam }) =>
+      guard.run(() =>
+        api.listAgentBatches({
+          definitionId,
+          ...(suiteId ? { suiteId } : {}),
+          ...(revisionId ? { revisionId } : {}),
+          ...(pageParam ? { cursor: pageParam } : {}),
+        }),
+      ),
     initialPageParam: "",
     getNextPageParam: (page) => page.nextCursor,
     staleTime: 0,
@@ -102,217 +197,750 @@ function SessionAgentEvaluationHistory({
         ? 2_000
         : false,
   });
-  const suites = useQuery({
-    enabled: !view.revoked,
-    queryKey: evaluationRedesignKey(view.session, "suite-options"),
-    queryFn: () => api.listSuites({ limit: 100 }),
+
+  const relatedSuitesKey = evaluationRedesignKey(session, "agent-suites", definitionId);
+  const relatedSuites = useQuery({
+    enabled: !guard.revoked,
+    queryKey: relatedSuitesKey,
+    queryFn: () =>
+      guard.run(() => api.listSuites({ definitionId, includeArchived: true, limit: 100 })),
+    staleTime: 0,
     gcTime: 0,
     retry: false,
   });
-  const cancel = useMutation({
-    mutationKey: evaluationRedesignKey(view.session, "cancel-batch"),
-    mutationFn: (batch: HistoryBatch) => api.cancelBatch(batch.suiteId, batch.batchId),
-    onSettled: () => queryClient.invalidateQueries({ queryKey: historyKey }),
-  });
-  useRevokeOnDenied(view.revoke, history.error, suites.error, cancel.error);
-  if (view.revoked) return <RevokedNotice />;
 
-  const items = history.data?.pages.flatMap((page) => page.items) ?? [];
-  const groups = new Map<string, HistoryBatch[]>();
-  for (const item of [...items].sort((left, right) => right.revision - left.revision)) {
-    const group = groups.get(item.target.revisionId);
-    if (group) group.push(item);
-    else groups.set(item.target.revisionId, [item]);
-  }
-  for (const group of groups.values()) {
-    group.sort((left, right) => right.createdAt.localeCompare(left.createdAt));
-  }
-  const sameSuite = picked.length === 2 && picked[0]?.suiteId === picked[1]?.suiteId;
-  const toggle = (batch: HistoryBatch, on: boolean) =>
-    setPicked((current) =>
-      on
-        ? [...current.filter((item) => item.batchId !== batch.batchId), batch].slice(-2)
-        : current.filter((item) => item.batchId !== batch.batchId),
+  const refreshAll = () =>
+    Promise.allSettled([
+      queryClient.invalidateQueries({
+        queryKey: evaluationRedesignKey(session, "latest-per-suite", definitionId),
+      }),
+      queryClient.invalidateQueries({
+        queryKey: evaluationRedesignKey(session, "history", definitionId),
+      }),
+      queryClient.invalidateQueries({ queryKey: relatedSuitesKey }),
+    ]);
+
+  const cancel = useMutation({
+    mutationKey: evaluationRedesignKey(session, "cancel-batch"),
+    mutationFn: (batch: HistoryBatch) =>
+      guard.run(() => api.cancelBatch(batch.suiteId, batch.batchId)),
+    onSettled: refreshAll,
+  });
+
+  const quickLaunch = useMutation({
+    mutationKey: evaluationRedesignKey(session, "quick-launch"),
+    mutationFn: async ({
+      suiteId: targetSuiteId,
+      targetRevisionId,
+    }: {
+      readonly suiteId: string;
+      readonly targetRevisionId: string;
+    }) => {
+      const detail = await guard.readContent(() => api.getSuite(targetSuiteId));
+      requireLaunchableEvaluationSuite(detail, t);
+      return guard.run(() =>
+        api.launchBatches(targetSuiteId, {
+          expectedContentVersion: detail.contentVersion,
+          targets: [{ definitionId, revisionId: targetRevisionId }],
+          maxConcurrency: 4,
+        }),
+      );
+    },
+    onSuccess: refreshAll,
+  });
+
+  if (guard.revoked) return <RevokedNotice />;
+
+  const onlineBySuite = new Map(
+    (onlineLatest.data?.items ?? []).map((item) => [item.suiteId, item]),
+  );
+  const draftBySuite = new Map((draftLatest.data?.items ?? []).map((item) => [item.suiteId, item]));
+  const suitesById = new Map<string, EvaluationSuiteSummary>(
+    (relatedSuites.data?.items ?? []).map((suite) => [suite.suiteId, suite]),
+  );
+  const historyItems = history.data?.pages.flatMap((page) => page.items) ?? [];
+
+  const comparisonRows = [
+    ...new Set<string>([...draftBySuite.keys(), ...onlineBySuite.keys(), ...suitesById.keys()]),
+  ]
+    .flatMap((id) => {
+      const online = onlineBySuite.get(id);
+      const draft = draftBySuite.get(id);
+      const summary = suitesById.get(id);
+      const batch = draft ?? online;
+      const suiteName = summary?.name ?? batch?.suiteName;
+      const caseCount = summary?.caseCount ?? batch?.totalCases;
+      if (suiteName === undefined || caseCount === undefined) return [];
+      const active =
+        (draft !== undefined && isBatchActive(draft.status)) ||
+        (online !== undefined && isBatchActive(online.status));
+      const latestTime = [draft?.createdAt, online?.createdAt]
+        .filter((value): value is string => value !== undefined)
+        .sort()
+        .at(-1);
+      return [
+        {
+          suiteId: id,
+          suiteName,
+          caseCount,
+          archived: summary?.status === "archived",
+          online,
+          draft,
+          active,
+          sortKey: latestTime ?? summary?.updatedAt ?? "",
+        },
+      ];
+    })
+    .sort((left, right) =>
+      left.active !== right.active
+        ? left.active
+          ? -1
+          : 1
+        : right.sortKey.localeCompare(left.sortKey) ||
+          left.suiteName.localeCompare(right.suiteName),
     );
+
+  const initialPending =
+    history.isPending ||
+    (onlineRevision !== undefined && onlineLatest.isPending) ||
+    (draftRevision !== undefined && draftLatest.isPending);
+  if (initialPending) {
+    return (
+      <div className="ev-page">
+        <Spin aria-label={t("loading")} />
+      </div>
+    );
+  }
+
+  const hasBoth = onlineRevision !== undefined && draftRevision !== undefined;
+  const quickLaunchRevision = draftRevision ?? onlineRevision;
+  const onlineFailed = onlineRevision !== undefined && onlineLatest.isError;
+  const draftFailed = draftRevision !== undefined && draftLatest.isError;
+  const topError = [history.error, relatedSuites.error, cancel.error, quickLaunch.error].find(
+    (err) => err !== null && err !== undefined && !isWriteDiscarded(err),
+  );
+  // 若整个对比表没有行且某列失败，把列错误升到顶部提示；已有行时该列就地展示「读取失败」与重试。
+  const displayFailure =
+    topError ??
+    (comparisonRows.length === 0 ? (onlineLatest.error ?? draftLatest.error) : undefined);
+
+  if (
+    !displayFailure &&
+    !onlineFailed &&
+    !draftFailed &&
+    !suiteId &&
+    !revisionId &&
+    comparisonRows.length === 0 &&
+    historyItems.length === 0
+  ) {
+    return (
+      <div className="ev-page">
+        <section className="ev-card ev-empty-card">
+          <p>{draftRevision ? t("evrEmptyDraft") : t("evrEmptyLive")}</p>
+          <Button type="primary" onClick={onLaunch}>
+            {t("evrLaunch")}
+          </Button>
+        </section>
+      </div>
+    );
+  }
+
+  const isHistoryOpen = historyOpen || (hasFilter && !collapsedWithFilter);
+  const shownHistory = historyExpanded
+    ? historyItems
+    : historyItems.slice(0, HISTORY_PREVIEW_COUNT);
+  const historyCountLabel = history.hasNextPage
+    ? `${historyItems.length}+`
+    : String(historyItems.length);
+  const sameSuite = picked.length === 2 && picked[0]?.suiteId === picked[1]?.suiteId;
+  const togglePick = (batch: HistoryBatch) => {
+    setPicked((current) => {
+      if (current.some((item) => item.batchId === batch.batchId)) {
+        return current.filter((item) => item.batchId !== batch.batchId);
+      }
+      if (current.length >= 2) {
+        void message.info(t("evrPickTwo"));
+        return current;
+      }
+      return [...current, batch];
+    });
+  };
+
+  const suiteFilterOptions = [
+    { value: "", label: t("evrAllSuites") },
+    ...new Map([
+      ...comparisonRows.map((row) => [row.suiteId, row.suiteName] as const),
+      ...historyItems.map((item) => [item.suiteId, item.suiteName] as const),
+    ]),
+  ].map((entry) => (Array.isArray(entry) ? { value: entry[0], label: entry[1] } : entry));
+
+  const versionFilterOptions = [
+    { value: "", label: t("evrAllVersions") },
+    ...revisions.map((revision) => {
+      const base = t("versionN", revision.revision);
+      const kind = versionKindFor(revision, onlineRevisionId);
+      const suffix =
+        kind === "live"
+          ? t("verLiveSuffix")
+          : kind === "draft"
+            ? t("verDraftSuffix")
+            : kind === "revoked"
+              ? t("verRevokedSuffix")
+              : "";
+      return {
+        value: revision.id,
+        label: suffix ? t("evrVersionOptionWithStatus", base, suffix) : base,
+      };
+    }),
+  ];
+
+  const headTitle = hasBoth
+    ? t("evrLiveVsDraft")
+    : onlineRevision
+      ? t("evrLiveResults")
+      : t("evrDraftResults");
+  const headHint = hasBoth ? undefined : onlineRevision ? t("evrNoDraftHint") : t("evrNoLiveHint");
 
   return (
     <div className="ev-page">
-      <div className="ev-toolbar">
-        <AdminDropdownSelect
-          fullWidth={false}
-          ariaLabel={t("evrSuiteFilter")}
-          value={suiteId ?? ""}
-          options={[
-            { value: "", label: t("evrAllSuites") },
-            ...(suites.data?.items ?? []).map((suite) => ({
-              value: suite.suiteId,
-              label: suite.name,
-            })),
-          ]}
-          onChange={(value) =>
-            onFilter({
-              ...(value ? { suiteId: value } : {}),
-              ...(revisionId ? { revisionId } : {}),
-            })
-          }
-        />
-        <AdminDropdownSelect
-          fullWidth={false}
-          ariaLabel={t("evrVersionFilter")}
-          value={revisionId ?? ""}
-          options={[
-            { value: "", label: t("evrAllVersions") },
-            ...revisions.map((revision) => ({
-              value: revision.id,
-              label: t("versionN", revision.revision),
-            })),
-          ]}
-          onChange={(value) =>
-            onFilter({ ...(suiteId ? { suiteId } : {}), ...(value ? { revisionId: value } : {}) })
-          }
-        />
-        <span className="ev-spacer" />
-        {picked.length === 2 && !sameSuite && (
-          <span className="ev-muted" role="status">
-            {t("evrCompareSameSuite")}
-          </span>
-        )}
-        <Button
-          disabled={!sameSuite}
-          title={t("evrPickTwo")}
-          onClick={() => {
-            const [first, second] = [...picked].sort(baselineFirst);
-            if (first && second) onCompare(first, second);
-          }}
-        >
-          {t("evrCompare")}
-        </Button>
-        <Button type="primary" onClick={onLaunch}>
-          {t("evrLaunch")}
-        </Button>
-      </div>
-
-      {(history.isError || cancel.isError) && (
+      {displayFailure && (
         <Alert
           type="error"
           showIcon
-          title={displayError(history.error ?? cancel.error, t)}
-          action={<Button onClick={() => void history.refetch()}>{t("retry")}</Button>}
+          title={displayError(displayFailure, t)}
+          action={
+            displayFailure === history.error ||
+            displayFailure === relatedSuites.error ||
+            displayFailure === onlineLatest.error ||
+            displayFailure === draftLatest.error ? (
+              <Button onClick={() => void refreshAll()}>{t("retry")}</Button>
+            ) : undefined
+          }
         />
       )}
-      {history.isPending && <Spin aria-label={t("loading")} />}
-      {history.isSuccess && items.length === 0 && <p className="ev-empty">{t("evrNoHistory")}</p>}
 
-      {[...groups].map(([id, batches]) => {
-        const revision = revisions.find((item) => item.id === id);
-        const first = batches[0] as HistoryBatch;
-        return (
-          <section className="ev-card" key={id} aria-label={t("versionN", first.revision)}>
-            <header className="ev-group-head">
-              <VersionBadge
-                revision={first.revision}
-                kind={versionKindFor({ id, status: first.target.revisionStatus }, onlineRevisionId)}
-              />
-              <span className="ev-group-notes" title={revision?.versionNotes}>
-                {revision?.versionNotes && <FileTextOutlined aria-hidden="true" />}{" "}
-                {revision?.versionNotes}
-              </span>
-              <span className="ev-pill">{t("evrTimes", batches.length)}</span>
-            </header>
-            {batches.map((batch) => (
-              <HistoryRow
-                key={batch.batchId}
-                batch={batch}
-                picked={picked.some((item) => item.batchId === batch.batchId)}
-                highlighted={highlight.includes(batch.batchId)}
-                onPick={(on) => toggle(batch, on)}
-                onOpen={() => onOpen(batch)}
-                onCancel={() => cancel.mutate(batch)}
-                cancelling={cancel.isPending}
-              />
-            ))}
-          </section>
-        );
-      })}
-      {history.hasNextPage && (
-        <Button loading={history.isFetchingNextPage} onClick={() => void history.fetchNextPage()}>
-          {t("loadMore")}
-        </Button>
+      {quickLaunchRevision && comparisonRows.length > 0 && (
+        <section className="ev-card ev-compare-section" aria-label={headTitle}>
+          <header className="ev-card-head">
+            <div className="ev-card-head-title">
+              <h2>{headTitle}</h2>
+              {headHint && <span className="ev-card-head-hint">{headHint}</span>}
+            </div>
+            <Button size="small" onClick={onLaunch}>
+              {t("evrLaunch")}
+            </Button>
+          </header>
+          <table className="ev-compare-table">
+            <thead>
+              <tr>
+                <th className={hasBoth ? "ev-col-suite" : "ev-col-suite-wide"}>
+                  {t("evrColSuite")}
+                </th>
+                {onlineRevision && (
+                  <th className={hasBoth ? "ev-col-online" : "ev-col-single"}>
+                    {t("evrColLiveVer", t("versionN", onlineRevision.revision))}
+                  </th>
+                )}
+                {draftRevision && (
+                  <th className={hasBoth ? "ev-col-draft" : "ev-col-single"}>
+                    {t("evrColDraftVer", t("versionN", draftRevision.revision))}
+                  </th>
+                )}
+                {hasBoth && <th className="ev-col-verdict">{t("evrChange")}</th>}
+                <th className="ev-col-action">{t("evrColAction")}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {comparisonRows.map((row) => {
+                const targetBatch = draftRevision ? row.draft : row.online;
+                const targetFailed = draftRevision ? draftFailed : onlineFailed;
+                const launchingThis =
+                  quickLaunch.isPending && quickLaunch.variables?.suiteId === row.suiteId;
+                const cancellingThis =
+                  cancel.isPending && cancel.variables?.batchId === targetBatch?.batchId;
+                return (
+                  <tr key={row.suiteId}>
+                    <td>
+                      <span className="ev-suite-name" title={row.suiteName}>
+                        {row.suiteName}
+                      </span>
+                      <span className="ev-suite-meta">{t("evrCaseCount", row.caseCount)}</span>
+                    </td>
+                    {onlineRevision && (
+                      <td>
+                        <ResultCell
+                          batch={row.online}
+                          failed={onlineFailed}
+                          onRetry={() => void onlineLatest.refetch()}
+                          suiteName={row.suiteName}
+                          onOpen={onOpen}
+                        />
+                      </td>
+                    )}
+                    {draftRevision && (
+                      <td>
+                        <ResultCell
+                          batch={row.draft}
+                          failed={draftFailed}
+                          onRetry={() => void draftLatest.refetch()}
+                          suiteName={row.suiteName}
+                          onOpen={onOpen}
+                        />
+                      </td>
+                    )}
+                    {hasBoth && (
+                      <td>
+                        <VerdictTag
+                          verdict={
+                            onlineFailed || draftFailed
+                              ? "none"
+                              : computeComparisonVerdict(row.online, row.draft)
+                          }
+                        />
+                      </td>
+                    )}
+                    <td className="ev-col-action">
+                      {targetFailed ? null : targetBatch && isBatchActive(targetBatch.status) ? (
+                        targetBatch.canCancel ? (
+                          <Button
+                            size="small"
+                            type="text"
+                            aria-label={t("evrCancelRun", row.suiteName)}
+                            loading={cancellingThis}
+                            disabled={cancel.isPending && !cancellingThis}
+                            onClick={() => cancel.mutate(targetBatch)}
+                          >
+                            {t("cancel")}
+                          </Button>
+                        ) : null
+                      ) : !row.archived ? (
+                        <Button
+                          size="small"
+                          aria-label={
+                            targetBatch
+                              ? t("evrRerunSuite", row.suiteName)
+                              : t("evrRunSuite", row.suiteName)
+                          }
+                          loading={launchingThis}
+                          disabled={quickLaunch.isPending && !launchingThis}
+                          onClick={() =>
+                            quickLaunch.mutate({
+                              suiteId: row.suiteId,
+                              targetRevisionId: quickLaunchRevision.id,
+                            })
+                          }
+                        >
+                          {targetBatch ? t("evrRerun") : t("evrRunOnce")}
+                        </Button>
+                      ) : null}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </section>
       )}
+
+      <section className="ev-card ev-history-card" aria-label={t("evrHistoryTitle")}>
+        <div className={`ev-history-head${isHistoryOpen ? " is-open" : ""}`}>
+          <button
+            type="button"
+            className="ev-history-toggle"
+            aria-expanded={isHistoryOpen}
+            onClick={() => {
+              const next = !isHistoryOpen;
+              setCollapsedWithFilter(hasFilter && !next);
+              onHistoryOpenChange(next);
+              if (!next) {
+                setCompareMode(false);
+                setPicked([]);
+              }
+            }}
+          >
+            <span className="ev-history-caret" aria-hidden="true">
+              {isHistoryOpen ? <CaretDownOutlined /> : <CaretRightOutlined />}
+            </span>
+            <span>{t("evrHistoryTitle")}</span>
+            <span className="ev-count-pill">{historyCountLabel}</span>
+          </button>
+
+          {isHistoryOpen && (
+            <div className="ev-history-controls">
+              {compareMode ? (
+                <>
+                  <span className="ev-muted tnum">{t("evrPickedCount", picked.length)}</span>
+                  {picked.length === 2 && !sameSuite && (
+                    <span className="ev-compare-hint" role="status">
+                      {t("evrCompareSameSuite")}
+                    </span>
+                  )}
+                  <Button
+                    size="small"
+                    type="primary"
+                    disabled={!sameSuite}
+                    onClick={() => {
+                      const [first, second] = [...picked].sort(baselineFirst);
+                      if (first && second) onCompare(first, second);
+                    }}
+                  >
+                    {t("evrStartCompare")}
+                  </Button>
+                  <Button
+                    size="small"
+                    onClick={() => {
+                      setCompareMode(false);
+                      setPicked([]);
+                    }}
+                  >
+                    {t("cancel")}
+                  </Button>
+                </>
+              ) : (
+                <>
+                  <AdminDropdownSelect
+                    fullWidth={false}
+                    className="ev-filter-select"
+                    ariaLabel={t("evrSuiteFilter")}
+                    value={suiteId ?? ""}
+                    options={suiteFilterOptions}
+                    onChange={(value) => {
+                      setCollapsedWithFilter(false);
+                      onFilter({
+                        ...(value ? { suiteId: value } : {}),
+                        ...(revisionId ? { revisionId } : {}),
+                      });
+                    }}
+                  />
+                  <AdminDropdownSelect
+                    fullWidth={false}
+                    className="ev-filter-select"
+                    ariaLabel={t("evrVersionFilter")}
+                    value={revisionId ?? ""}
+                    options={versionFilterOptions}
+                    onChange={(value) => {
+                      setCollapsedWithFilter(false);
+                      onFilter({
+                        ...(suiteId ? { suiteId } : {}),
+                        ...(value ? { revisionId: value } : {}),
+                      });
+                    }}
+                  />
+                  <Button
+                    size="small"
+                    disabled={historyItems.length < 2}
+                    onClick={() => {
+                      setCompareMode(true);
+                      setPicked([]);
+                    }}
+                  >
+                    {t("evrCompareTwo")}
+                  </Button>
+                </>
+              )}
+            </div>
+          )}
+        </div>
+
+        {isHistoryOpen &&
+          (historyItems.length === 0 ? (
+            <p className="ev-empty">{t("evrNoMatchingHistory")}</p>
+          ) : (
+            <>
+              <table className="ev-compare-table ev-history-table">
+                <thead>
+                  <tr>
+                    {compareMode && <th className="ev-col-check" />}
+                    <th>{t("evrColSuite")}</th>
+                    <th className="ev-col-version">{t("evrVersion")}</th>
+                    <th className="ev-col-result">{t("evrResult")}</th>
+                    <th className="ev-col-time">{t("evrTime")}</th>
+                    <th className="ev-col-chevron" />
+                  </tr>
+                </thead>
+                <tbody>
+                  {shownHistory.map((batch) => {
+                    const checked = picked.some((item) => item.batchId === batch.batchId);
+                    const highlighted = highlight.includes(batch.batchId);
+                    const cancellingThis =
+                      cancel.isPending && cancel.variables?.batchId === batch.batchId;
+                    const sampleIndex = batch.samples?.findIndex(
+                      (item) => item.batchId === batch.batchId,
+                    );
+                    return (
+                      <tr
+                        key={batch.batchId}
+                        className={`ev-history-row${checked ? " is-selected" : ""}${highlighted ? " is-highlighted" : ""}`}
+                        onClick={() => (compareMode ? togglePick(batch) : onOpen(batch))}
+                      >
+                        {compareMode && (
+                          <td className="ev-col-check">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              aria-label={t("evrPick", batch.suiteName)}
+                              onClick={(event) => event.stopPropagation()}
+                              onChange={() => togglePick(batch)}
+                            />
+                          </td>
+                        )}
+                        <td>
+                          <div className="ev-history-suite-cell">
+                            {compareMode ? (
+                              <span className="ev-history-suite-name" title={batch.suiteName}>
+                                {batch.suiteName}
+                              </span>
+                            ) : (
+                              <button
+                                type="button"
+                                className="ev-history-open-btn"
+                                title={batch.suiteName}
+                                aria-label={t("evrOpenRun", batch.suiteName)}
+                                onClick={(event) => {
+                                  event.stopPropagation();
+                                  onOpen(batch);
+                                }}
+                              >
+                                {batch.suiteName}
+                              </button>
+                            )}
+                            {batch.samples && sampleIndex !== undefined && sampleIndex >= 0 && (
+                              <span className="ev-pill" title={t("evrRepeat")}>
+                                <RedoOutlined aria-hidden="true" /> {sampleIndex + 1}/
+                                {batch.samples.length}
+                              </span>
+                            )}
+                          </div>
+                        </td>
+                        <td className="ev-col-version">
+                          <VersionBadge
+                            revision={batch.revision}
+                            kind={versionKindFor(
+                              {
+                                id: batch.target.revisionId,
+                                status: batch.target.revisionStatus,
+                              },
+                              onlineRevisionId,
+                            )}
+                          />
+                        </td>
+                        <td className="ev-col-result">
+                          <div className="ev-history-result-wrap">
+                            <BatchResultSummary batch={batch} t={t} inline />
+                            {!compareMode && batch.canCancel && (
+                              <Button
+                                size="small"
+                                type="text"
+                                className="ev-history-cancel"
+                                aria-label={t("evrCancelRun", batch.suiteName)}
+                                loading={cancellingThis}
+                                disabled={cancel.isPending && !cancellingThis}
+                                onClick={(event) => {
+                                  event.stopPropagation();
+                                  cancel.mutate(batch);
+                                }}
+                              >
+                                {t("cancel")}
+                              </Button>
+                            )}
+                          </div>
+                        </td>
+                        <td className="ev-col-time">
+                          <time dateTime={batch.createdAt}>
+                            {formatRelativeAgentTime(batch.createdAt, t)}
+                          </time>
+                        </td>
+                        <td className="ev-col-chevron" aria-hidden="true">
+                          <RightOutlined />
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+
+              {(historyItems.length > HISTORY_PREVIEW_COUNT || history.hasNextPage) && (
+                <div className="ev-history-foot">
+                  {!historyExpanded ? (
+                    <Button size="small" type="text" onClick={() => setHistoryExpanded(true)}>
+                      {history.hasNextPage
+                        ? t("evrShowMoreHistory")
+                        : t("evrShowAllHistory", historyItems.length)}
+                    </Button>
+                  ) : (
+                    <>
+                      {history.hasNextPage && (
+                        <Button
+                          size="small"
+                          loading={history.isFetchingNextPage}
+                          onClick={() => void history.fetchNextPage()}
+                        >
+                          {t("loadMore")}
+                        </Button>
+                      )}
+                      {historyItems.length > HISTORY_PREVIEW_COUNT && (
+                        <Button size="small" type="text" onClick={() => setHistoryExpanded(false)}>
+                          {t("evrCollapseHistory")}
+                        </Button>
+                      )}
+                    </>
+                  )}
+                </div>
+              )}
+            </>
+          ))}
+      </section>
     </div>
   );
 }
 
-function HistoryRow({
+/** 对比表与历史表共用的单次评测结果展示，复用共享的 ScoreBar。 */
+function BatchResultSummary({
   batch,
-  picked,
-  highlighted,
-  onPick,
-  onOpen,
-  onCancel,
-  cancelling,
+  t,
+  inline,
+  footer,
 }: {
   readonly batch: HistoryBatch;
-  readonly picked: boolean;
-  readonly highlighted: boolean;
-  readonly onPick: (on: boolean) => void;
-  readonly onOpen: () => void;
-  readonly onCancel: () => void;
-  readonly cancelling: boolean;
+  readonly t: AdminTranslate;
+  readonly inline?: boolean;
+  readonly footer?: React.ReactNode;
+}) {
+  const done = batch.passedCases + batch.failedCases + batch.unknownCases;
+  let main: React.ReactNode;
+  let bar: React.ReactNode = null;
+
+  if (batch.status === "running") {
+    main = (
+      <span className="ev-result-main">
+        <span className="ev-running-dot" aria-hidden="true" />
+        {t("evrRunningRatio", done, batch.totalCases)}
+      </span>
+    );
+    bar = <ScoreBar passed={done} failed={0} total={batch.totalCases} className="ev-mini-bar" />;
+  } else if (
+    batch.status === "queued" ||
+    batch.status === "cancelled" ||
+    batch.status === "failed"
+  ) {
+    main = (
+      <span className={`ev-result-main ${batch.status === "failed" ? "is-alert" : "is-muted"}`}>
+        {batch.status === "cancelled"
+          ? t("evrCancelledRatio", done, batch.totalCases)
+          : batchStatusLabels(t)[batch.status]}
+      </span>
+    );
+  } else if (batch.unknownCases > 0) {
+    main = (
+      <span className="ev-result-main">
+        <span>{t("evrPassedRatio", batch.passedCases, batch.totalCases)}</span>
+        <span className="ev-result-warn">
+          {inline
+            ? t("evrUnknownCount", batch.unknownCases)
+            : `· ${t("evrUnknownCount", batch.unknownCases)}`}
+        </span>
+      </span>
+    );
+    if (!inline) {
+      bar = (
+        <ScoreBar
+          passed={batch.passedCases}
+          failed={batch.failedCases}
+          unknown={batch.unknownCases}
+          total={batch.totalCases}
+          className="ev-mini-bar"
+        />
+      );
+    }
+  } else {
+    main = (
+      <span className="ev-result-main">
+        {t("evrPassedRatio", batch.passedCases, batch.totalCases)}
+      </span>
+    );
+    bar = (
+      <ScoreBar
+        passed={batch.passedCases}
+        failed={batch.failedCases}
+        total={batch.totalCases}
+        className="ev-mini-bar"
+      />
+    );
+  }
+
+  return inline ? (
+    <span className="ev-history-result">
+      {main}
+      {bar}
+    </span>
+  ) : (
+    <>
+      {main}
+      <span className="ev-result-sub">
+        {bar}
+        {footer}
+      </span>
+    </>
+  );
+}
+
+function ResultCell({
+  batch,
+  failed,
+  onRetry,
+  suiteName,
+  onOpen,
+}: {
+  readonly batch: HistoryBatch | undefined;
+  readonly failed: boolean;
+  readonly onRetry: () => void;
+  readonly suiteName: string;
+  readonly onOpen: (batch: HistoryBatch) => void;
 }) {
   const { t } = useAdminCopy();
-  const sample = batch.samples?.findIndex((item) => item.batchId === batch.batchId);
-  const done = batch.passedCases + batch.failedCases + batch.unknownCases;
-  return (
-    <div className={`ev-row${highlighted ? " is-highlighted" : ""}`}>
-      <Checkbox
-        checked={picked}
-        aria-label={t("evrPick", batch.suiteName)}
-        onChange={(event) => onPick(event.target.checked)}
-      />
-      <button type="button" className="ev-row-main" onClick={onOpen}>
-        <span className="ev-suite-icon" aria-hidden="true">
-          <FileDoneOutlined />
-        </span>
-        <span className="ev-row-name" title={batch.suiteName}>
-          {batch.suiteName}
-        </span>
-        {batch.samples && sample !== undefined && (
-          <span className="ev-pill" title={t("evrRepeat")}>
-            <RedoOutlined aria-hidden="true" /> {sample + 1}/{batch.samples.length}
-          </span>
-        )}
-        <Score passed={batch.passedCases} total={batch.totalCases} />
-        <ScoreBar passed={batch.passedCases} failed={batch.failedCases} total={batch.totalCases} />
-        <span className="ev-row-status">
-          {isBatchActive(batch.status) ? (
-            <>
-              <LoadingOutlined aria-hidden="true" /> {batchStatusLabels(t)[batch.status]} {done}/
-              {batch.totalCases}
-            </>
-          ) : batch.status !== "completed" ? (
-            <span className="ev-pill">{batchStatusLabels(t)[batch.status]}</span>
-          ) : batch.unknownCases > 0 ? (
-            <span className="ev-pill">{t("evrUnknownCount", batch.unknownCases)}</span>
-          ) : null}
-        </span>
-        <time className="ev-row-time" dateTime={batch.createdAt}>
-          {formatRelativeAgentTime(batch.createdAt, t)}
-        </time>
-        <RightOutlined aria-hidden="true" />
-      </button>
-      <span className="ev-row-action">
-        {batch.canCancel && (
-          <Button
-            size="small"
-            type="text"
-            icon={<StopOutlined />}
-            aria-label={t("evrCancelRun", batch.suiteName)}
-            disabled={cancelling}
-            onClick={onCancel}
-          />
-        )}
+  if (failed) {
+    return (
+      <span className="ev-cell-error">
+        <span>{t("evrLoadFailed")}</span>
+        <Button size="small" type="link" onClick={onRetry}>
+          {t("retry")}
+        </Button>
       </span>
-    </div>
+    );
+  }
+  if (!batch) {
+    return <span className="ev-result-main is-muted">{t("evrNotTested")}</span>;
+  }
+  return (
+    <button
+      type="button"
+      className="ev-result-btn"
+      aria-label={t("evrOpenRun", suiteName)}
+      onClick={() => onOpen(batch)}
+    >
+      <BatchResultSummary
+        batch={batch}
+        t={t}
+        footer={
+          <time dateTime={batch.createdAt}>{formatRelativeAgentTime(batch.createdAt, t)}</time>
+        }
+      />
+    </button>
   );
+}
+
+function VerdictTag({ verdict }: { readonly verdict: ComparisonVerdict }) {
+  const { t } = useAdminCopy();
+  if (verdict === "none") return <span className="ev-muted">—</span>;
+  const spec = {
+    better: ["is-better", t("evrBetter")],
+    worse: ["is-worse", t("evrWorse")],
+    same: ["is-same", t("evrSame")],
+    incomparable: ["is-warn", t("evrIncomparable")],
+    incomplete: ["is-muted", t("evrIncomplete")],
+    running: ["is-muted", t("evrEvaluating")],
+    queued: ["is-muted", batchStatusLabels(t).queued],
+  } as const;
+  const [cls, label] = spec[verdict];
+  return <span className={`ev-verdict ${cls}`}>{label}</span>;
 }

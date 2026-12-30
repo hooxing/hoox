@@ -2918,6 +2918,7 @@ function AgentHistory({
                 agentName={displayedName}
                 revisions={items}
                 onlineRevisionId={onlineRevisionId}
+                draftRevisionId={latestDraft?.id}
                 viewingRevisionId={configRevisionId}
                 view={evaluationView}
                 onView={setEvaluationView}

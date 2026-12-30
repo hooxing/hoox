@@ -431,15 +431,15 @@ type Schema_c88023fd79d25423 = {
   batchId: string;
   cancellation: "requested" | "already_requested" | "already_settled";
 };
-type Schema_a080f278f10c0a95 = {
+type Schema_09cf9a23888d62eb = {
   version: "v1";
   requestId: string;
-  data: { items: Array<Schema_efcd440be49c5fcc>; nextCursor?: string };
+  data: { items: Array<Schema_4c581b38e0b6d944>; nextCursor?: string };
 };
-type Schema_7e0de0cff04ecaab = {
+type Schema_5e0fcf5cd33291d2 = {
   version: "v1";
   requestId: string;
-  data: { items: Array<Schema_b33022765f78117a>; nextCursor?: string };
+  data: { items: Array<Schema_f033e896984c454b>; nextCursor?: string };
 };
 type Schema_2a5bb62f43d6cdaa = {
   baselineBatchId: string | null;
@@ -915,7 +915,7 @@ type Schema_ccad6e0f7e4ae9c6 = {
   revisionId: string;
   revisionStatus: "draft" | "published" | "revoked";
 };
-type Schema_efcd440be49c5fcc = {
+type Schema_4c581b38e0b6d944 = {
   batchId: string;
   suiteId: string;
   suiteVersion: number;
@@ -932,13 +932,14 @@ type Schema_efcd440be49c5fcc = {
   sampleGroupId?: string;
   suiteName: string;
   revision: number;
+  caseSetDigest?: string;
   samples?: Array<Schema_decef61bd0239da1>;
 };
-type Schema_b33022765f78117a = {
+type Schema_f033e896984c454b = {
   definitionId: string;
   displayName: string;
   batchCount: number;
-  latestCompletedBatch: Schema_efcd440be49c5fcc | null;
+  latestCompletedBatch: Schema_4c581b38e0b6d944 | null;
 };
 type Schema_a4804967db49802e = {
   batchId: string;
@@ -2252,15 +2253,16 @@ export interface Operations {
       definitionId: string;
       suiteId?: string;
       revisionId?: string;
+      latestPerSuite?: boolean;
     };
-    response: Schema_a080f278f10c0a95;
+    response: Schema_09cf9a23888d62eb;
   };
   listEvaluationSuiteAgents: {
     path: { suiteId: string };
     headers: Record<string, never>;
     body: never;
     query: { cursor?: string; limit?: number };
-    response: Schema_7e0de0cff04ecaab;
+    response: Schema_5e0fcf5cd33291d2;
   };
   getEvaluationMatrix: {
     path: { suiteId: string };
@@ -2836,7 +2838,7 @@ export const routes = {
     path: "/v1/admin/control/evaluations/batches",
     accept: "application/json",
     owner: "admin",
-    queryFields: ["cursor", "limit", "definitionId", "suiteId", "revisionId"],
+    queryFields: ["cursor", "limit", "definitionId", "suiteId", "revisionId", "latestPerSuite"],
   },
   listEvaluationSuiteAgents: {
     method: "GET",

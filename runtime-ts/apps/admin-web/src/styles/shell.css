@@ -137,7 +137,7 @@
   background: var(--surface-hover);
 }
 
-/* 选中态：纯中性轻底 + 右侧 8px 亮黄绿信号圆点（克制占比） */
+/* 选中态：纯中性轻底 + 右侧 6px 主绿圆点 */
 .platform-menu .ant-menu-item-selected {
   color: var(--ink-sidebar-active);
   background: var(--surface-nav-active);
@@ -155,20 +155,13 @@
   inset-block: auto;
   inset-inline-end: 12px;
   top: 50%;
-  width: 8px;
-  height: 8px;
+  width: 6px;
+  height: 6px;
   transform: translateY(-50%);
-  border: 1.5px solid var(--color-on-accent);
+  border: 0;
   border-radius: 50%;
-  background: var(--color-accent);
+  background: var(--color-green-dot);
   opacity: 1;
-}
-
-[data-theme="dark"]
-  .platform-sider:not(.ant-layout-sider-collapsed)
-  .platform-menu
-  .ant-menu-item-selected::after {
-  border-color: var(--color-accent);
 }
 
 .platform-menu .ant-menu-submenu.ant-menu-submenu-inline {

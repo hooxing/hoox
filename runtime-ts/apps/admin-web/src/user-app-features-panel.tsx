@@ -295,7 +295,13 @@ export function UserAppFeaturesPanel({
         />
       )}
 
-      <section className="user-app-feature-list" aria-label={t("featureToggleList")}>
+      <section
+        className="admin-card user-app-card user-app-feature-list"
+        aria-label={t("featureToggleList")}
+      >
+        <div className="user-app-card-head">
+          <h2>{t("featureTogglesHeading")}</h2>
+        </div>
         {/* 1. 团队（开启时在下方直接展开细项） */}
         <div className="user-app-feature-item">
           <div className={`user-app-feature-head${features.teams ? "" : " is-disabled"}`}>
@@ -306,7 +312,6 @@ export function UserAppFeaturesPanel({
               <div className="user-app-feature-copy">
                 <div className="user-app-feature-title-row">
                   <strong>{t(USER_APP_FEATURE_LABELS.teams)}</strong>
-                  <Tag>{features.teams ? t("statusOn") : t("statusOff")}</Tag>
                 </div>
                 {!features.teams && <p>{t("teamsOff")}</p>}
               </div>
@@ -530,7 +535,6 @@ export function UserAppFeaturesPanel({
                   <div className="user-app-feature-copy">
                     <div className="user-app-feature-title-row">
                       <strong>{item.title}</strong>
-                      <Tag>{isOn ? t("statusOn") : t("statusOff")}</Tag>
                     </div>
                     {!isOn && <p>{item.offDescription}</p>}
                   </div>

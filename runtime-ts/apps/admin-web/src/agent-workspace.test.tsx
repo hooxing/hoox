@@ -334,9 +334,9 @@ describe("Agent 卡片列表、共用顶栏与左配置右试跑", () => {
     expect(cards[0]?.textContent).toContain("公文写作与政策助手");
     expect(cards[0]?.textContent).toContain("用户端使用中");
     expect(cards[0]?.textContent).toContain("起草通知、函、请示和会议纪要。");
-    expect(cards[0]?.textContent).toContain("第 7 版");
-    expect(cards[0]?.textContent).toContain("第 8 版");
-    // 卡片里不放建议问题
+    // Agent 列表卡片不展示版本标签，也不放建议问题
+    expect(cards[0]?.textContent).not.toContain("第 7 版");
+    expect(cards[0]?.textContent).not.toContain("第 8 版");
     expect(cards[0]?.textContent).not.toContain("起草一份元旦值班通知");
 
     // 筛出已停用

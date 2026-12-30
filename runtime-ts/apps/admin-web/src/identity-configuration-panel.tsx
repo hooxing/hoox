@@ -244,13 +244,14 @@ export function IdentityConfigurationPanel({
           {busy ? t("saving") : t("saveAndApplyNow")}
         </button>
       </PageAction>
-      <section className="identity-section" aria-labelledby="identity-basic-title">
-        <div className="identity-section-heading">
-          <div>
-            <h3 className="admin-section-title" id="identity-basic-title">
-              {t("signInAndSignUp")}
-            </h3>
-          </div>
+      <section
+        className="admin-card user-app-card identity-section"
+        aria-labelledby="identity-basic-title"
+      >
+        <div className="user-app-card-head">
+          <h3 className="admin-section-title" id="identity-basic-title">
+            {t("signInAndSignUp")}
+          </h3>
         </div>
         <div className="identity-method-grid">
           <MethodCard
@@ -429,85 +430,88 @@ export function IdentityConfigurationPanel({
         </div>
       </section>
 
-      <section className="identity-section" aria-labelledby="identity-provider-title">
-        <div className="identity-section-heading">
-          <div>
-            <h3 className="admin-section-title" id="identity-provider-title">
-              {t("thirdPartySignIn")}
-            </h3>
-          </div>
+      <section
+        className="admin-card user-app-card identity-section"
+        aria-labelledby="identity-provider-title"
+      >
+        <div className="user-app-card-head">
+          <h3 className="admin-section-title" id="identity-provider-title">
+            {t("thirdPartySignIn")}
+          </h3>
           <span className="identity-provider-count">{t("enabledOf4", enabledProviders)}</span>
         </div>
-        <details>
-          <summary>{t("configureProviders")}</summary>
-          <div className="identity-provider-grid">
-            {providers.map((provider) => {
-              const metadata = providerMetadata(t)[provider.key];
-              const ready =
-                provider.clientId.trim() !== "" &&
-                (provider.secretConfigured || provider.clientSecret.trim() !== "");
-              return (
-                <article
-                  key={provider.key}
-                  className={`identity-provider-card${provider.enabled ? " enabled" : ""}`}
-                  data-provider={provider.key}
-                >
-                  <div className="identity-provider-heading">
-                    <span className={`identity-provider-glyph ${metadata.tone}`}>
-                      {metadata.glyph}
-                    </span>
-                    <span>
-                      <strong>{metadata.name}</strong>
-                    </span>
-                    <Toggle
-                      checked={provider.enabled}
-                      label={t(
-                        "providerSignIn",
-                        provider.enabled ? t("close") : t("turnOn"),
-                        metadata.name,
-                      )}
-                      onChange={(enabled) => updateProvider(provider.key, { enabled })}
-                    />
-                  </div>
-                  <div className="identity-provider-fields">
-                    <label>
-                      <span>Client ID</span>
-                      <input
-                        value={provider.clientId}
-                        placeholder={`${metadata.name} Client ID`}
-                        onChange={(event) =>
-                          updateProvider(provider.key, { clientId: event.target.value })
-                        }
+        <div className="user-app-card-body">
+          <details>
+            <summary>{t("configureProviders")}</summary>
+            <div className="identity-provider-grid">
+              {providers.map((provider) => {
+                const metadata = providerMetadata(t)[provider.key];
+                const ready =
+                  provider.clientId.trim() !== "" &&
+                  (provider.secretConfigured || provider.clientSecret.trim() !== "");
+                return (
+                  <article
+                    key={provider.key}
+                    className={`identity-provider-card${provider.enabled ? " enabled" : ""}`}
+                    data-provider={provider.key}
+                  >
+                    <div className="identity-provider-heading">
+                      <span className={`identity-provider-glyph ${metadata.tone}`}>
+                        {metadata.glyph}
+                      </span>
+                      <span>
+                        <strong>{metadata.name}</strong>
+                      </span>
+                      <Toggle
+                        checked={provider.enabled}
+                        label={t(
+                          "providerSignIn",
+                          provider.enabled ? t("close") : t("turnOn"),
+                          metadata.name,
+                        )}
+                        onChange={(enabled) => updateProvider(provider.key, { enabled })}
                       />
-                    </label>
-                    <label>
-                      <span>Client Secret</span>
-                      <span className="identity-secret-field">
-                        <KeyOutlined />
+                    </div>
+                    <div className="identity-provider-fields">
+                      <label>
+                        <span>Client ID</span>
                         <input
-                          type="password"
-                          value={provider.clientSecret}
-                          placeholder={
-                            provider.secretConfigured
-                              ? t("configuredLeaveBlank")
-                              : t("enterClientSecret")
-                          }
+                          value={provider.clientId}
+                          placeholder={`${metadata.name} Client ID`}
                           onChange={(event) =>
-                            updateProvider(provider.key, { clientSecret: event.target.value })
+                            updateProvider(provider.key, { clientId: event.target.value })
                           }
                         />
-                      </span>
-                    </label>
-                  </div>
-                  <div className={`identity-provider-readiness${ready ? " ready" : ""}`}>
-                    {ready && <CheckCircleFilled />}
-                    {ready ? t("credentialsComplete") : t("needsClientIdSecret")}
-                  </div>
-                </article>
-              );
-            })}
-          </div>
-        </details>
+                      </label>
+                      <label>
+                        <span>Client Secret</span>
+                        <span className="identity-secret-field">
+                          <KeyOutlined />
+                          <input
+                            type="password"
+                            value={provider.clientSecret}
+                            placeholder={
+                              provider.secretConfigured
+                                ? t("configuredLeaveBlank")
+                                : t("enterClientSecret")
+                            }
+                            onChange={(event) =>
+                              updateProvider(provider.key, { clientSecret: event.target.value })
+                            }
+                          />
+                        </span>
+                      </label>
+                    </div>
+                    <div className={`identity-provider-readiness${ready ? " ready" : ""}`}>
+                      {ready && <CheckCircleFilled />}
+                      {ready ? t("credentialsComplete") : t("needsClientIdSecret")}
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          </details>
+        </div>
       </section>
     </form>
   );

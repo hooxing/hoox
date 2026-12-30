@@ -427,13 +427,13 @@ test("Agent 卡片列表、共用顶栏、左配置右试跑自动存草稿续�
 }) => {
   const state = await setupWorkspaceMocks(page);
 
-  // 1. 卡片列表：含简介、待发布草稿、用户端标记；不含建议问题；未停用不含已停用与已撤销
+  // 1. 卡片列表：含简介、用户端标记；不含版本标签和建议问题；未停用不含已停用与已撤销
   await page.goto("/admin/agent-definitions");
   await expect(page.locator(".agent-card")).toHaveCount(1);
   const gwCard = page.locator(".agent-card", { hasText: "公文写作与政策合规审查助手" });
   await expect(gwCard).toContainText("用户端使用中");
-  await expect(gwCard).toContainText("第 7 版");
-  await expect(gwCard).toContainText("第 8 版");
+  await expect(gwCard).not.toContainText("第 7 版");
+  await expect(gwCard).not.toContainText("第 8 版");
   await expect(gwCard).not.toContainText("起草一份元旦值班与应急联络通知");
 
   await page.locator(".agent-filter-pill", { hasText: "已停用" }).click();

@@ -109,173 +109,184 @@ export function BrandingSettings({ api = defaultApi }: { readonly api?: Branding
     }
   };
   return (
-    <section className="branding-settings admin-card" aria-label={t("brandSettings")}>
-      <h2 className="admin-section-title">{t("brandSettings")}</h2>
-      <p>{t("brandSettingsHint")}</p>
-      {message && <p role="status">{message}</p>}
-      <form id="brand-settings-form" onSubmit={(event) => void save(event)}>
-        <fieldset disabled={busy || generation === undefined}>
-          <label>
-            {t("productName")}
-            <input
-              value={draft.productName}
-              maxLength={60}
-              required
-              onChange={(event) => setDraft({ ...draft, productName: event.target.value })}
-            />
-          </label>
-          <div className="brand-logo-setting">
-            <strong>{t("productLogo")}</strong>
+    <section className="branding-settings admin-card user-app-card" aria-label={t("brandSettings")}>
+      <div className="user-app-card-head">
+        <div>
+          <h2 className="admin-section-title">{t("brandSettings")}</h2>
+          <p className="user-app-card-sub">{t("brandSettingsHint")}</p>
+        </div>
+      </div>
+      <div className="user-app-card-body">
+        {message && <p role="status">{message}</p>}
+        <form id="brand-settings-form" onSubmit={(event) => void save(event)}>
+          <fieldset disabled={busy || generation === undefined}>
+            <label>
+              {t("productName")}
+              <input
+                value={draft.productName}
+                maxLength={60}
+                required
+                onChange={(event) => setDraft({ ...draft, productName: event.target.value })}
+              />
+            </label>
+            <div className="brand-logo-setting">
+              <strong>{t("productLogo")}</strong>
+              <div className="branding-actions">
+                <img src={draft.logoDataUrl ?? HOOX_APP_ICON_PATH} alt={t("currentLogo")} />
+                <button type="button" onClick={() => logoInput.current?.click()}>
+                  {t("replaceLogo")}
+                </button>
+                <button
+                  type="button"
+                  className="text-button"
+                  onClick={() => setDraft({ ...draft, logoDataUrl: null })}
+                >
+                  {t("useDefaultLogo")}
+                </button>
+              </div>
+              <input
+                hidden
+                type="file"
+                aria-label={t("replaceLogo")}
+                ref={logoInput}
+                accept="image/png,image/jpeg,image/webp"
+                onChange={(event) => void upload(event.target.files?.[0])}
+              />
+              <small>{t("logoFileHint")}</small>
+            </div>
+            <label>
+              {t("themeAccentColor")}
+              <input
+                aria-label={t("themeAccentColor")}
+                placeholder={t("accentColorPlaceholder")}
+                value={draft.primaryColor ?? ""}
+                maxLength={7}
+                onChange={(event) =>
+                  setDraft({ ...draft, primaryColor: event.target.value || null })
+                }
+              />
+              <small>{t("accentColorHint")}</small>
+            </label>
+            <details>
+              <summary>{t("footerLinksLimit")}</summary>
+              {draft.footerLinks
+                .map((link, index) => ({ link, index, key: linkIds.current[index] }))
+                .map(({ link, index, key }) => (
+                  <div className="branding-link-row" key={key}>
+                    <label>
+                      {t("linkTextN", index + 1)}
+                      <input
+                        maxLength={60}
+                        value={link.text}
+                        onChange={(event) =>
+                          setDraft({
+                            ...draft,
+                            footerLinks: draft.footerLinks.map((entry, ordinal) =>
+                              ordinal === index ? { ...entry, text: event.target.value } : entry,
+                            ),
+                          })
+                        }
+                      />
+                    </label>
+                    <label>
+                      {t("linkUrlN", index + 1)}
+                      <input
+                        maxLength={2048}
+                        value={link.url}
+                        onChange={(event) =>
+                          setDraft({
+                            ...draft,
+                            footerLinks: draft.footerLinks.map((entry, ordinal) =>
+                              ordinal === index ? { ...entry, url: event.target.value } : entry,
+                            ),
+                          })
+                        }
+                      />
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        linkIds.current.splice(index, 1);
+                        setDraft({
+                          ...draft,
+                          footerLinks: draft.footerLinks.filter(
+                            (_entry, ordinal) => ordinal !== index,
+                          ),
+                        });
+                      }}
+                    >
+                      {t("deleteLinkN", index + 1)}
+                    </button>
+                  </div>
+                ))}
+              <button
+                type="button"
+                disabled={draft.footerLinks.length >= 5}
+                onClick={() => {
+                  linkIds.current.push(crypto.randomUUID());
+                  setDraft({
+                    ...draft,
+                    footerLinks: [...draft.footerLinks, { text: "", url: "" }],
+                  });
+                }}
+              >
+                {t("addFooterLink")}
+              </button>
+            </details>
             <div className="branding-actions">
-              <img src={draft.logoDataUrl ?? HOOX_APP_ICON_PATH} alt={t("currentLogo")} />
-              <button type="button" onClick={() => logoInput.current?.click()}>
-                {t("replaceLogo")}
+              <button type="button" onClick={validate}>
+                {t("preview")}
               </button>
               <button
                 type="button"
-                className="text-button"
-                onClick={() => setDraft({ ...draft, logoDataUrl: null })}
+                onClick={() => {
+                  linkIds.current = [];
+                  setDraft(normalizeBranding(DEFAULT_BRANDING));
+                  setPreview(undefined);
+                  setMessage(adminNotice("defaultsRestoredUnsaved"));
+                }}
               >
-                {t("useDefaultLogo")}
+                {t("restoreDefault")}
               </button>
+              <PageAction>
+                <button
+                  form="brand-settings-form"
+                  disabled={busy || generation === undefined}
+                  className="primary-button"
+                  type="submit"
+                >
+                  {busy ? t("saving") : t("saveBrandSettings")}
+                </button>
+              </PageAction>
             </div>
-            <input
-              hidden
-              type="file"
-              aria-label={t("replaceLogo")}
-              ref={logoInput}
-              accept="image/png,image/jpeg,image/webp"
-              onChange={(event) => void upload(event.target.files?.[0])}
-            />
-            <small>{t("logoFileHint")}</small>
-          </div>
-          <label>
-            {t("themeAccentColor")}
-            <input
-              aria-label={t("themeAccentColor")}
-              placeholder={t("accentColorPlaceholder")}
-              value={draft.primaryColor ?? ""}
-              maxLength={7}
-              onChange={(event) => setDraft({ ...draft, primaryColor: event.target.value || null })}
-            />
-            <small>{t("accentColorHint")}</small>
-          </label>
-          <details>
-            <summary>{t("footerLinksLimit")}</summary>
-            {draft.footerLinks
-              .map((link, index) => ({ link, index, key: linkIds.current[index] }))
-              .map(({ link, index, key }) => (
-                <div className="branding-link-row" key={key}>
-                  <label>
-                    {t("linkTextN", index + 1)}
-                    <input
-                      maxLength={60}
-                      value={link.text}
-                      onChange={(event) =>
-                        setDraft({
-                          ...draft,
-                          footerLinks: draft.footerLinks.map((entry, ordinal) =>
-                            ordinal === index ? { ...entry, text: event.target.value } : entry,
-                          ),
-                        })
-                      }
-                    />
-                  </label>
-                  <label>
-                    {t("linkUrlN", index + 1)}
-                    <input
-                      maxLength={2048}
-                      value={link.url}
-                      onChange={(event) =>
-                        setDraft({
-                          ...draft,
-                          footerLinks: draft.footerLinks.map((entry, ordinal) =>
-                            ordinal === index ? { ...entry, url: event.target.value } : entry,
-                          ),
-                        })
-                      }
-                    />
-                  </label>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      linkIds.current.splice(index, 1);
-                      setDraft({
-                        ...draft,
-                        footerLinks: draft.footerLinks.filter(
-                          (_entry, ordinal) => ordinal !== index,
-                        ),
-                      });
-                    }}
-                  >
-                    {t("deleteLinkN", index + 1)}
-                  </button>
-                </div>
-              ))}
-            <button
-              type="button"
-              disabled={draft.footerLinks.length >= 5}
-              onClick={() => {
-                linkIds.current.push(crypto.randomUUID());
-                setDraft({ ...draft, footerLinks: [...draft.footerLinks, { text: "", url: "" }] });
-              }}
-            >
-              {t("addFooterLink")}
-            </button>
-          </details>
-          <div className="branding-actions">
-            <button type="button" onClick={validate}>
-              {t("preview")}
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                linkIds.current = [];
-                setDraft(normalizeBranding(DEFAULT_BRANDING));
-                setPreview(undefined);
-                setMessage(adminNotice("defaultsRestoredUnsaved"));
-              }}
-            >
-              {t("restoreDefault")}
-            </button>
-            <PageAction>
-              <button
-                form="brand-settings-form"
-                disabled={busy || generation === undefined}
-                className="primary-button"
-                type="submit"
+          </fieldset>
+        </form>
+        {preview && (
+          <section
+            className="branding-preview"
+            aria-label={t("brandPreview")}
+            style={
+              (preview.primaryColor === null
+                ? defaultTokens
+                : brandingTokens(preview.primaryColor)) as CSSProperties
+            }
+          >
+            <img src={preview.logoDataUrl ?? HOOX_APP_ICON_PATH} alt={t("logoPreview")} />
+            <h2>{preview.productName}</h2>
+            <button type="button">{t("accentButtonPreview")}</button>
+            {preview.footerLinks.map((link) => (
+              <a
+                key={`${link.text}:${link.url}`}
+                href={link.url}
+                target="_blank"
+                rel="noopener noreferrer"
               >
-                {busy ? t("saving") : t("saveBrandSettings")}
-              </button>
-            </PageAction>
-          </div>
-        </fieldset>
-      </form>
-      {preview && (
-        <section
-          className="branding-preview"
-          aria-label={t("brandPreview")}
-          style={
-            (preview.primaryColor === null
-              ? defaultTokens
-              : brandingTokens(preview.primaryColor)) as CSSProperties
-          }
-        >
-          <img src={preview.logoDataUrl ?? HOOX_APP_ICON_PATH} alt={t("logoPreview")} />
-          <h2>{preview.productName}</h2>
-          <button type="button">{t("accentButtonPreview")}</button>
-          {preview.footerLinks.map((link) => (
-            <a
-              key={`${link.text}:${link.url}`}
-              href={link.url}
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              {link.text}
-            </a>
-          ))}
-        </section>
-      )}
+                {link.text}
+              </a>
+            ))}
+          </section>
+        )}
+      </div>
     </section>
   );
 }

@@ -41,18 +41,14 @@
 }
 
 [data-theme="dark"] .screening-pill.is-pine {
-  background: var(--color-accent-soft);
-  color: var(--color-accent);
+  background: var(--color-green-soft);
+  color: var(--color-green-ink);
 }
 
 .screening-pill.is-lime {
-  background: var(--color-accent-soft);
-  color: var(--color-on-accent);
-}
-
-[data-theme="dark"] .screening-pill.is-lime {
-  color: var(--color-accent);
-  border: 1px solid var(--switch-active-border);
+  background: var(--color-green-soft);
+  border: 1px solid var(--color-green-soft-border);
+  color: var(--color-green-ink);
 }
 
 .screening-pill.is-alert {
@@ -203,11 +199,7 @@
 
 .screening-cat-card.is-selected {
   border-color: var(--color-primary);
-  background: var(--color-accent-soft);
-}
-
-[data-theme="dark"] .screening-cat-card.is-selected {
-  border-color: var(--color-accent);
+  background: var(--color-green-soft);
 }
 
 .screening-cat-card-left {
@@ -638,7 +630,7 @@
 
 .screening-trend-quality-bar > span {
   flex-basis: 0;
-  background: var(--color-accent);
+  background: var(--color-green-dot);
 }
 
 .screening-trend-quality-bar > span[data-band="0"] {
@@ -700,12 +692,12 @@
 }
 
 .screening-trend-bars > button > span[data-judged="true"] {
-  background: var(--color-accent);
+  background: var(--color-green-dot);
 }
 
 .screening-trend-bars > button[aria-pressed="true"] {
-  border-color: var(--color-accent);
-  background: var(--color-accent-soft);
+  border-color: var(--color-primary);
+  background: var(--color-green-soft);
 }
 
 /* 空间名可能很长，换行显示，不撑破表格。 */

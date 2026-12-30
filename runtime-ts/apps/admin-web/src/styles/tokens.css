@@ -9,18 +9,25 @@
 [data-theme="light"] {
   color-scheme: light;
 
-  /* 1. 品牌双主色 + 唯一警示色 */
+  /* 1. 品牌主绿 + 亮黄绿（仅「线上」）+ 警示色 */
   --color-primary: #0b3d2e;
   --color-primary-hover: #082e22;
   --color-on-primary: #ffffff;
   --color-brand-pine: #0b3d2e;
+  --color-green-soft: #eaf3ee;
+  --color-green-soft-border: #cde2d6;
+  --color-green-ink: #0b3d2e;
+  --color-green-dot: #177a52;
   --color-accent: #dce66a;
-  --color-accent-soft: #f2f6c8;
+  --color-accent-soft: #eaf3ee;
   --color-on-accent: #0b3d2e;
   --color-alert: #f26b3a;
-  --color-alert-soft: #fef0eb;
+  --color-alert-soft: #fdf0ec;
+  --color-alert-border: #f4cbc0;
   --color-alert-text: #a63811;
-  --agent-bound-border: #b9c63a;
+  --color-warn-soft: #fdf5e8;
+  --color-warn-border: #f1d7b0;
+  --color-warn-text: #94520c;
 
   /* 1b. 运行步骤与状态语义色（与设计稿一致） */
   --color-ok: #178a4c;
@@ -36,34 +43,23 @@
   --color-tool: #a85500;
   --color-tool-soft: #fdf0e1;
 
-  /* 1c. Agent 头像固定色板（按名称稳定映射） */
-  --agent-avatar-ink: #ffffff;
-  --agent-avatar-0: #6d5ae6;
-  --agent-avatar-1: #0e8296;
-  --agent-avatar-2: #c25a17;
-  --agent-avatar-3: #bd3a7e;
-  --agent-avatar-4: #2f6fdb;
-  --agent-avatar-5: #85603d;
-  --agent-avatar-6: #3d8047;
-  --agent-avatar-7: #a8433a;
-
   /* 2. 表面层级（浅白侧栏 + 浅灰工作底 + 单层大圆角白卡） */
   --surface-canvas: #f4f5f3;
   --surface-sidebar: #ffffff;
   --surface-card: #ffffff;
-  --surface-subtle: #f5f7f5;
-  --surface-hover: #eef1ee;
-  --surface-nav-active: #f1f4f1;
+  --surface-subtle: #f3f5f3;
+  --surface-hover: #ecefed;
+  --surface-nav-active: #eff2ef;
   --surface-provider-logo: #ffffff;
 
   /* 3. 中性文字（全档满足 WCAG AA ≥ 4.5:1） */
-  --ink-primary: #0b3d2e;
-  --ink-body: #1e2e28;
-  --ink-secondary: #4e5e58;
+  --ink-primary: #141c18;
+  --ink-body: #24302a;
+  --ink-secondary: #53605a;
   --ink-subtle: #5d6c66;
-  --ink-sidebar: #4e5e58;
-  --ink-sidebar-active: #0b3d2e;
-  --ink-sidebar-muted: #6a7872;
+  --ink-sidebar: #53605a;
+  --ink-sidebar-active: #141c18;
+  --ink-sidebar-muted: #64726c;
 
   /* 4. 细线与描边 */
   --border-hairline: #e6eae7;
@@ -227,17 +223,24 @@
 [data-theme="dark"] {
   color-scheme: dark;
 
-  --color-primary: #dce66a;
-  --color-primary-hover: #e5ee82;
-  --color-on-primary: #0b3d2e;
-  --color-brand-pine: #0e4a38;
+  --color-primary: #1d6b4f;
+  --color-primary-hover: #237d5d;
+  --color-on-primary: #ffffff;
+  --color-brand-pine: #1d6b4f;
+  --color-green-soft: rgba(45, 164, 114, 0.14);
+  --color-green-soft-border: rgba(45, 164, 114, 0.28);
+  --color-green-ink: #72d5a8;
+  --color-green-dot: #4bc78f;
   --color-accent: #dce66a;
-  --color-accent-soft: rgba(220, 230, 106, 0.065);
+  --color-accent-soft: rgba(45, 164, 114, 0.14);
   --color-on-accent: #0b3d2e;
   --color-alert: #f26b3a;
-  --color-alert-soft: rgba(242, 107, 58, 0.16);
+  --color-alert-soft: rgba(242, 107, 58, 0.15);
+  --color-alert-border: rgba(242, 107, 58, 0.3);
   --color-alert-text: #ff9f7d;
-  --agent-bound-border: var(--color-accent);
+  --color-warn-soft: rgba(232, 162, 58, 0.14);
+  --color-warn-border: rgba(232, 162, 58, 0.28);
+  --color-warn-text: #f0bc6b;
 
   --color-ok: #52d18a;
   --color-ok-soft: rgba(82, 209, 138, 0.16);
@@ -271,13 +274,15 @@
   --border-control: #363a43;
   --border-sidebar: #1e2025;
 
-  --status-success-text: var(--color-accent);
-  --success-800: var(--color-accent);
-  --focus-outline: #dce66a;
-  --focus-halo: rgba(220, 230, 106, 0.22);
-  --switch-knob: #dce66a;
-  --avatar-border: rgba(220, 230, 106, 0.28);
-  --switch-active-border: rgba(220, 230, 106, 0.35);
+  --status-success-surface: var(--color-green-soft);
+  --status-success-text: var(--color-green-ink);
+  --success-100: var(--color-green-soft);
+  --success-800: var(--color-green-ink);
+  --focus-outline: #4bc78f;
+  --focus-halo: rgba(75, 199, 143, 0.22);
+  --switch-knob: #ffffff;
+  --avatar-border: transparent;
+  --switch-active-border: transparent;
   --shadow-card: 0 8px 28px rgba(0, 0, 0, 0.32);
   --shadow-popover: 0 16px 40px rgba(0, 0, 0, 0.56);
   --shadow-tab-active: 0 2px 10px rgba(0, 0, 0, 0.28);

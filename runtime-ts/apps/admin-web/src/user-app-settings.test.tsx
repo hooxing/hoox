@@ -8,6 +8,7 @@ import type {
   IdentityAdminConfigurationDto,
 } from "@hoox/protocol";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { ConfigProvider } from "antd";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter } from "react-router-dom";
@@ -53,7 +54,13 @@ function mount(node: React.ReactNode): HTMLDivElement {
   clients.push(client);
   const root = createRoot(container);
   roots.push(root);
-  act(() => root.render(<QueryClientProvider client={client}>{node}</QueryClientProvider>));
+  act(() =>
+    root.render(
+      <ConfigProvider button={{ autoInsertSpace: false }}>
+        <QueryClientProvider client={client}>{node}</QueryClientProvider>
+      </ConfigProvider>,
+    ),
+  );
   return container;
 }
 
@@ -137,7 +144,7 @@ function makeAgentList(): AdminAgentDefinitionList {
     items: [
       {
         definition: legalDefinition,
-        description: "",
+        description: "审阅采购、SaaS 与保密协议条款，输出风险评级与修订建议。",
         pendingDraftRevisionId: null,
         pendingDraftRevision: null,
         revision: {
@@ -154,7 +161,7 @@ function makeAgentList(): AdminAgentDefinitionList {
       },
       {
         definition: supportDefinition,
-        description: "",
+        description: "排查工单状态、日志错误码并给出分步处置方案。",
         pendingDraftRevisionId: null,
         pendingDraftRevision: null,
         revision: {
@@ -171,7 +178,7 @@ function makeAgentList(): AdminAgentDefinitionList {
       },
       {
         definition: draftDefinition,
-        description: "",
+        description: "起草政企投标方案与技术应答目录。",
         pendingDraftRevisionId: "arev_bid_1",
         pendingDraftRevision: 1,
         revision: {
@@ -247,6 +254,8 @@ describe("P3 后台用户端设置与导航收敛", () => {
     if (!dialog) throw new Error("未显示改绑确认");
     expect(dialog.textContent).toContain("此操作将开启用户端并绑定所选 Agent");
     expect(dialog.textContent).not.toContain(supportDefinition.id);
+    expect(dialog.textContent).not.toContain("第 2 版");
+    expect(dialog.textContent).not.toContain("第 3 版");
     expect(updateUserAppSettings).not.toHaveBeenCalled();
     act(() => findButton(dialog, "确认切换为「客户支持工程师」").click());
     await settle();
@@ -300,22 +309,41 @@ describe("P3 后台用户端设置与导航收敛", () => {
 
     expect(container.textContent).toContain("法务合规顾问");
     expect(container.textContent).toContain("用户端使用中");
-    expect(container.textContent).toContain("第 3 版");
-    expect(container.textContent).toContain("换绑后所有对话将由新 Agent 继续，聊天记录保留。");
-    expect(
-      container.querySelector('p[title*="所有对话（含历史老对话）都会跟随新 Agent"]'),
-    ).not.toBeNull();
+    expect(container.textContent).toContain(
+      "审阅采购、SaaS 与保密协议条款，输出风险评级与修订建议。",
+    );
+    expect(container.textContent).not.toContain("第 3 版");
+    expect(container.textContent).not.toContain("客户支持工程师");
+    expect(container.textContent).not.toContain("补充数据跨境传输");
 
-    // 点击切换为「客户支持工程师」并确认改绑弹窗
-    act(() => findButton(container, "切换为此 Agent").click());
+    // 点击「更换」弹出选择弹窗，支持搜索与选择共用小卡片（不显示版本号与未发布草稿）
+    act(() => findButton(container, "更换").click());
     await settle();
     const rebindDialog = document.querySelector<HTMLElement>('[role="dialog"]');
-    if (!rebindDialog) throw new Error("未打开改绑确认弹窗");
-    expect(rebindDialog.textContent).toContain("确认更换用户端绑定的 Agent");
+    if (!rebindDialog) throw new Error("未打开更换绑定 Agent 弹窗");
+    expect(rebindDialog.textContent).toContain("更换绑定 Agent");
     expect(rebindDialog.textContent).toContain(
-      "所有新旧对话将改由「客户支持工程师」回复，历史记录保留，进行中的任务会中止。",
+      "换绑后所有对话将由新 Agent 继续，聊天记录保留。仅展示已发布的 Agent。",
     );
-    act(() => findButton(rebindDialog, "确认切换为「客户支持工程师」").click());
+    expect(rebindDialog.textContent).toContain("排查工单状态、日志错误码并给出分步处置方案。");
+    expect(rebindDialog.textContent).not.toContain("第 2 版");
+    expect(rebindDialog.textContent).not.toContain("招投标方案助手");
+    expect(findButton(rebindDialog, "确认更换").disabled).toBe(true);
+
+    const searchInput = rebindDialog.querySelector<HTMLInputElement>('input[type="search"]');
+    if (!searchInput) throw new Error("弹窗缺少搜索框");
+    act(() => setInputValue(searchInput, "错误码"));
+    await settle();
+    expect(rebindDialog.querySelectorAll(".agent-card-picker")).toHaveLength(1);
+    const supportCard = [
+      ...rebindDialog.querySelectorAll<HTMLButtonElement>(".agent-card-picker"),
+    ].find((btn) => btn.textContent?.includes("客户支持工程师"));
+    if (!supportCard) throw new Error("未找到候选卡片：客户支持工程师");
+    act(() => supportCard.click());
+    await settle();
+    expect(rebindDialog.textContent).toContain("法务合规顾问 → 客户支持工程师");
+    expect(findButton(rebindDialog, "确认更换").disabled).toBe(false);
+    act(() => findButton(rebindDialog, "确认更换").click());
     await settle();
     expect(updateUserAppSettings).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -943,14 +971,16 @@ describe("P3 后台用户端设置与导航收敛", () => {
     const renderWithSettings = (settingsProp?: UserAppSettingsDto) => {
       act(() =>
         root.render(
-          <QueryClientProvider client={client}>
-            <UserAppSettingsPage
-              controlApi={controlApi}
-              agentApi={agentApi}
-              {...(settingsProp === undefined ? {} : { userAppSettings: settingsProp })}
-              onUserAppChanged={onUserAppChanged}
-            />
-          </QueryClientProvider>,
+          <ConfigProvider button={{ autoInsertSpace: false }}>
+            <QueryClientProvider client={client}>
+              <UserAppSettingsPage
+                controlApi={controlApi}
+                agentApi={agentApi}
+                {...(settingsProp === undefined ? {} : { userAppSettings: settingsProp })}
+                onUserAppChanged={onUserAppChanged}
+              />
+            </QueryClientProvider>
+          </ConfigProvider>,
         ),
       );
     };
@@ -958,20 +988,24 @@ describe("P3 后台用户端设置与导航收敛", () => {
 
     await waitForAssertion(() => {
       expect(container.textContent).toContain("法务合规顾问");
-      findButton(container, "切换为此 Agent");
+      findButton(container, "更换");
     });
 
-    act(() => findButton(container, "切换为此 Agent").click());
+    act(() => findButton(container, "更换").click());
     await waitForAssertion(() => {
       const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
-      if (!dialog) throw new Error("未打开改绑确认弹窗");
-      findButton(dialog, "确认切换为「客户支持工程师」");
+      if (!dialog) throw new Error("未打开更换绑定 Agent 弹窗");
+      const card = [...dialog.querySelectorAll<HTMLButtonElement>(".agent-card-picker")].find(
+        (btn) => btn.textContent?.includes("客户支持工程师"),
+      );
+      if (!card) throw new Error("未找到候选卡片");
+      act(() => card.click());
     });
 
     const confirmClick = () => {
       const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
-      if (!dialog) throw new Error("改绑确认弹窗不应关闭");
-      act(() => findButton(dialog, "确认切换为「客户支持工程师」").click());
+      if (!dialog) throw new Error("更换绑定弹窗不应关闭");
+      act(() => findButton(dialog, "确认更换").click());
     };
 
     // 首次提交使用过期 generation=2，收到 409 后弹窗保持打开并保留所选目标 Agent。
@@ -979,7 +1013,7 @@ describe("P3 后台用户端设置与导航收敛", () => {
     await waitForAssertion(() => {
       expect(updateUserAppSettings).toHaveBeenCalledTimes(1);
       const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
-      expect(dialog?.textContent).toContain("确认切换为「客户支持工程师」");
+      expect(dialog?.textContent).toContain("法务合规顾问 → 客户支持工程师");
       expect(dialog?.querySelector(".ant-alert-error")?.textContent).toContain(
         "用户端设置已被其他管理员更新",
       );
@@ -1007,7 +1041,7 @@ describe("P3 后台用户端设置与导航收敛", () => {
     });
     await waitForAssertion(() => {
       const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
-      expect(dialog?.textContent).toContain("确认切换为「客户支持工程师」");
+      expect(dialog?.textContent).toContain("法务合规顾问 → 客户支持工程师");
     });
     confirmClick();
     await waitForAssertion(() => {

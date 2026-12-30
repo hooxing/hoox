@@ -19,6 +19,7 @@ import {
   lookupRevisionLabel,
   type RevisionLabelEntry,
 } from "./evaluation-revision-labels.js";
+import { formatTimestamp } from "./format-time.js";
 import { type AdminTranslate, localeOf, useAdminCopy, zh } from "./i18n/copy.js";
 
 /**
@@ -40,47 +41,201 @@ export function readAgentListDescription(item: AgentListItemWithSummary): string
   return "";
 }
 
-export function readPendingDraftSummary(item: AgentListItemWithSummary): {
-  readonly id: string | null;
-  readonly revision: number | null;
-} {
-  if (item.pendingDraftRevisionId !== undefined && item.pendingDraftRevision !== undefined) {
-    return {
-      id: item.pendingDraftRevisionId ?? null,
-      revision: item.pendingDraftRevision ?? null,
-    };
-  }
-  return { id: null, revision: null };
-}
-
-function avatarHueIndex(name: string): number {
-  let hash = 7;
-  for (const ch of name) {
-    hash = (hash * 31 + (ch.codePointAt(0) ?? 0)) >>> 0;
-  }
-  return hash % 8;
-}
-
 export function AgentAvatar({
   name,
   size = "md",
   className,
 }: {
   readonly name: string;
-  readonly size?: "sm" | "md" | "lg" | undefined;
+  readonly size?: "sm" | "md" | "picker" | "lg" | undefined;
   readonly className?: string | undefined;
 }) {
   const trimmed = name.trim();
   const initial = Array.from(trimmed)[0] ?? "A";
-  const hue = avatarHueIndex(trimmed || "A");
-  const sizeClass = size === "lg" ? " is-lg" : size === "sm" ? " is-sm" : "";
+  const sizeClass =
+    size === "lg" ? " is-lg" : size === "picker" ? " is-picker" : size === "sm" ? " is-sm" : "";
   return (
     <span
-      className={`agent-avatar hue-${hue}${sizeClass}${className ? ` ${className}` : ""}`}
+      className={`agent-avatar${sizeClass}${className ? ` ${className}` : ""}`}
       aria-hidden="true"
     >
       {initial}
     </span>
+  );
+}
+
+export type AgentStatusTagTone = "neutral" | "green" | "alert" | "warn";
+
+export function AgentStatusTag({
+  tone = "neutral",
+  dot = false,
+  className,
+  children,
+}: {
+  readonly tone?: AgentStatusTagTone | undefined;
+  readonly dot?: boolean | undefined;
+  readonly className?: string | undefined;
+  readonly children: ReactNode;
+}) {
+  const toneClass = tone === "neutral" ? "" : ` is-${tone}`;
+  return (
+    <span className={`agent-status-tag${toneClass}${className ? ` ${className}` : ""}`}>
+      {dot && <span className="agent-status-tag-dot" aria-hidden="true" />}
+      <span>{children}</span>
+    </span>
+  );
+}
+
+export type AgentCardProps =
+  | {
+      readonly variant: "grid";
+      readonly name: string;
+      readonly description?: string | undefined;
+      readonly badges?: ReactNode | undefined;
+      readonly updatedAt?: string | undefined;
+      readonly menu?: ReactNode | undefined;
+      readonly isBound?: boolean | undefined;
+      readonly onOpen: () => void;
+    }
+  | {
+      readonly variant: "picker";
+      readonly name: string;
+      readonly description?: string | undefined;
+      readonly badges?: ReactNode | undefined;
+      readonly isCurrent?: boolean | undefined;
+      readonly selected?: boolean | undefined;
+      readonly onSelect: () => void;
+    }
+  | {
+      readonly variant: "bound";
+      readonly name: string;
+      readonly description?: string | undefined;
+      readonly badges?: ReactNode | undefined;
+      readonly updatedAt?: string | undefined;
+      readonly actions?: ReactNode | undefined;
+    };
+
+/**
+ * 共用 Agent 卡片：Agent 列表（grid）、用户端当前绑定卡（bound）与更换弹窗（picker）统一使用。
+ */
+export function AgentCard(props: AgentCardProps) {
+  const { t } = useAdminCopy();
+
+  if (props.variant === "picker") {
+    const isCurrent = props.isCurrent === true;
+    const selected = props.selected === true;
+    return (
+      <button
+        type="button"
+        aria-pressed={selected}
+        disabled={isCurrent}
+        className={`agent-card-picker${selected ? " is-selected" : ""}${isCurrent ? " is-current" : ""}`}
+        onClick={() => {
+          if (!isCurrent) props.onSelect();
+        }}
+      >
+        <AgentAvatar name={props.name} size="picker" />
+        <div className="agent-card-picker-copy">
+          <div className="agent-card-picker-head">
+            <strong>{props.name}</strong>
+            {props.badges}
+          </div>
+          {props.description && (
+            <p className="agent-card-picker-desc" title={props.description}>
+              {props.description}
+            </p>
+          )}
+        </div>
+        {!isCurrent && (
+          <span className="agent-card-picker-radio" aria-hidden="true">
+            {selected ? <CheckOutlined /> : null}
+          </span>
+        )}
+      </button>
+    );
+  }
+
+  if (props.variant === "bound") {
+    return (
+      <article className="agent-card-bound" aria-label={props.name}>
+        <div className="agent-card-bound-main">
+          <AgentAvatar name={props.name} size="lg" />
+          <div className="agent-card-bound-copy">
+            <div className="agent-card-bound-head">
+              <strong>{props.name}</strong>
+              {props.badges}
+            </div>
+            {props.description && <p className="agent-card-bound-desc">{props.description}</p>}
+            {props.updatedAt && (
+              <div className="agent-card-bound-meta">
+                {t("updatedOnPrefix")}
+                <time
+                  dateTime={props.updatedAt}
+                  title={formatTimestamp(props.updatedAt, localeOf(t))}
+                >
+                  {formatRelativeAgentTime(props.updatedAt, t)}
+                </time>
+              </div>
+            )}
+          </div>
+        </div>
+        {props.actions && <div className="agent-card-bound-actions">{props.actions}</div>}
+      </article>
+    );
+  }
+
+  return (
+    <article
+      className={`agent-card${props.isBound ? " is-bound" : ""}`}
+      aria-label={props.name}
+      onClick={(event) => {
+        if ((event.target as HTMLElement).closest(".agent-card-menu")) {
+          return;
+        }
+        props.onOpen();
+      }}
+      onKeyDown={(event) => {
+        if (event.target === event.currentTarget && (event.key === "Enter" || event.key === " ")) {
+          event.preventDefault();
+          props.onOpen();
+        }
+      }}
+    >
+      <div className="agent-card-hd">
+        <AgentAvatar name={props.name} size="lg" />
+        <div className="agent-card-title-wrap">
+          <h3 title={props.name}>
+            <button
+              type="button"
+              className="agent-card-title-btn"
+              title={props.name}
+              onClick={(event) => {
+                event.stopPropagation();
+                props.onOpen();
+              }}
+            >
+              <span>{props.name}</span>
+            </button>
+          </h3>
+        </div>
+        {props.menu && <div className="agent-card-menu">{props.menu}</div>}
+      </div>
+
+      {props.description && (
+        <p className="agent-card-desc" title={props.description}>
+          {props.description}
+        </p>
+      )}
+
+      <div className="agent-card-ft">
+        {props.badges}
+        {props.updatedAt && (
+          <time dateTime={props.updatedAt} title={formatTimestamp(props.updatedAt, localeOf(t))}>
+            {formatRelativeAgentTime(props.updatedAt, t)}
+          </time>
+        )}
+      </div>
+    </article>
   );
 }
 

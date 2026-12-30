@@ -25,9 +25,6 @@
   --color-alert-soft: #fdf0ec;
   --color-alert-border: #f4cbc0;
   --color-alert-text: #a63811;
-  --color-warn-soft: #fdf5e8;
-  --color-warn-border: #f1d7b0;
-  --color-warn-text: #94520c;
 
   /* 1b. 运行步骤与状态语义色（与设计稿一致） */
   --color-ok: #178a4c;
@@ -185,7 +182,7 @@
   --info-500: var(--ink-primary);
   --info-800: var(--ink-primary);
   --success-100: var(--color-accent-soft);
-  --success-500: var(--color-primary);
+  --success-500: var(--color-green-dot);
   --success-800: var(--color-on-accent);
   --warning-100: var(--color-alert-soft);
   --warning-500: var(--color-alert);
@@ -238,9 +235,6 @@
   --color-alert-soft: rgba(242, 107, 58, 0.15);
   --color-alert-border: rgba(242, 107, 58, 0.3);
   --color-alert-text: #ff9f7d;
-  --color-warn-soft: rgba(232, 162, 58, 0.14);
-  --color-warn-border: rgba(232, 162, 58, 0.28);
-  --color-warn-text: #f0bc6b;
 
   --color-ok: #52d18a;
   --color-ok-soft: rgba(82, 209, 138, 0.16);

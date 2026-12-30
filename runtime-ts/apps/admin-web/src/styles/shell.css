@@ -489,7 +489,7 @@
 }
 
 .admin-section-nav a[aria-current="page"] {
-  border-bottom-color: var(--color-primary);
+  border-bottom-color: var(--focus-outline);
   font-weight: var(--weight-semibold);
 }
 

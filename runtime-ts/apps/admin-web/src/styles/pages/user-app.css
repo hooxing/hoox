@@ -240,6 +240,11 @@
   padding: 0;
 }
 
+.user-app-rebind-modal .ant-modal-footer {
+  margin: 0;
+  padding: 0;
+}
+
 .user-app-rebind-subbar {
   display: grid;
   gap: 12px;
@@ -282,8 +287,15 @@
   font-size: 13px;
 }
 
+.user-app-rebind-note {
+  padding: 8px 4px 2px;
+  text-align: center;
+  color: var(--ink-subtle);
+  font-size: 12.5px;
+}
+
 .user-app-rebind-error {
-  padding: 0 24px 12px;
+  padding: 12px 24px;
 }
 
 .user-app-rebind-foot {
@@ -335,8 +347,8 @@
 }
 
 .user-app-mode-card.is-selected {
-  border-color: var(--color-primary);
-  box-shadow: inset 0 0 0 1px var(--color-primary);
+  border-color: var(--focus-outline);
+  box-shadow: inset 0 0 0 1px var(--focus-outline);
   background: var(--surface-card);
 }
 
@@ -360,12 +372,6 @@
   font-size: 12.5px;
   color: var(--text-secondary);
   line-height: 1.55;
-}
-
-.user-app-card-title-row {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
 }
 
 .user-app-field-grid-2 {
@@ -703,10 +709,6 @@
 }
 
 @media (max-width: 960px) {
-  .user-app-team-subpanel {
-    margin: 0 14px 14px;
-  }
-
   .user-app-mail-callout {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr);
@@ -717,23 +719,8 @@
     justify-self: start;
     max-width: 100%;
   }
-  .user-app-card-title-row,
-  .user-app-oidc-form .ant-card-head-wrapper {
-    flex-wrap: wrap;
-  }
-  .user-app-oidc-form .ant-card-head-wrapper {
-    gap: 8px;
-    padding-block: 12px;
-  }
-  .user-app-oidc-form .ant-card-head-title {
-    white-space: normal;
-  }
-  .user-app-oidc-form,
-  .user-app-page .ant-card {
+  .user-app-oidc-form {
     min-width: 0;
-  }
-  .user-app-oidc-form .ant-card-extra {
-    margin: 0;
   }
 
   .user-app-mode-grid,
@@ -743,22 +730,9 @@
   }
 }
 
-@media (max-width: 575px) {
-  .user-app-connected-agent .ant-card-head-title {
-    overflow: visible;
-    white-space: normal;
-  }
-}
-
 .user-app-page .admin-page-head,
 .user-app-page .admin-tabs {
   margin: 0;
-}
-.user-app-page .ant-card {
-  border: 1px solid var(--border-hairline);
-  border-radius: var(--radius-card);
-  background: var(--surface-card);
-  box-shadow: var(--shadow-card);
 }
 .user-app-page h2,
 .identity-console h3 {
@@ -770,8 +744,7 @@
 .identity-method-copy > span,
 .identity-provider-fields,
 .identity-field-grid,
-.identity-provider-heading > span:nth-child(2),
-.identity-inline-heading > span:nth-child(2) {
+.identity-provider-heading > span:nth-child(2) {
   display: grid;
   gap: 8px;
   min-width: 0;
@@ -780,7 +753,6 @@
   grid-template-columns: minmax(0, 1fr);
   gap: 18px;
 }
-.identity-inline-heading,
 .identity-provider-heading,
 .identity-section-heading {
   display: flex;
@@ -826,9 +798,29 @@
 }
 .identity-mail-settings,
 .identity-sms-settings {
-  padding: 16px 24px;
   border-top: 1px solid var(--border-hairline);
   background: var(--surface-subtle);
+}
+.identity-disclosure-summary {
+  padding: 15px 24px;
+  font-weight: var(--weight-semibold);
+  color: var(--ink-primary);
+}
+.identity-disclosure-summary:hover {
+  background: var(--surface-hover);
+}
+.identity-disclosure-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 14.5px;
+  font-weight: var(--weight-semibold);
+  color: var(--ink-primary);
+}
+.identity-disclosure-body {
+  padding: 0 24px 18px;
+}
+.identity-disclosure-hint {
+  margin: 0 0 12px;
 }
 .identity-method-icon,
 .identity-provider-glyph,
@@ -840,15 +832,13 @@
   height: 36px;
   border: 1px solid var(--border-hairline);
   border-radius: 10px;
-  background: var(--surface-subtle);
+  background: var(--surface-card);
   color: var(--ink-secondary);
 }
 .identity-provider-heading .identity-toggle,
-.identity-inline-heading .identity-state,
 .identity-provider-count {
   margin-inline-start: auto;
 }
-.identity-state,
 .identity-provider-count {
   border-radius: var(--radius-pill);
   padding: 4px 10px;
@@ -939,8 +929,8 @@
   .user-app-setting-row,
   .user-app-feature-head,
   .identity-method-card,
-  .identity-mail-settings,
-  .identity-sms-settings,
+  .identity-disclosure-summary,
+  .identity-disclosure-body,
   .agent-card-bound {
     padding-inline: 16px;
   }
@@ -950,7 +940,7 @@
 }
 
 .user-app-team-subpanel details > summary,
-.identity-console details > summary {
+.identity-console details:not(.identity-mail-settings, .identity-sms-settings) > summary {
   padding: 4px 0;
   font-size: 13px;
   color: var(--ink-secondary);
@@ -963,8 +953,7 @@
   background: transparent;
 }
 .user-app-page .ant-tag,
-.identity-provider-count,
-.identity-state {
+.identity-provider-count {
   width: fit-content;
   font-weight: var(--weight-medium);
 }

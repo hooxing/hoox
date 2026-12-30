@@ -1884,7 +1884,6 @@ export const en = {
   senderEmailAndSmtp: "Sender email and SMTP",
   emailCodeNeedsSmtp: "Requires full SMTP settings",
   smtpUnlocksFeatures: "Used for email verification and team invites",
-  configureSenderEmail: "Configure sender email",
   senderName: "Sender name",
   senderEmail: "Sender email",
   smtpHost: "SMTP host",
@@ -1899,7 +1898,6 @@ export const en = {
   smsConnection: "SMS service connection",
   phoneNeedsWebhook:
     "Turning on phone sign-in needs an SMS webhook. It takes effect after you save.",
-  configureSms: "Configure SMS service",
   httpsOnly: "Only HTTPS service URLs are allowed.",
   webhookSecret: "Webhook secret",
   enterServiceSecret: "Enter the service secret",
@@ -2822,6 +2820,7 @@ export const en = {
   selectTargetAgentPrompt: "Select an agent to switch to",
   confirmChangeAgent: "Confirm change",
   boundButOffShort: "Connected · Off",
+  noOtherPublishedAgents: "No other published agents",
   noMatchingPublishedAgents: "No matching published agents",
   noPublishedAgentToConnect:
     "No published agent can be connected yet. Publish at least one agent in “Agents” first.",

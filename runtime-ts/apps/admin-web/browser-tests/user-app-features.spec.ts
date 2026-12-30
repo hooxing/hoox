@@ -227,3 +227,223 @@ test("管理后台用户端「功能」页签支持五项开关、team-creators 
   await expect(page.getByRole("button", { name: "保存开发者登录配置" })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });
+
+test("用户端换绑弹窗支持键盘打开、Escape 回焦、方向键单选并只提交一次", async ({ page }) => {
+  await page.addInitScript(
+    ({ key, value }) => {
+      window.localStorage.setItem(key, value);
+    },
+    {
+      key: SESSION_KEY,
+      value: JSON.stringify({
+        accessToken: "hoox_session_local-placeholder",
+        expiresAt: "2099-12-31T23:59:59.000Z",
+      }),
+    },
+  );
+
+  let userAppState = {
+    enabled: true,
+    agentDefinitionId: "agent_legal_compliance",
+    generation: 1,
+    agent: {
+      id: "agent_legal_compliance",
+      displayName: "法务合规顾问",
+      description: "审阅采购与保密协议条款。",
+      suggestedQuestions: [],
+    },
+  };
+  const putPayloads: Record<string, unknown>[] = [];
+
+  await page.route("**/api/**", async (route) => {
+    const { pathname } = new URL(route.request().url());
+    const data = (value: unknown) =>
+      route.fulfill({ json: { version: "v1", requestId: "req_kb_api", data: value } });
+    if (pathname === "/api/v1/installation") return data({ initialized: true });
+    if (pathname === "/api/v1/public/branding") {
+      return data({
+        productName: "青禾工作台",
+        logoDataUrl: null,
+        primaryColor: null,
+        footerLinks: [],
+        hiddenModules: [],
+      });
+    }
+    if (pathname === "/api/v1/auth/admin-principal") {
+      return data({
+        userId: "user_admin_lin",
+        displayName: "林致远",
+        email: "lin.zhiyuan@qinghe-ops.cn",
+        role: "admin",
+      });
+    }
+    if (pathname === "/api/v1/auth/me") {
+      return data({
+        id: "user_admin_lin",
+        displayName: "林致远",
+        email: "lin.zhiyuan@qinghe-ops.cn",
+        canAccessAdmin: true,
+      });
+    }
+    return route.fulfill({ status: 404, json: { error: { code: "NOT_FOUND" } } });
+  });
+
+  await page.route("**/v1/admin/**", async (route) => {
+    const request = route.request();
+    const { pathname } = new URL(request.url());
+    const data = (value: unknown) =>
+      route.fulfill({ json: { version: "v1", requestId: "req_kb_ctrl", data: value } });
+
+    if (pathname === "/v1/admin/control/access") {
+      return data({
+        allowed: true,
+        actor: { displayName: "林致远", email: "lin.zhiyuan@qinghe-ops.cn" },
+      });
+    }
+    if (pathname === "/v1/admin/control/agent-access") {
+      return data({ canRead: true, canWrite: true, canPublish: true });
+    }
+    if (pathname === "/v1/admin/control/user-app" && request.method() === "GET") {
+      return data(userAppState);
+    }
+    if (pathname === "/v1/admin/control/user-app" && request.method() === "PUT") {
+      const body = request.postDataJSON() as {
+        enabled: boolean;
+        agentDefinitionId: string;
+        expectedGeneration: number;
+      };
+      putPayloads.push(body);
+      userAppState = {
+        enabled: body.enabled,
+        agentDefinitionId: body.agentDefinitionId,
+        generation: body.expectedGeneration + 1,
+        agent: {
+          id: body.agentDefinitionId,
+          displayName: "云杉排障助手",
+          description: "协助定位线上告警与生成复盘。",
+          suggestedQuestions: [],
+        },
+      };
+      return data(userAppState);
+    }
+    if (pathname === "/v1/admin/control/agent-definitions") {
+      return data({
+        canManage: true,
+        defaultHarnessPrompt: "",
+        builtinToolLimit: [],
+        pinnedModelOptions: [],
+        externalToolOptions: [],
+        skillOptions: [],
+        items: [
+          {
+            definition: {
+              id: "agent_legal_compliance",
+              status: "published",
+              currentRevisionId: "rev_legal_1",
+              generation: 1,
+              createdAt: "2026-12-01T00:00:00.000Z",
+              updatedAt: "2026-12-20T00:00:00.000Z",
+            },
+            description: "审阅采购与保密协议条款。",
+            pendingDraftRevisionId: null,
+            pendingDraftRevision: null,
+            revision: {
+              id: "rev_legal_1",
+              definitionId: "agent_legal_compliance",
+              revision: 1,
+              status: "published",
+              displayName: "法务合规顾问",
+              digest: "a".repeat(64),
+              createdAt: "2026-12-20T00:00:00.000Z",
+              createdBy: "admin",
+            },
+          },
+          {
+            definition: {
+              id: "agent_support",
+              status: "published",
+              currentRevisionId: "rev_sup_1",
+              generation: 1,
+              createdAt: "2026-12-01T00:00:00.000Z",
+              updatedAt: "2026-12-19T00:00:00.000Z",
+            },
+            description: "排查工单状态与错误码。",
+            pendingDraftRevisionId: null,
+            pendingDraftRevision: null,
+            revision: {
+              id: "rev_sup_1",
+              definitionId: "agent_support",
+              revision: 1,
+              status: "published",
+              displayName: "客户支持工程师",
+              digest: "b".repeat(64),
+              createdAt: "2026-12-19T00:00:00.000Z",
+              createdBy: "admin",
+            },
+          },
+          {
+            definition: {
+              id: "agent_oncall",
+              status: "published",
+              currentRevisionId: "rev_onc_1",
+              generation: 1,
+              createdAt: "2026-12-01T00:00:00.000Z",
+              updatedAt: "2026-12-18T00:00:00.000Z",
+            },
+            description: "协助定位线上告警与生成复盘。",
+            pendingDraftRevisionId: null,
+            pendingDraftRevision: null,
+            revision: {
+              id: "rev_onc_1",
+              definitionId: "agent_oncall",
+              revision: 1,
+              status: "published",
+              displayName: "云杉排障助手",
+              digest: "c".repeat(64),
+              createdAt: "2026-12-18T00:00:00.000Z",
+              createdBy: "admin",
+            },
+          },
+        ],
+      });
+    }
+    return data({});
+  });
+
+  await page.goto("/admin/user-app");
+  const changeBtn = page.getByRole("button", { name: "更换", exact: true });
+  await expect(changeBtn).toBeVisible();
+
+  // 键盘打开弹窗，再按 Escape 关闭后焦点回到「更换」按钮
+  await changeBtn.focus();
+  await page.keyboard.press("Enter");
+  const dialog = page.getByRole("dialog", { name: "更换绑定 Agent" });
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(changeBtn).toBeFocused();
+
+  // 再次键盘打开，使用共享单选控件的方向键选择第二个候选，确认后只提交一次
+  await page.keyboard.press("Enter");
+  await expect(dialog).toBeVisible();
+  const firstRadio = dialog.getByRole("radio", { name: /客户支持工程师/u });
+  const secondRadio = dialog.getByRole("radio", { name: /云杉排障助手/u });
+  await firstRadio.focus();
+  await page.keyboard.press("Space");
+  await expect(firstRadio).toBeChecked();
+  await page.keyboard.press("ArrowDown");
+  await expect(secondRadio).toBeChecked();
+  await expect(dialog).toContainText("法务合规顾问 → 云杉排障助手");
+
+  const confirmBtn = dialog.getByRole("button", { name: "确认更换", exact: true });
+  await confirmBtn.focus();
+  await page.keyboard.press("Enter");
+  await expect(dialog).toBeHidden();
+  expect(putPayloads).toHaveLength(1);
+  expect(putPayloads[0]).toMatchObject({
+    enabled: true,
+    agentDefinitionId: "agent_oncall",
+    expectedGeneration: 1,
+  });
+  await expect(page.locator(".agent-card-bound")).toContainText("云杉排障助手");
+});

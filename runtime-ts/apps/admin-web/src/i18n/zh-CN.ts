@@ -1702,7 +1702,6 @@ export const zhCN = {
   senderEmailAndSmtp: "发信邮箱与 SMTP",
   emailCodeNeedsSmtp: "需配置完整 SMTP 发信信息",
   smtpUnlocksFeatures: "用于邮箱验证与团队邀请",
-  configureSenderEmail: "配置发信邮箱",
   senderName: "发件人名称",
   senderEmail: "发件人邮箱",
   smtpHost: "SMTP 主机",
@@ -1716,7 +1715,6 @@ export const zhCN = {
   enterPasswordOrCode: "输入密码或授权码",
   smsConnection: "短信服务连接",
   phoneNeedsWebhook: "开启手机号登录需要填写短信 Webhook，保存后生效。",
-  configureSms: "配置短信服务",
   httpsOnly: "仅允许 HTTPS 服务地址。",
   webhookSecret: "Webhook 密钥",
   enterServiceSecret: "输入服务密钥",
@@ -2551,6 +2549,7 @@ export const zhCN = {
   selectTargetAgentPrompt: "请选择要切换的 Agent",
   confirmChangeAgent: "确认更换",
   boundButOffShort: "已绑定 · 未开启",
+  noOtherPublishedAgents: "没有其他已发布的 Agent",
   noMatchingPublishedAgents: "没有匹配的已发布 Agent",
   noPublishedAgentToConnect:
     "当前没有可绑定的已发布 Agent。请先在「Agent 管理」中发布至少一个 Agent。",

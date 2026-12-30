@@ -92,10 +92,8 @@ import {
 import { AgentRestoreModal } from "./agent-restore-modal.js";
 import {
   AgentCard,
-  type AgentListItemWithSummary,
   AgentStatusTag,
   RevisionSelect,
-  readAgentListDescription,
   VersionBadge,
   versionKindFor,
 } from "./agent-ui.js";
@@ -557,7 +555,6 @@ function SessionAgentDefinitionsPage({
     externalToolOptions,
     skillOptions,
   } = query.data;
-  const typedItems = items as readonly AgentListItemWithSummary[];
   const pinnedModelCatalog = pinnedModelCatalogQuery.data;
   const webToolsConfiguration = webToolsQuery.data;
 
@@ -658,33 +655,30 @@ function SessionAgentDefinitionsPage({
     );
   }
 
-  const effectiveUserApp: UserAppSettingsDto = userAppSettings ?? {
-    enabled: true,
-    boundAgentDefinitionId: USER_APP_FALLBACK_AGENT_ID,
-    generation: 0,
-  };
-  const boundAgentItem = typedItems.find(
-    (item) => item.definition.id === effectiveUserApp.boundAgentDefinitionId,
-  );
+  const verifiedUserApp =
+    userAppSettings && !userAppSettings.degraded ? userAppSettings : undefined;
+  const boundAgentItem = verifiedUserApp
+    ? items.find((item) => item.definition.id === verifiedUserApp.boundAgentDefinitionId)
+    : undefined;
   const boundAgentName =
-    effectiveUserApp.agent?.displayName ??
+    verifiedUserApp?.agent?.displayName ??
     boundAgentItem?.revision?.displayName ??
-    (effectiveUserApp.boundAgentDefinitionId === USER_APP_FALLBACK_AGENT_ID
+    (verifiedUserApp?.boundAgentDefinitionId === USER_APP_FALLBACK_AGENT_ID
       ? t("hooxDefaultAssistant")
       : t("agentNameUnavailable"));
-  const rebindTargetItem = typedItems.find((item) => item.definition.id === rebindTargetId);
+  const rebindTargetItem = items.find((item) => item.definition.id === rebindTargetId);
 
   const counts = {
-    active: typedItems.filter(
+    active: items.filter(
       (item) => item.definition.status !== "disabled" && item.definition.status !== "revoked",
     ).length,
-    published: typedItems.filter((item) => item.definition.status === "published").length,
-    draft: typedItems.filter((item) => item.definition.status === "draft").length,
-    disabled: typedItems.filter((item) => item.definition.status === "disabled").length,
-    revoked: typedItems.filter((item) => item.definition.status === "revoked").length,
+    published: items.filter((item) => item.definition.status === "published").length,
+    draft: items.filter((item) => item.definition.status === "draft").length,
+    disabled: items.filter((item) => item.definition.status === "disabled").length,
+    revoked: items.filter((item) => item.definition.status === "revoked").length,
   };
   const keyword = search.trim().toLocaleLowerCase();
-  const filteredItems = typedItems
+  const filteredItems = items
     .filter((item) => {
       const { definition, revision } = item;
       if (
@@ -696,7 +690,7 @@ function SessionAgentDefinitionsPage({
       }
       if (keyword) {
         const creatorName = formatAgentCreator(revision, t);
-        const description = readAgentListDescription(item);
+        const description = item.description?.trim() ?? "";
         const haystack =
           `${revision?.displayName ?? ""} ${description} ${revision?.versionNotes ?? ""} ${creatorName} ${definition.id}`.toLocaleLowerCase();
         if (!haystack.includes(keyword)) return false;
@@ -704,11 +698,12 @@ function SessionAgentDefinitionsPage({
       return true;
     })
     .sort((left, right) => {
+      if (!verifiedUserApp) return 0;
       const leftBound =
-        left.definition.id === effectiveUserApp.boundAgentDefinitionId &&
+        left.definition.id === verifiedUserApp.boundAgentDefinitionId &&
         left.definition.status === "published";
       const rightBound =
-        right.definition.id === effectiveUserApp.boundAgentDefinitionId &&
+        right.definition.id === verifiedUserApp.boundAgentDefinitionId &&
         right.definition.status === "published";
       if (leftBound !== rightBound) return leftBound ? -1 : 1;
       return 0;
@@ -737,7 +732,7 @@ function SessionAgentDefinitionsPage({
   });
 
   const showToolbar =
-    typedItems.length > 1 || counts.disabled > 0 || counts.revoked > 0 || Boolean(search);
+    items.length > 1 || counts.disabled > 0 || counts.revoked > 0 || Boolean(search);
 
   return (
     <div className="agent-page agent-page-wide agent-list-page">
@@ -803,7 +798,7 @@ function SessionAgentDefinitionsPage({
         />
       )}
 
-      {typedItems.length === 0 ? (
+      {items.length === 0 ? (
         modelReady === false ? (
           <p className="admin-card empty-state large">{t("noAgentsBeforeModel")}</p>
         ) : (
@@ -847,17 +842,23 @@ function SessionAgentDefinitionsPage({
               {filteredItems.map((item) => {
                 const { definition, revision } = item;
                 const name = revision?.displayName || t("agentNameUnavailable");
-                const description = readAgentListDescription(item);
+                const description = item.description?.trim() ?? "";
                 const isBuiltin = definition.id === USER_APP_FALLBACK_AGENT_ID;
-                const isBound = definition.id === effectiveUserApp.boundAgentDefinitionId;
+                const isBound =
+                  verifiedUserApp !== undefined &&
+                  definition.id === verifiedUserApp.boundAgentDefinitionId;
                 const isPublished = definition.status === "published";
                 const isRevoked = definition.status === "revoked";
                 const isDisabled = definition.status === "disabled";
-                const isLiveInUserApp = isBound && effectiveUserApp.enabled && isPublished;
-                const isBoundButOff = isBound && !effectiveUserApp.enabled && isPublished;
+                const isLiveInUserApp = isBound && verifiedUserApp.enabled && isPublished;
+                const isBoundButOff = isBound && !verifiedUserApp.enabled && isPublished;
 
                 const menuItems = [
-                  ...(isPublished && !isBound && canManage && onUpdateUserApp
+                  ...(verifiedUserApp !== undefined &&
+                  isPublished &&
+                  !isBound &&
+                  canManage &&
+                  onUpdateUserApp
                     ? [
                         {
                           key: "bind",
@@ -906,7 +907,6 @@ function SessionAgentDefinitionsPage({
                     description={description}
                     badges={badges}
                     updatedAt={definition.updatedAt}
-                    isBound={isLiveInUserApp}
                     onOpen={() => onOpen(definition.id)}
                     menu={
                       <Dropdown
@@ -950,7 +950,7 @@ function SessionAgentDefinitionsPage({
         </>
       )}
 
-      {onUpdateUserApp && (
+      {verifiedUserApp !== undefined && onUpdateUserApp && (
         <RebindUserAppModal
           open={rebindTargetId !== undefined}
           currentAgentName={boundAgentName}
@@ -969,9 +969,9 @@ function SessionAgentDefinitionsPage({
             setRebindBusy(true);
             setRebindError(undefined);
             void onUpdateUserApp({
-              expectedGeneration: effectiveUserApp.generation,
+              expectedGeneration: verifiedUserApp.generation,
               requestId: crypto.randomUUID(),
-              enabled: effectiveUserApp.enabled,
+              enabled: verifiedUserApp.enabled,
               boundAgentDefinitionId: rebindTargetId,
             })
               .then(() => {

@@ -11,12 +11,8 @@ import type {
 } from "@hoox/protocol";
 import { Alert, Button, Input, Spin } from "antd";
 import { type FormEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
-import {
-  AgentCard,
-  type AgentListItemWithSummary,
-  AgentStatusTag,
-  readAgentListDescription,
-} from "./agent-ui.js";
+import { AgentCard, AgentStatusTag } from "./agent-ui.js";
+import { AdminApiError } from "./api.js";
 import { BrandingSettings } from "./branding-settings.js";
 import {
   AdminControlApi,
@@ -466,6 +462,8 @@ export function UserAppSettingsPage({
   const [featureSettings, setFeatureSettings] = useState<UserAppFeatureSettingsDto>();
   const [highlightMailSettings, setHighlightMailSettings] = useState(false);
   const [agentsData, setAgentsData] = useState<AdminAgentDefinitionList>();
+  const [agentsLoading, setAgentsLoading] = useState(true);
+  const [agentsError, setAgentsError] = useAdminNotice();
   const [identity, setIdentity] = useState<IdentityAdminConfigurationDto>();
   const [authMode, setAuthMode] = useState<"builtin" | "external">("builtin");
   const [loading, setLoading] = useState(true);
@@ -495,11 +493,29 @@ export function UserAppSettingsPage({
     }
   }, [userAppSettings]);
 
+  const loadAgents = useCallback(async () => {
+    if (typeof agentApi.listAgentDefinitions !== "function") {
+      setAgentsLoading(false);
+      return;
+    }
+    setAgentsLoading(true);
+    setAgentsError(undefined);
+    try {
+      const nextAgents = await agentApi.listAgentDefinitions();
+      setAgentsData(nextAgents);
+    } catch (reason) {
+      setAgentsError(errorNotice(reason, adminNotice("adminServiceUnavailable")));
+    } finally {
+      setAgentsLoading(false);
+    }
+  }, [agentApi, setAgentsError]);
+
   const loadAll = useCallback(async () => {
     setLoading(true);
     setLoadError(undefined);
+    void loadAgents();
     try {
-      const [nextSettings, nextFeatures, nextAgents, nextIdentity] = await Promise.all([
+      const [nextSettings, nextFeatures, nextIdentity] = await Promise.all([
         typeof controlApi.getUserAppSettings === "function"
           ? controlApi.getUserAppSettings()
           : Promise.resolve(userAppSettings ?? createDegradedUserAppSettings()),
@@ -508,16 +524,12 @@ export function UserAppSettingsPage({
               .getUserAppFeatureSettings()
               .catch(() => createDegradedUserAppFeatureSettings())
           : Promise.resolve(createDegradedUserAppFeatureSettings()),
-        typeof agentApi.listAgentDefinitions === "function"
-          ? agentApi.listAgentDefinitions().catch(() => undefined)
-          : Promise.resolve(undefined),
         typeof controlApi.getIdentityConfiguration === "function"
           ? controlApi.getIdentityConfiguration().catch(() => undefined)
           : Promise.resolve(undefined),
       ]);
       setSettings(nextSettings);
       setFeatureSettings(nextFeatures);
-      if (nextAgents !== undefined) setAgentsData(nextAgents);
       if (nextIdentity !== undefined) {
         setIdentity(nextIdentity);
         const customOidc = readCustomOidcConfiguration(nextIdentity);
@@ -530,15 +542,16 @@ export function UserAppSettingsPage({
     } finally {
       setLoading(false);
     }
-  }, [agentApi, controlApi, userAppSettings, setLoadError]);
+  }, [controlApi, loadAgents, setLoadError, userAppSettings]);
 
   useEffect(() => {
     void loadAll();
   }, [loadAll]);
 
   const effectiveSettings = settings ?? createDegradedUserAppSettings();
+  const hasVerifiedSettings = settings !== undefined && settings.degraded !== true;
   const effectiveFeatures = featureSettings ?? createDegradedUserAppFeatureSettings();
-  const agentItems = (agentsData?.items ?? []) as readonly AgentListItemWithSummary[];
+  const agentItems = agentsData?.items ?? [];
   const publishedAgents = useMemo(
     () => agentItems.filter((item) => item.definition.status === "published"),
     [agentItems],
@@ -569,9 +582,11 @@ export function UserAppSettingsPage({
     };
   }, [boundAgentItem, effectiveSettings.agent, effectiveSettings.boundAgentDefinitionId, t]);
   const boundAgentDescription =
-    (boundAgentItem ? readAgentListDescription(boundAgentItem) : "") ||
-    effectiveSettings.agent?.description?.trim() ||
-    "";
+    boundAgentItem?.description?.trim() || effectiveSettings.agent?.description?.trim() || "";
+  const savedCustomOidc = useMemo(() => readCustomOidcConfiguration(identity), [identity]);
+  const externalAuthActive = savedCustomOidc?.enabled === true;
+  const builtinAuthActive =
+    identity !== undefined && !(externalAuthActive && savedCustomOidc.disableBuiltinLogin);
 
   const switchTab = (nextTab: UserAppSettingsTab) => {
     if (nextTab !== "auth") setHighlightMailSettings(false);
@@ -636,6 +651,20 @@ export function UserAppSettingsPage({
       return true;
     } catch (reason) {
       setActionError(errorNotice(reason, adminNotice("userAppSettingsSaveError")));
+      if (
+        reason instanceof AdminApiError &&
+        reason.status === 409 &&
+        typeof controlApi.getUserAppSettings === "function"
+      ) {
+        pendingUserAppRequestRef.current = undefined;
+        void controlApi
+          .getUserAppSettings()
+          .then((fresh) => {
+            setSettings(fresh);
+            onUserAppChanged?.(fresh);
+          })
+          .catch(() => undefined);
+      }
       return false;
     } finally {
       setSavingUserApp(false);
@@ -834,13 +863,14 @@ export function UserAppSettingsPage({
                 updatedAt={boundAgentItem?.definition.updatedAt}
                 badges={
                   <>
-                    {effectiveSettings.enabled ? (
-                      <AgentStatusTag tone="green" dot>
-                        {t("inUseByUserApp")}
-                      </AgentStatusTag>
-                    ) : (
-                      <AgentStatusTag>{t("boundButOffShort")}</AgentStatusTag>
-                    )}
+                    {hasVerifiedSettings &&
+                      (effectiveSettings.enabled ? (
+                        <AgentStatusTag tone="green" dot>
+                          {t("inUseByUserApp")}
+                        </AgentStatusTag>
+                      ) : (
+                        <AgentStatusTag>{t("boundButOffShort")}</AgentStatusTag>
+                      ))}
                     {boundAgentSummary.id === USER_APP_FALLBACK_AGENT_ID && (
                       <AgentStatusTag>{t("builtinDefault")}</AgentStatusTag>
                     )}
@@ -884,7 +914,7 @@ export function UserAppSettingsPage({
                     <SafetyCertificateOutlined />
                     {t("builtinSignIn")}
                   </strong>
-                  {authMode === "builtin" && (
+                  {builtinAuthActive && (
                     <AgentStatusTag tone="green" dot>
                       {t("inUseTag")}
                     </AgentStatusTag>
@@ -903,7 +933,14 @@ export function UserAppSettingsPage({
                     <LockOutlined />
                     {t("developerSignIn")}
                   </strong>
-                  <AgentStatusTag>OIDC / OAuth 2.0</AgentStatusTag>
+                  <div className="user-app-btn-row">
+                    {externalAuthActive && (
+                      <AgentStatusTag tone="green" dot>
+                        {t("inUseTag")}
+                      </AgentStatusTag>
+                    )}
+                    <AgentStatusTag>OIDC / OAuth 2.0</AgentStatusTag>
+                  </div>
                 </div>
               </button>
             </fieldset>
@@ -971,8 +1008,12 @@ export function UserAppSettingsPage({
           currentAgentId={effectiveSettings.boundAgentDefinitionId}
           currentAgentName={boundAgentSummary.displayName}
           agents={publishedAgents}
+          loading={agentsLoading}
+          loadError={agentsError}
+          onRetryLoad={() => void loadAgents()}
           confirmLoading={savingUserApp}
           error={actionError}
+          onClearError={() => setActionError(undefined)}
           onCancel={() => {
             setRebindPickerOpen(false);
             setActionError(undefined);

@@ -14,6 +14,7 @@ import type {
   UpdateIdentityAdminConfigurationRequest,
 } from "@hoox/protocol";
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
+import { AgentStatusTag } from "./agent-ui.js";
 
 const providerMetadata = (t: AdminTranslate = zh) =>
   Object.freeze({
@@ -122,7 +123,7 @@ export function IdentityConfigurationPanel({
   readonly onSave: (input: UpdateIdentityAdminConfigurationRequest) => Promise<void>;
 }) {
   const { t } = useAdminCopy();
-  const mailSettingsRef = useRef<HTMLDivElement>(null);
+  const mailSettingsRef = useRef<HTMLDetailsElement>(null);
   const [emailPasswordEnabled, setEmailPasswordEnabled] = useState(true);
   const [emailVerificationEnabled, setEmailVerificationEnabled] = useState(false);
   const [emailFromAddress, setEmailFromAddress] = useState("");
@@ -281,35 +282,37 @@ export function IdentityConfigurationPanel({
             onChange={setPhoneEnabled}
           />
         </div>
-        <div
+        <details
           id="identity-mail-settings"
           ref={mailSettingsRef}
+          open={highlightMailSettings || undefined}
           className={`identity-mail-settings${emailVerificationEnabled ? " active" : ""}${highlightMailSettings ? " is-highlighted" : ""}`}
         >
-          {highlightMailSettings && onBackToFeatures !== undefined && (
-            <div className="identity-mail-anchor-banner">
-              <span>{t("locatedAtSenderEmail")}</span>
-              <button type="button" className="identity-mail-back-btn" onClick={onBackToFeatures}>
-                {t("backToFeatures")}
-              </button>
-            </div>
-          )}
-          <div className="identity-inline-heading">
-            <span className="identity-inline-icon">
+          <summary className="identity-disclosure-summary">
+            <span className="identity-inline-icon" aria-hidden="true">
               <MailOutlined />
             </span>
-            <span>
-              <strong>{t("senderEmailAndSmtp")}</strong>
-              <small>
-                {emailVerificationEnabled ? t("emailCodeNeedsSmtp") : t("smtpUnlocksFeatures")}
-              </small>
-            </span>
-            <span className={`identity-state${value.emailVerificationEnabled ? " active" : ""}`}>
+            <strong className="identity-disclosure-name">{t("senderEmailAndSmtp")}</strong>
+            <AgentStatusTag
+              tone={value.emailVerificationEnabled ? "green" : "neutral"}
+              dot={value.emailVerificationEnabled}
+              className="identity-state"
+            >
               {value.emailVerificationEnabled ? t("statusOn") : t("statusOff")}
-            </span>
-          </div>
-          <details open={highlightMailSettings || undefined}>
-            <summary>{t("configureSenderEmail")}</summary>
+            </AgentStatusTag>
+          </summary>
+          <div className="identity-disclosure-body">
+            {highlightMailSettings && onBackToFeatures !== undefined && (
+              <div className="identity-mail-anchor-banner">
+                <span>{t("locatedAtSenderEmail")}</span>
+                <button type="button" className="identity-mail-back-btn" onClick={onBackToFeatures}>
+                  {t("backToFeatures")}
+                </button>
+              </div>
+            )}
+            <p className="identity-disclosure-hint">
+              {emailVerificationEnabled ? t("emailCodeNeedsSmtp") : t("smtpUnlocksFeatures")}
+            </p>
             <div className="identity-field-grid identity-mail-field-grid">
               <label>
                 <span>{t("senderName")}</span>
@@ -381,23 +384,24 @@ export function IdentityConfigurationPanel({
                 </span>
               </label>
             </div>
-          </details>
-        </div>
-        <div className={`identity-sms-settings${phoneEnabled ? " active" : ""}`}>
-          <div className="identity-inline-heading">
-            <span className="identity-inline-icon">
+          </div>
+        </details>
+        <details className={`identity-sms-settings${phoneEnabled ? " active" : ""}`}>
+          <summary className="identity-disclosure-summary">
+            <span className="identity-inline-icon" aria-hidden="true">
               <MobileOutlined />
             </span>
-            <span>
-              <strong>{t("smsConnection")}</strong>
-              {phoneEnabled && <small>{t("phoneNeedsWebhook")}</small>}
-            </span>
-            <span className={`identity-state${value.phoneEnabled ? " active" : ""}`}>
+            <strong className="identity-disclosure-name">{t("smsConnection")}</strong>
+            <AgentStatusTag
+              tone={value.phoneEnabled ? "green" : "neutral"}
+              dot={value.phoneEnabled}
+              className="identity-state"
+            >
               {value.phoneEnabled ? t("statusOn") : t("statusOff")}
-            </span>
-          </div>
-          <details>
-            <summary>{t("configureSms")}</summary>
+            </AgentStatusTag>
+          </summary>
+          <div className="identity-disclosure-body">
+            {phoneEnabled && <p className="identity-disclosure-hint">{t("phoneNeedsWebhook")}</p>}
             <div className="identity-field-grid">
               <label>
                 <span>Webhook URL</span>
@@ -426,8 +430,8 @@ export function IdentityConfigurationPanel({
                 </span>
               </label>
             </div>
-          </details>
-        </div>
+          </div>
+        </details>
       </section>
 
       <section

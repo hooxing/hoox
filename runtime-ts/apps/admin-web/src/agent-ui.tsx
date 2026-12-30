@@ -1,5 +1,4 @@
 import { CheckOutlined, DownOutlined } from "@ant-design/icons";
-import type { AdminAgentDefinitionList } from "@hoox/protocol";
 import {
   type ButtonHTMLAttributes,
   type KeyboardEvent,
@@ -21,25 +20,6 @@ import {
 } from "./evaluation-revision-labels.js";
 import { formatTimestamp } from "./format-time.js";
 import { type AdminTranslate, localeOf, useAdminCopy, zh } from "./i18n/copy.js";
-
-/**
- * 兼容后端接口约定的 Agent 列表项扩展字段（API PR 合并前先按约定读取，合并后无缝衔接）。
- */
-export type AgentListItemWithSummary = AdminAgentDefinitionList["items"][number] & {
-  readonly description?: string | undefined;
-  readonly pendingDraftRevisionId?: string | null | undefined;
-  readonly pendingDraftRevision?: number | null | undefined;
-};
-
-export function readAgentListDescription(item: AgentListItemWithSummary): string {
-  const direct = item.description?.trim();
-  if (direct) return direct;
-  const fromRevision = (
-    item.revision as { readonly description?: string } | undefined
-  )?.description?.trim();
-  if (fromRevision) return fromRevision;
-  return "";
-}
 
 export function AgentAvatar({
   name,
@@ -64,7 +44,7 @@ export function AgentAvatar({
   );
 }
 
-export type AgentStatusTagTone = "neutral" | "green" | "alert" | "warn";
+export type AgentStatusTagTone = "neutral" | "green" | "alert";
 
 export function AgentStatusTag({
   tone = "neutral",
@@ -94,7 +74,6 @@ export type AgentCardProps =
       readonly badges?: ReactNode | undefined;
       readonly updatedAt?: string | undefined;
       readonly menu?: ReactNode | undefined;
-      readonly isBound?: boolean | undefined;
       readonly onOpen: () => void;
     }
   | {
@@ -104,6 +83,8 @@ export type AgentCardProps =
       readonly badges?: ReactNode | undefined;
       readonly isCurrent?: boolean | undefined;
       readonly selected?: boolean | undefined;
+      readonly disabled?: boolean | undefined;
+      readonly radioName: string;
       readonly onSelect: () => void;
     }
   | {
@@ -115,6 +96,38 @@ export type AgentCardProps =
       readonly actions?: ReactNode | undefined;
     };
 
+function AgentCardInlineBody({
+  name,
+  avatarSize,
+  description,
+  badges,
+  meta,
+}: {
+  readonly name: string;
+  readonly avatarSize: "picker" | "lg";
+  readonly description?: string | undefined;
+  readonly badges?: ReactNode | undefined;
+  readonly meta?: ReactNode | undefined;
+}) {
+  return (
+    <div className="agent-card-inline-main">
+      <AgentAvatar name={name} size={avatarSize} />
+      <div className="agent-card-inline-copy">
+        <div className="agent-card-inline-head">
+          <strong>{name}</strong>
+          {badges}
+        </div>
+        {description && (
+          <p className="agent-card-desc" title={description}>
+            {description}
+          </p>
+        )}
+        {meta}
+      </div>
+    </div>
+  );
+}
+
 /**
  * 共用 Agent 卡片：Agent 列表（grid）、用户端当前绑定卡（bound）与更换弹窗（picker）统一使用。
  */
@@ -124,49 +137,44 @@ export function AgentCard(props: AgentCardProps) {
   if (props.variant === "picker") {
     const isCurrent = props.isCurrent === true;
     const selected = props.selected === true;
+    const disabled = props.disabled === true;
+    const body = (
+      <AgentCardInlineBody
+        name={props.name}
+        avatarSize="picker"
+        description={props.description}
+        badges={props.badges}
+      />
+    );
+    if (isCurrent) {
+      return <div className="agent-card-picker is-current">{body}</div>;
+    }
     return (
-      <button
-        type="button"
-        aria-pressed={selected}
-        disabled={isCurrent}
-        className={`agent-card-picker${selected ? " is-selected" : ""}${isCurrent ? " is-current" : ""}`}
-        onClick={() => {
-          if (!isCurrent) props.onSelect();
-        }}
+      <label
+        className={`agent-card-picker${selected ? " is-selected" : ""}${disabled ? " is-disabled" : ""}`}
       >
-        <AgentAvatar name={props.name} size="picker" />
-        <div className="agent-card-picker-copy">
-          <div className="agent-card-picker-head">
-            <strong>{props.name}</strong>
-            {props.badges}
-          </div>
-          {props.description && (
-            <p className="agent-card-picker-desc" title={props.description}>
-              {props.description}
-            </p>
-          )}
-        </div>
-        {!isCurrent && (
-          <span className="agent-card-picker-radio" aria-hidden="true">
-            {selected ? <CheckOutlined /> : null}
-          </span>
-        )}
-      </button>
+        {body}
+        <input
+          type="radio"
+          name={props.radioName}
+          checked={selected}
+          disabled={disabled}
+          onChange={props.onSelect}
+        />
+      </label>
     );
   }
 
   if (props.variant === "bound") {
     return (
       <article className="agent-card-bound" aria-label={props.name}>
-        <div className="agent-card-bound-main">
-          <AgentAvatar name={props.name} size="lg" />
-          <div className="agent-card-bound-copy">
-            <div className="agent-card-bound-head">
-              <strong>{props.name}</strong>
-              {props.badges}
-            </div>
-            {props.description && <p className="agent-card-bound-desc">{props.description}</p>}
-            {props.updatedAt && (
+        <AgentCardInlineBody
+          name={props.name}
+          avatarSize="lg"
+          description={props.description}
+          badges={props.badges}
+          meta={
+            props.updatedAt && (
               <div className="agent-card-bound-meta">
                 {t("updatedOnPrefix")}
                 <time
@@ -176,29 +184,24 @@ export function AgentCard(props: AgentCardProps) {
                   {formatRelativeAgentTime(props.updatedAt, t)}
                 </time>
               </div>
-            )}
-          </div>
-        </div>
+            )
+          }
+        />
         {props.actions && <div className="agent-card-bound-actions">{props.actions}</div>}
       </article>
     );
   }
 
   return (
+    // biome-ignore lint/a11y/useKeyWithClickEvents: 键盘入口由卡片内标题按钮提供
     <article
-      className={`agent-card${props.isBound ? " is-bound" : ""}`}
+      className="agent-card"
       aria-label={props.name}
       onClick={(event) => {
         if ((event.target as HTMLElement).closest(".agent-card-menu")) {
           return;
         }
         props.onOpen();
-      }}
-      onKeyDown={(event) => {
-        if (event.target === event.currentTarget && (event.key === "Enter" || event.key === " ")) {
-          event.preventDefault();
-          props.onOpen();
-        }
       }}
     >
       <div className="agent-card-hd">

@@ -154,7 +154,7 @@
 
 .screening-stacked-seg {
   height: 100%;
-  background: var(--color-primary);
+  background: var(--color-green-dot);
 }
 
 .screening-stacked-seg.is-alert {
@@ -198,7 +198,7 @@
 }
 
 .screening-cat-card.is-selected {
-  border-color: var(--color-primary);
+  border-color: var(--focus-outline);
   background: var(--color-green-soft);
 }
 
@@ -227,7 +227,7 @@
 .screening-cat-bar-fill {
   height: 100%;
   border-radius: var(--radius-pill);
-  background: var(--color-primary);
+  background: var(--color-green-dot);
 }
 
 .screening-cat-bar-fill.is-alert {
@@ -320,7 +320,7 @@
 }
 
 .screening-evidence-pin:hover {
-  border-color: var(--color-primary);
+  border-color: var(--focus-outline);
   background: var(--color-accent-soft);
 }
 
@@ -696,7 +696,7 @@
 }
 
 .screening-trend-bars > button[aria-pressed="true"] {
-  border-color: var(--color-primary);
+  border-color: var(--focus-outline);
   background: var(--color-green-soft);
 }
 

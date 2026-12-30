@@ -1454,7 +1454,7 @@
 }
 
 .agent-create-anchor-nav a:hover {
-  border-color: var(--admin-brand);
+  border-color: var(--focus-outline);
   color: var(--admin-select-text);
 }
 
@@ -3071,7 +3071,7 @@ html[lang="en"] .agent-cap-label {
 }
 
 .agent-chat-inbox:focus-within {
-  border-color: var(--color-primary);
+  border-color: var(--focus-outline);
 }
 
 .agent-chat-inbox textarea {

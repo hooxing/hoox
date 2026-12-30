@@ -831,15 +831,19 @@ input[type="checkbox"]:not(.ant-checkbox-input):not([role="switch"]):indetermina
 
 input[type="radio"]:not(.ant-radio-input, .ant-segmented-item-input):checked {
   border-color: var(--color-primary);
-  background: var(--surface-card);
+  background: var(--color-primary);
+}
+
+[data-theme="dark"] input[type="radio"]:not(.ant-radio-input, .ant-segmented-item-input):checked {
+  border-color: var(--color-green-dot);
 }
 
 input[type="radio"]:not(.ant-radio-input, .ant-segmented-item-input):checked::after {
   content: "";
-  width: 8px;
-  height: 8px;
+  width: 6px;
+  height: 6px;
   border-radius: 50%;
-  background: var(--color-primary);
+  background: var(--color-on-primary);
 }
 
 input[type="checkbox"]:not(.ant-checkbox-input):not([role="switch"]):disabled,
@@ -1143,13 +1147,6 @@ select:where(:not([multiple]):not([size]):disabled) {
   font-weight: var(--weight-semibold);
 }
 
-.agent-status-tag.is-warn {
-  background: var(--color-warn-soft);
-  border-color: var(--color-warn-border);
-  color: var(--color-warn-text);
-  font-weight: var(--weight-semibold);
-}
-
 /* 共用 Agent 卡片（Agent 列表、用户端已绑定视图、更换弹窗复用同一组件） */
 .agent-card {
   position: relative;
@@ -1173,11 +1170,6 @@ select:where(:not([multiple]):not([size]):disabled) {
 .agent-card:hover {
   border-color: var(--border-control);
   transform: translateY(-1px);
-}
-
-.agent-card:focus-visible {
-  outline: 2px solid var(--focus-outline);
-  outline-offset: 2px;
 }
 
 .agent-card-hd {
@@ -1261,7 +1253,36 @@ select:where(:not([multiple]):not([size]):disabled) {
   font-variant-numeric: tabular-nums;
 }
 
-/* 更换弹窗内的候选 Agent 卡片变体 */
+/* 横排 Agent 卡片共用主体（更换弹窗候选卡 & 用户端已绑定卡共用） */
+.agent-card-inline-main {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.agent-card-inline-copy {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.agent-card-inline-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 4px;
+}
+
+.agent-card-inline-head strong {
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+  color: var(--ink-primary);
+  overflow-wrap: anywhere;
+}
+
+/* 更换弹窗内的候选 Agent 卡片变体（使用共享单选控件） */
 .agent-card-picker {
   display: flex;
   align-items: flex-start;
@@ -1279,74 +1300,35 @@ select:where(:not([multiple]):not([size]):disabled) {
     background var(--motion-fast) ease;
 }
 
-.agent-card-picker:hover:not(:disabled) {
+.agent-card-picker:hover:not(.is-current):not(.is-disabled) {
   border-color: var(--border-control);
   background: var(--surface-subtle);
 }
 
-.agent-card-picker:focus-visible {
+.agent-card-picker:has(input:focus-visible) {
   outline: 2px solid var(--focus-outline);
   outline-offset: 1px;
 }
 
 .agent-card-picker.is-selected {
-  border-color: var(--color-primary);
-  box-shadow: inset 0 0 0 1px var(--color-primary);
+  border-color: var(--focus-outline);
+  box-shadow: inset 0 0 0 1px var(--focus-outline);
   background: var(--surface-card);
 }
 
-.agent-card-picker.is-current {
+.agent-card-picker.is-current,
+.agent-card-picker.is-disabled {
   opacity: 0.78;
   cursor: default;
 }
 
-.agent-card-picker-copy {
-  flex: 1 1 auto;
-  min-width: 0;
-}
-
-.agent-card-picker-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-  margin-bottom: 4px;
-}
-
-.agent-card-picker-head strong {
-  font-size: var(--text-sm);
-  font-weight: var(--weight-semibold);
-  color: var(--ink-primary);
-  overflow-wrap: anywhere;
-}
-
-.agent-card-picker-desc {
-  margin: 0;
+.agent-card-picker .agent-card-desc {
   font-size: 12.5px;
-  color: var(--ink-secondary);
   line-height: 1.45;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
 }
 
-.agent-card-picker-radio {
-  display: inline-grid;
-  place-items: center;
-  flex: 0 0 auto;
-  width: 18px;
-  height: 18px;
-  margin-top: 2px;
-  border-radius: 50%;
-  border: 1.5px solid var(--border-control);
-  color: var(--color-on-primary);
-  font-size: 10px;
-}
-
-.agent-card-picker.is-selected .agent-card-picker-radio {
-  border-color: var(--color-primary);
-  background: var(--color-primary);
+.agent-card-picker > input[type="radio"] {
+  margin-top: 3px;
 }
 
 /* 用户端主卡内已绑定 Agent 变体 */
@@ -1359,40 +1341,24 @@ select:where(:not([multiple]):not([size]):disabled) {
   flex-wrap: wrap;
 }
 
-.agent-card-bound-main {
-  display: flex;
-  align-items: flex-start;
+.agent-card-bound .agent-card-inline-main {
   gap: 14px;
-  min-width: 0;
   flex: 1 1 360px;
 }
 
-.agent-card-bound-copy {
-  min-width: 0;
-  flex: 1 1 auto;
-}
-
-.agent-card-bound-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
+.agent-card-bound .agent-card-inline-head {
   margin-bottom: 6px;
 }
 
-.agent-card-bound-head strong {
+.agent-card-bound .agent-card-inline-head strong {
   font-size: 15.5px;
-  font-weight: var(--weight-semibold);
-  color: var(--ink-primary);
-  overflow-wrap: anywhere;
 }
 
-.agent-card-bound-desc {
-  margin: 0;
+.agent-card-bound .agent-card-desc {
+  display: block;
   font-size: 13.5px;
-  color: var(--ink-secondary);
-  line-height: 1.55;
   max-width: 640px;
+  -webkit-line-clamp: unset;
 }
 
 .agent-card-bound-meta {

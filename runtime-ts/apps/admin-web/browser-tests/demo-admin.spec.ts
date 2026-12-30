@@ -335,8 +335,7 @@ const writes: readonly Write[] = [
     path: "agent-definitions",
     prepare: async (page, say) => {
       await page
-        .locator(".agent-card:not(.is-bound)")
-        .first()
+        .locator(".agent-card", { hasText: say("车辆调度助理", "Fleet dispatch assistant") })
         .locator(".agent-card-menu button")
         .click();
       await page

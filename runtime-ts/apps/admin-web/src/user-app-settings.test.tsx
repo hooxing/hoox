@@ -334,12 +334,13 @@ describe("P3 后台用户端设置与导航收敛", () => {
     if (!searchInput) throw new Error("弹窗缺少搜索框");
     act(() => setInputValue(searchInput, "错误码"));
     await settle();
-    expect(rebindDialog.querySelectorAll(".agent-card-picker")).toHaveLength(1);
+    expect(rebindDialog.querySelectorAll('input[type="radio"]')).toHaveLength(1);
     const supportCard = [
-      ...rebindDialog.querySelectorAll<HTMLButtonElement>(".agent-card-picker"),
-    ].find((btn) => btn.textContent?.includes("客户支持工程师"));
-    if (!supportCard) throw new Error("未找到候选卡片：客户支持工程师");
-    act(() => supportCard.click());
+      ...rebindDialog.querySelectorAll<HTMLLabelElement>("label.agent-card-picker"),
+    ].find((el) => el.textContent?.includes("客户支持工程师"));
+    const supportRadio = supportCard?.querySelector<HTMLInputElement>('input[type="radio"]');
+    if (!supportRadio) throw new Error("未找到候选单选框：客户支持工程师");
+    act(() => supportRadio.click());
     await settle();
     expect(rebindDialog.textContent).toContain("法务合规顾问 → 客户支持工程师");
     expect(findButton(rebindDialog, "确认更换").disabled).toBe(false);
@@ -930,16 +931,33 @@ describe("P3 后台用户端设置与导航收敛", () => {
     expect(updateUserAppFeatureSettings).not.toHaveBeenCalled();
   });
 
-  it("改绑收到过期 generation（409）后保留目标 Agent 选择，重新读取最新 generation 后重试成功", async () => {
+  it("改绑收到过期 generation（409）后自动刷新配置、保留目标选择并允许重试成功，保存中锁定候选", async () => {
     const staleError = new AdminApiError(
       "用户端设置已被其他管理员更新，请刷新后重试。",
       409,
       false,
     );
+    let resolveFirstSave: ((reason?: unknown) => void) | undefined;
+    const getUserAppSettings = vi
+      .fn<NonNullable<AdminControlApiContract["getUserAppSettings"]>>()
+      .mockResolvedValueOnce({
+        enabled: true,
+        boundAgentDefinitionId: legalDefinition.id,
+        generation: 2,
+      })
+      .mockResolvedValueOnce({
+        enabled: true,
+        boundAgentDefinitionId: legalDefinition.id,
+        generation: 3,
+      });
     const updateUserAppSettings = vi
       .fn<NonNullable<AdminControlApiContract["updateUserAppSettings"]>>()
-      .mockRejectedValueOnce(staleError)
-      .mockRejectedValueOnce(staleError)
+      .mockImplementationOnce(
+        () =>
+          new Promise((_resolve, reject) => {
+            resolveFirstSave = reject;
+          }),
+      )
       .mockResolvedValueOnce({
         enabled: true,
         boundAgentDefinitionId: supportDefinition.id,
@@ -947,11 +965,7 @@ describe("P3 后台用户端设置与导航收敛", () => {
       });
     const onUserAppChanged = vi.fn();
     const controlApi = {
-      getUserAppSettings: vi.fn(async () => ({
-        enabled: true,
-        boundAgentDefinitionId: legalDefinition.id,
-        generation: 2,
-      })),
+      getUserAppSettings,
       updateUserAppSettings,
       getIdentityConfiguration: vi.fn(async () => makeIdentity()),
       updateIdentityConfiguration: vi.fn(async () => makeIdentity()),
@@ -960,31 +974,13 @@ describe("P3 后台用户端设置与导航收敛", () => {
       listAgentDefinitions: vi.fn(async () => makeAgentList()),
     } as unknown as AgentDefinitionApiContract;
 
-    const container = document.createElement("div");
-    document.body.append(container);
-    const client = new QueryClient({
-      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-    });
-    clients.push(client);
-    const root = createRoot(container);
-    roots.push(root);
-    const renderWithSettings = (settingsProp?: UserAppSettingsDto) => {
-      act(() =>
-        root.render(
-          <ConfigProvider button={{ autoInsertSpace: false }}>
-            <QueryClientProvider client={client}>
-              <UserAppSettingsPage
-                controlApi={controlApi}
-                agentApi={agentApi}
-                {...(settingsProp === undefined ? {} : { userAppSettings: settingsProp })}
-                onUserAppChanged={onUserAppChanged}
-              />
-            </QueryClientProvider>
-          </ConfigProvider>,
-        ),
-      );
-    };
-    renderWithSettings();
+    const container = mount(
+      <UserAppSettingsPage
+        controlApi={controlApi}
+        agentApi={agentApi}
+        onUserAppChanged={onUserAppChanged}
+      />,
+    );
 
     await waitForAssertion(() => {
       expect(container.textContent).toContain("法务合规顾问");
@@ -995,11 +991,12 @@ describe("P3 后台用户端设置与导航收敛", () => {
     await waitForAssertion(() => {
       const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
       if (!dialog) throw new Error("未打开更换绑定 Agent 弹窗");
-      const card = [...dialog.querySelectorAll<HTMLButtonElement>(".agent-card-picker")].find(
-        (btn) => btn.textContent?.includes("客户支持工程师"),
+      const label = [...dialog.querySelectorAll<HTMLLabelElement>("label.agent-card-picker")].find(
+        (el) => el.textContent?.includes("客户支持工程师"),
       );
-      if (!card) throw new Error("未找到候选卡片");
-      act(() => card.click());
+      const radio = label?.querySelector<HTMLInputElement>('input[type="radio"]');
+      if (!radio) throw new Error("未找到候选单选框");
+      act(() => radio.click());
     });
 
     const confirmClick = () => {
@@ -1008,10 +1005,19 @@ describe("P3 后台用户端设置与导航收敛", () => {
       act(() => findButton(dialog, "确认更换").click());
     };
 
-    // 首次提交使用过期 generation=2，收到 409 后弹窗保持打开并保留所选目标 Agent。
+    // 提交进行中锁定候选单选框，防止改选其他目标
     confirmClick();
     await waitForAssertion(() => {
+      const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
+      const radio = dialog?.querySelector<HTMLInputElement>('input[type="radio"]');
+      expect(radio?.disabled).toBe(true);
+    });
+
+    // 首次提交收到 409：弹窗保持打开、保留所选目标并自动重新读取最新 generation=3
+    act(() => resolveFirstSave?.(staleError));
+    await waitForAssertion(() => {
       expect(updateUserAppSettings).toHaveBeenCalledTimes(1);
+      expect(getUserAppSettings).toHaveBeenCalledTimes(2);
       const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
       expect(dialog?.textContent).toContain("法务合规顾问 → 客户支持工程师");
       expect(dialog?.querySelector(".ant-alert-error")?.textContent).toContain(
@@ -1025,41 +1031,173 @@ describe("P3 后台用户端设置与导航收敛", () => {
       boundAgentDefinitionId: supportDefinition.id,
     });
 
-    // 刷新前再次点击沿用相同 requestId（幂等重放保护）。
+    // 再次点击确认，使用自动刷新后的 generation=3 与新 requestId 提交成功
     confirmClick();
     await waitForAssertion(() => {
       expect(updateUserAppSettings).toHaveBeenCalledTimes(2);
-    });
-    expect(updateUserAppSettings.mock.calls[1]?.[0].requestId).toBe(firstPayload?.requestId);
-    expect(updateUserAppSettings.mock.calls[1]?.[0].expectedGeneration).toBe(2);
-
-    // 重新读取服务端最新 generation=3（经 userAppSettings 同步）后重试，使用新 requestId 且成功关闭弹窗。
-    renderWithSettings({
-      enabled: true,
-      boundAgentDefinitionId: legalDefinition.id,
-      generation: 3,
-    });
-    await waitForAssertion(() => {
-      const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
-      expect(dialog?.textContent).toContain("法务合规顾问 → 客户支持工程师");
-    });
-    confirmClick();
-    await waitForAssertion(() => {
-      expect(updateUserAppSettings).toHaveBeenCalledTimes(3);
       expect(container.textContent).toContain("用户端已切换绑定为「客户支持工程师」");
       expect(document.querySelector('[role="dialog"]')).toBeNull();
     });
-    const thirdPayload = updateUserAppSettings.mock.calls[2]?.[0];
-    expect(thirdPayload).toMatchObject({
+    const secondPayload = updateUserAppSettings.mock.calls[1]?.[0];
+    expect(secondPayload).toMatchObject({
       expectedGeneration: 3,
       enabled: true,
       boundAgentDefinitionId: supportDefinition.id,
     });
-    expect(thirdPayload?.requestId).not.toBe(firstPayload?.requestId);
-    expect(onUserAppChanged).toHaveBeenCalledWith({
+    expect(secondPayload?.requestId).not.toBe(firstPayload?.requestId);
+    expect(onUserAppChanged).toHaveBeenLastCalledWith({
       enabled: true,
       boundAgentDefinitionId: supportDefinition.id,
       generation: 4,
     });
+  });
+
+  it("用户端配置降级时不误标「用户端使用中」，换绑弹窗区分加载中、失败重试与无其他已发布 Agent", async () => {
+    let resolveAgents: ((value: AdminAgentDefinitionList) => void) | undefined;
+    const onlyCurrentList: AdminAgentDefinitionList = {
+      ...makeAgentList(),
+      items: [makeAgentList().items[0]!],
+    };
+    const listAgentDefinitions = vi
+      .fn<AgentDefinitionApiContract["listAgentDefinitions"]>()
+      .mockResolvedValueOnce(makeAgentList())
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveAgents = resolve;
+          }),
+      )
+      .mockRejectedValueOnce(new Error("agent list failed"))
+      .mockResolvedValueOnce(onlyCurrentList);
+    const controlApi = {
+      getUserAppSettings: vi.fn(async () => ({
+        enabled: true,
+        boundAgentDefinitionId: "agent_default",
+        generation: 0,
+        degraded: true as const,
+      })),
+    } as unknown as AdminControlApiContract;
+    const agentApi = { listAgentDefinitions } as unknown as AgentDefinitionApiContract;
+
+    // 1. 降级配置不标「用户端使用中」
+    const degradedContainer = mount(
+      <UserAppSettingsPage controlApi={controlApi} agentApi={agentApi} />,
+    );
+    await settle();
+    expect(degradedContainer.textContent).not.toContain("用户端使用中");
+
+    // 2. 列表延迟加载 -> 弹窗展示加载中；加载完成后展示候选
+    const liveControlApi = {
+      getUserAppSettings: vi.fn(async () => ({
+        enabled: true,
+        boundAgentDefinitionId: legalDefinition.id,
+        generation: 1,
+      })),
+    } as unknown as AdminControlApiContract;
+    const container = mount(
+      <UserAppSettingsPage controlApi={liveControlApi} agentApi={agentApi} />,
+    );
+    await settle();
+    act(() => findButton(container, "更换").click());
+    await waitForAssertion(() => {
+      const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
+      expect(dialog?.querySelector('[aria-label="正在读取 Agent 列表"]')).not.toBeNull();
+    });
+    act(() => resolveAgents?.(makeAgentList()));
+    await waitForAssertion(() => {
+      const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
+      expect(dialog?.textContent).toContain("客户支持工程师");
+    });
+    act(() => findButton(document.querySelector('[role="dialog"]')!, "取消").click());
+    await settle();
+
+    // 3. 列表加载失败 -> 弹窗展示错误与重试；重试后只有当前已绑定项 -> 提示「没有其他已发布的 Agent」
+    const retryContainer = mount(
+      <UserAppSettingsPage controlApi={liveControlApi} agentApi={agentApi} />,
+    );
+    await settle();
+    act(() => findButton(retryContainer, "更换").click());
+    await waitForAssertion(() => {
+      const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
+      expect(dialog?.querySelector(".ant-alert-error")).not.toBeNull();
+      findButton(dialog!, "重试");
+    });
+    act(() => findButton(document.querySelector('[role="dialog"]')!, "重试").click());
+    await waitForAssertion(() => {
+      const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
+      expect(dialog?.textContent).toContain("没有其他已发布的 Agent");
+      expect(findButton(dialog!, "确认更换").disabled).toBe(true);
+    });
+  });
+
+  it("账号方式卡片的「使用中」按服务端已保存配置显示，双开时同时标记且不随切换表单变化", async () => {
+    const makeControl = (identityValue: IdentityAdminConfigurationDto) =>
+      ({
+        getUserAppSettings: vi.fn(async () => ({
+          enabled: true,
+          boundAgentDefinitionId: legalDefinition.id,
+          generation: 1,
+        })),
+        getIdentityConfiguration: vi.fn(async () => identityValue),
+      }) as unknown as AdminControlApiContract;
+    const agentApi = {
+      listAgentDefinitions: vi.fn(async () => makeAgentList()),
+    } as unknown as AgentDefinitionApiContract;
+
+    // 仅自定义登录开启（disableBuiltinLogin: true）：切到自带登录表单也不把自带登录标成「使用中」
+    const externalOnly = mount(
+      <UserAppSettingsPage
+        controlApi={makeControl(
+          makeIdentity({
+            customOidc: {
+              enabled: true,
+              displayName: "企业统一登录",
+              protocol: "oidc",
+              issuerUrl: "https://sso.example.com",
+              clientId: "cid",
+              secretConfigured: true,
+              scopes: ["openid"],
+              disableBuiltinLogin: true,
+            },
+          }),
+        )}
+        agentApi={agentApi}
+        initialTab="auth"
+      />,
+    );
+    await settle();
+    const cards1 = [...externalOnly.querySelectorAll<HTMLButtonElement>(".user-app-mode-card")];
+    expect(cards1[0]?.textContent).not.toContain("使用中");
+    expect(cards1[1]?.textContent).toContain("使用中");
+    act(() => cards1[0]?.click());
+    await settle();
+    expect(cards1[0]?.textContent).not.toContain("使用中");
+    expect(cards1[1]?.textContent).toContain("使用中");
+
+    // 两种登录同时开启（disableBuiltinLogin: false）：两张卡片均标「使用中」
+    const bothEnabled = mount(
+      <UserAppSettingsPage
+        controlApi={makeControl(
+          makeIdentity({
+            customOidc: {
+              enabled: true,
+              displayName: "企业统一登录",
+              protocol: "oidc",
+              issuerUrl: "https://sso.example.com",
+              clientId: "cid",
+              secretConfigured: true,
+              scopes: ["openid"],
+              disableBuiltinLogin: false,
+            },
+          }),
+        )}
+        agentApi={agentApi}
+        initialTab="auth"
+      />,
+    );
+    await settle();
+    const cards2 = [...bothEnabled.querySelectorAll<HTMLButtonElement>(".user-app-mode-card")];
+    expect(cards2[0]?.textContent).toContain("使用中");
+    expect(cards2[1]?.textContent).toContain("使用中");
   });
 });

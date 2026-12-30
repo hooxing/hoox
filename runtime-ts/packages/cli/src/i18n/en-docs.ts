@@ -210,7 +210,7 @@ const commandDocs: (typeof zhDocs)["commandDocs"] = {
   "playground start": {
     summary: "Start a trial run on a specific revision",
     fields:
-      "Each mocks value is the JSON to return. Key client tools by name and external tools by toolVersionId or modelToolName (toolVersionId takes precedence).\n" +
+      "Each mocks value is the JSON to return. Key client tools by name. Key HTTP and MCP tools by version ID, which is data.content.tools.externalTools[].versionId in hoox agent revision <definitionId> <revisionId> (tool names are not accepted). List only tools that revision has; one unknown key rejects the whole request.\n" +
       "Tools with a mock return it and aren't called. HTTP and MCP tools without one are called for real, as in a normal run, including writes, so point them at a test system. Client tools without a mock fail; to verify them, run the Agent from a client that implements them.",
     next: "hoox playground status <tenantId> <runId> --wait",
   },

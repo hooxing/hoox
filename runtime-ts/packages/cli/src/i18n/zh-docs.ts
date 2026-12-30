@@ -208,7 +208,7 @@ const commandDocs: Record<CommandName, CommandDoc> = {
   "playground start": {
     summary: "用指定版本发起一次试跑",
     fields:
-      "mocks 的值是模拟返回的 JSON。客户端工具用 name 作键，外部工具用 toolVersionId 或 modelToolName 作键（两者都有时优先用 toolVersionId）。\n" +
+      "mocks 的值是模拟返回的 JSON。客户端工具用 name 作键；HTTP 和 MCP 工具用版本 ID 作键，即 hoox agent revision <definitionId> <revisionId> 返回的 data.content.tools.externalTools[].versionId（不接受工具名）。只写该版本实际有的工具，多一个键整个请求会被拒绝。\n" +
       "填了 mock 的工具返回模拟值，不调用。未填的 HTTP 和 MCP 工具按正式运行真的调用，写操作也会执行，请接测试系统。未填的客户端工具调用失败，验证它请用接入该工具的正式客户端。",
     next: "hoox playground status <tenantId> <runId> --wait",
   },

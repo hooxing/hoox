@@ -6072,6 +6072,18 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
         },
         body: JSON.stringify({ definitionId, revisionId, threadId: thread, message: "续聊试跑" }),
       });
+    // 只替换最后的发包；快照读取、地址检查和许可消费都走真实实现。
+    // Session Factory 按包名加载注入到应用里的构建产物，这里须取同一份模块。
+    const { McpExternalToolTransport } = await import(
+      "../../runtime-ts/apps/agent-worker/node_modules/@hoox/tool-router/dist/index.js"
+    );
+    const sent =
+      origin === "playground"
+        ? vi
+            .spyOn(McpExternalToolTransport.prototype, "invoke")
+            .mockResolvedValue({ body: Buffer.from("订单已处理"), contentType: "text/plain" })
+        : undefined;
+    const sentTools = () => sent?.mock.calls.map(([call]) => call.tool.toolVersionId);
     try {
       if (origin === "playground") {
         const requestInit = {
@@ -6471,15 +6483,6 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
           allowPrivateAddresses: false,
         },
       );
-      // 只替换最后的发包；快照读取、地址检查和许可消费都走真实实现。
-      // Session Factory 按包名加载注入到应用里的构建产物，这里须取同一份模块。
-      const { McpExternalToolTransport } = await import(
-        "../../runtime-ts/apps/agent-worker/node_modules/@hoox/tool-router/dist/index.js"
-      );
-      const sent = vi
-        .spyOn(McpExternalToolTransport.prototype, "invoke")
-        .mockResolvedValue({ body: Buffer.from("订单已处理"), contentType: "text/plain" });
-      const sentTools = () => sent.mock.calls.map(([call]) => call.tool.toolVersionId);
       const consumedToolPermits = async (run: string) =>
         (
           await admin.query<{ tool_version_id: string }>(
@@ -6660,7 +6663,7 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
           [tenantA.tenant.id, next?.runId, generatedThreadId],
         );
         expect(pinned.rows).toEqual([{ revision_id: nextDraftId, input_text: "续聊试跑" }]);
-        sent.mockClear();
+        sent?.mockClear();
         faux.setResponses([
           fauxAssistantMessage(externalCalls()),
           fauxAssistantMessage("续聊完成"),
@@ -6673,12 +6676,11 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
             leaseMilliseconds: 30_000,
           }),
         ).toBe(1);
-        expect(sentTools().sort()).toEqual([mockedToolVersionId, realToolVersionId]);
+        expect(sentTools()?.sort()).toEqual([mockedToolVersionId, realToolVersionId]);
         expect(await consumedToolPermits(next?.runId ?? "")).toEqual([
           mockedToolVersionId,
           realToolVersionId,
         ]);
-        sent.mockRestore();
         await expect(prepareHistory.mock.results.at(-1)?.value).resolves.toMatchObject({
           messages: expect.arrayContaining([
             expect.objectContaining({ role: "user", text: "草稿试运行" }),
@@ -6697,6 +6699,7 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
         expect((await responseJson(succeeded)).data?.status).toBe("succeeded");
       }
     } finally {
+      sent?.mockRestore();
       await app.close();
     }
   }

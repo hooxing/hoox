@@ -1235,6 +1235,19 @@ it("Agent 评测跨集分页，每个评测集按 Agent 汇总最近完成批次
     ["history_finished", 2],
     ["history_repeat", 1],
   ]);
+  const latestEvaluated = data<BatchPage>(
+    await request(admin, "GET", `${history}&revisionId=${evaluated}&latestPerSuite=true`),
+  );
+  expect(latestEvaluated.items.map(({ batchId }) => batchId)).toEqual(["history_repeat"]);
+  const latestAll = data<BatchPage>(await request(admin, "GET", `${history}&latestPerSuite=true`));
+  expect(latestAll.items.map(({ batchId }) => batchId)).toEqual([
+    "history_new",
+    "history_other_suite",
+  ]);
+  expect(
+    (await request(admin, "GET", `${history}&latestPerSuite=true&cursor=${page.nextCursor}`))
+      .statusCode,
+  ).toBe(400);
   const suiteAgents = `${suites}/${one.suiteId}/agents`;
   const agentsPage = data<SuitePage>(await request(admin, "GET", `${suiteAgents}?limit=1`));
   expect(agentsPage.nextCursor).toBeDefined();

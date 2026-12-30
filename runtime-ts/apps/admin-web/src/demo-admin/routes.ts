@@ -80,14 +80,24 @@ export const routes: readonly Route[] = [
 
   get("/evaluations/batches", (request) => {
     // 查询参数里的标识是对外标识，路径参数之外需要自己换回。
+    const definition = sourceId(request.query.get("definitionId") ?? "");
     const suite = sourceId(request.query.get("suiteId") ?? "");
     const revision = sourceId(request.query.get("revisionId") ?? "");
+    const latestPerSuite = request.query.get("latestPerSuite") === "true";
+    const filtered = agentBatches.filter(
+      (batch) =>
+        (!definition || batch.target.definitionId === definition) &&
+        (!suite || batch.suiteId === suite) &&
+        (!revision || batch.target.revisionId === revision),
+    );
+    if (!latestPerSuite) return { items: filtered };
+    const seen = new Set<string>();
     return {
-      items: agentBatches.filter(
-        (batch) =>
-          (!suite || batch.suiteId === suite) &&
-          (!revision || batch.target.revisionId === revision),
-      ),
+      items: filtered.filter((batch) => {
+        if (seen.has(batch.suiteId)) return false;
+        seen.add(batch.suiteId);
+        return true;
+      }),
     };
   }),
   get(`/evaluation-suites/${segment}/agents`, (_, id) => ({

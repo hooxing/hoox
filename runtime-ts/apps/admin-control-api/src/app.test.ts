@@ -2463,12 +2463,22 @@ describe("仅提供独立评测路由", () => {
       expect((await app.inject({ url: `${suite}?limit=101`, headers })).statusCode).toBe(400);
       expect(evaluations.listAgentBatches).not.toHaveBeenCalled();
       expect(evaluations.listSuiteAgents).not.toHaveBeenCalled();
-      const query = { definitionId: "agent_one", revisionId: "rev_one", suiteId: "suite_test" };
+      const query = {
+        definitionId: "agent_one",
+        revisionId: "rev_one",
+        suiteId: "suite_test",
+        latestPerSuite: "true",
+      };
       const batchPage = await app.inject({ url: base, query, headers });
       const agentPage = await app.inject({ url: suite, query: { limit: "1" }, headers });
       expect(batchPage.json().data).toEqual({ items: [] });
       expect(agentPage.json().data).toEqual({ items: [] });
-      expect(evaluations.listAgentBatches).toHaveBeenCalledWith(expect.any(String), query);
+      expect(evaluations.listAgentBatches).toHaveBeenCalledWith(expect.any(String), {
+        definitionId: "agent_one",
+        revisionId: "rev_one",
+        suiteId: "suite_test",
+        latestPerSuite: true,
+      });
       expect(evaluations.listSuiteAgents).toHaveBeenCalledWith(expect.any(String), "suite_test", {
         limit: 1,
       });

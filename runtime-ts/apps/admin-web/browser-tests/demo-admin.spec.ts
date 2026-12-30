@@ -116,7 +116,7 @@ async function pick(page: Page, label: string) {
 const pages: ReadonlyArray<readonly [path: string, zh: string, en: string]> = [
   ["agent-definitions", "车辆调度助理", "Fleet dispatch assistant"],
   [`${agent}?tab=config`, "指令", "Instructions"],
-  [`${agent}?tab=verify`, "全部评测集", "All suites"],
+  [`${agent}?tab=verify`, "线上与草稿对比", "Live vs. draft"],
   [`${agent}?tab=delivery`, "API 接入", "API access"],
   ["evaluations", "共享单车复盘报告核验", "Bike-share review checks"],
   ["evaluations/report-checks", "注册用户对增量的贡献", "Growth from registered riders"],
@@ -437,10 +437,11 @@ test("版本原因与重复采样使用示例数据", async ({ page }) => {
   const content = page.locator(".platform-content");
   await expect(content).toContainText("发布原因：月度对照图和 Word 交付通过复核");
 
-  // 上一版每题跑了 3 次：记录里逐次列出，点进一次能切到另外两次。
+  // 上一版每题跑了 3 次：展开历史记录逐次列出，点进一次能切到另外两次。
   await page.goto(`${base}/${agent}?tab=verify&lang=zh-CN`);
+  await content.locator(".ev-history-toggle").click();
   await expect(content.getByTitle("连跑", { exact: true })).toHaveCount(3);
-  await content.locator(".ev-row-main").filter({ hasText: "1/3" }).click();
+  await content.locator(".ev-history-row").filter({ hasText: "1/3" }).click();
   await expect(content.locator(".ev-samples button")).toHaveCount(3);
   await content.getByRole("button", { name: /第 3 次/u }).click();
   await expect(content.locator(".ev-big")).toContainText("3");
@@ -493,21 +494,24 @@ test("手机尺寸下示例后台不横向溢出", async ({ page }) => {
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });
 
-for (const [lang, tab, compare] of [
-  ["zh-CN", "评测", "对比"],
-  ["en", "Evaluations", "Compare"],
+for (const [lang, tab, compareTwo, startCompare] of [
+  ["zh-CN", "评测", "对比两次", "开始对比"],
+  ["en", "Evaluations", "Compare two", "Compare"],
 ] as const) {
   test(`手机尺寸下 Agent 评测记录与对比不超出屏幕（${lang}）`, async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(`${base}/${agent}?lang=${lang}`);
     await page.getByRole("tab", { name: tab }).click();
-    const rows = page.locator(".ev-row");
-    await expect(rows.first()).toBeVisible();
     const fits = () => page.evaluate(() => document.documentElement.scrollWidth);
+    await expect(page.locator(".ev-compare-section")).toBeVisible();
     expect(await fits()).toBeLessThanOrEqual(390);
+    await page.locator(".ev-history-toggle").click();
+    await page.getByRole("button", { name: compareTwo, exact: true }).click();
+    const rows = page.locator(".ev-history-row");
+    await expect(rows.first()).toBeVisible();
     await rows.nth(0).getByRole("checkbox").check();
     await rows.nth(1).getByRole("checkbox").check();
-    await page.getByRole("button", { name: compare, exact: true }).click();
+    await page.getByRole("button", { name: startCompare, exact: true }).click();
     await expect(page.locator(".ev-compare-card")).toHaveCount(2);
     expect(await fits()).toBeLessThanOrEqual(390);
   });

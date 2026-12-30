@@ -5490,6 +5490,14 @@
               "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{2,127}$",
               "type": "string"
             }
+          },
+          {
+            "name": "latestPerSuite",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -5498,7 +5506,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Schema_a080f278f10c0a95"
+                  "$ref": "#/components/schemas/Schema_09cf9a23888d62eb"
                 }
               }
             }
@@ -5602,7 +5610,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Schema_7e0de0cff04ecaab"
+                  "$ref": "#/components/schemas/Schema_5e0fcf5cd33291d2"
                 }
               }
             }
@@ -15092,7 +15100,7 @@
           }
         }
       },
-      "Schema_efcd440be49c5fcc": {
+      "Schema_4c581b38e0b6d944": {
         "additionalProperties": false,
         "type": "object",
         "required": [
@@ -15217,6 +15225,11 @@
             "maximum": 9007199254740991,
             "type": "integer"
           },
+          "caseSetDigest": {
+            "minLength": 1,
+            "maxLength": 64,
+            "type": "string"
+          },
           "samples": {
             "maxItems": 5,
             "type": "array",
@@ -15226,7 +15239,7 @@
           }
         }
       },
-      "Schema_a080f278f10c0a95": {
+      "Schema_09cf9a23888d62eb": {
         "additionalProperties": false,
         "type": "object",
         "required": ["version", "requestId", "data"],
@@ -15250,7 +15263,7 @@
                 "maxItems": 100,
                 "type": "array",
                 "items": {
-                  "$ref": "#/components/schemas/Schema_efcd440be49c5fcc"
+                  "$ref": "#/components/schemas/Schema_4c581b38e0b6d944"
                 }
               },
               "nextCursor": {
@@ -15262,7 +15275,7 @@
           }
         }
       },
-      "Schema_b33022765f78117a": {
+      "Schema_f033e896984c454b": {
         "additionalProperties": false,
         "type": "object",
         "required": ["definitionId", "displayName", "batchCount", "latestCompletedBatch"],
@@ -15284,7 +15297,7 @@
           "latestCompletedBatch": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/Schema_efcd440be49c5fcc"
+                "$ref": "#/components/schemas/Schema_4c581b38e0b6d944"
               },
               {
                 "type": "null"
@@ -15293,7 +15306,7 @@
           }
         }
       },
-      "Schema_7e0de0cff04ecaab": {
+      "Schema_5e0fcf5cd33291d2": {
         "additionalProperties": false,
         "type": "object",
         "required": ["version", "requestId", "data"],
@@ -15317,7 +15330,7 @@
                 "maxItems": 100,
                 "type": "array",
                 "items": {
-                  "$ref": "#/components/schemas/Schema_b33022765f78117a"
+                  "$ref": "#/components/schemas/Schema_f033e896984c454b"
                 }
               },
               "nextCursor": {

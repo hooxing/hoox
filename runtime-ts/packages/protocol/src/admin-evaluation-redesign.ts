@@ -760,6 +760,7 @@ const EvaluationHistoryBatch = Type.Object(
     ...historyBatchFields,
     suiteName: suiteFields.name,
     revision: Version,
+    caseSetDigest: Type.Optional(Type.String({ minLength: 1, maxLength: 64 })),
     samples: Type.Optional(
       Type.Array(
         Type.Object(
@@ -1392,6 +1393,7 @@ export const evaluationRedesignRoutes = {
         definitionId: IdSchema,
         suiteId: Type.Optional(IdSchema),
         revisionId: Type.Optional(IdSchema),
+        latestPerSuite: Type.Optional(Type.Boolean()),
       },
       strict,
     ),

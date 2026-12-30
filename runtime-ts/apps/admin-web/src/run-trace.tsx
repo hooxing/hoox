@@ -718,7 +718,6 @@ export function RunTrace({
                 step={step}
                 steps={shownSteps}
                 runDurationMs={duration}
-                playground={run?.origin === "playground"}
                 isFinal={finished && step === finalReply(shownSteps)}
                 failure={run?.status === "failed" && step === errorStep ? errorDetail : null}
                 onSelect={jump}

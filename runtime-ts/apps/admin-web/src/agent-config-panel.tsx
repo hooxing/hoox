@@ -2075,7 +2075,6 @@ export function AgentConfigPanel({
       title = t("mockToolsDrawerTitle");
       body = (
         <div className="agent-drawer-stack">
-          <p className="agent-muted-text">{t("playgroundMockSaveHint")}</p>
           <textarea
             className="agent-f-textarea mono"
             aria-label={t("mockToolResults")}

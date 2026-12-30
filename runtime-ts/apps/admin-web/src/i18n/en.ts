@@ -2452,13 +2452,8 @@ export const en = {
   selectVersion: "Select version",
   versionOptionLabel: "Version {1} · {2}",
   mockToolResults: "Mocked tool results (JSON)",
-  playgroundMockRequired:
-    "Trial runs need mock results for these tools because real calls are skipped.",
-  openMockSettings: "Set mock results",
   fillMockExample: "Fill in example",
-  playgroundMockMissing: "The trial skipped this tool call because no mock result was set.",
-  mockToolResultsHint:
-    "Keys are tool version IDs or names; values are mock JSON responses. Sandbox commands and skill scripts still run with live network access.",
+  mockToolResultsHint: "Keys are tool version IDs or names; values are mock JSON responses.",
   mockConfigInvalid: "The mock configuration must be a valid JSON object.",
   userMessage: "User message",
   userMessagePlaceholder: "Enter a question for this version to answer",
@@ -3439,8 +3434,6 @@ export const en = {
   autoSavedDraftToast: "Auto-saved as draft v{1}",
   savedDraftToast: "Saved as draft v{1}",
   missingRequiredFieldsToast: "Please fill in: {1}",
-  externalToolsMockPill: "{1} external tools mocked · Edit",
-  externalToolsMockMissingPill: "{1} tool mock pending",
   mockToolsDrawerTitle: "Mock tool results",
   sendMessagePlaceholder: "Message {1}",
   sendAction: "Send",
@@ -3478,8 +3471,6 @@ export const en = {
   needsFixTag: "Needs fix",
   ptcConflictTag: "Conflicts with client tools",
   clientToolCountTag: "{1}",
-  playgroundMockSaveHint:
-    "Playground does not call external or client tools for real; sandbox commands and skill scripts still run normally.",
   sandboxLabel: "Sandbox",
   maxSuggestedQuestionsHint: "Up to 12 questions",
   traceSystem: "System",

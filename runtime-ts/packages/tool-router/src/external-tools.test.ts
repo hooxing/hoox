@@ -140,19 +140,26 @@ describe("外部工具运行骨架", () => {
   });
 
   it.each(["http", "mcp"] as const)(
-    "Playground 的 %s 工具缺少 Mock 时失败关闭，不做 DNS、许可消费或 Transport",
+    "Playground 只模拟填了 Mock 的工具，没填的 %s 工具按正式路径真的调用一次",
     async (source) => {
-      const invoke = vi.fn(async () => ({
+      const invoke = vi.fn(async (_call: { readonly tool: ExternalToolVersion }) => ({
         body: new TextEncoder().encode("real"),
         contentType: "text/plain",
       }));
-      const resolveAddresses = vi.fn(async () => ["8.8.8.8"]);
       const authorizeAndConsume = vi.fn(consumePermit);
-      const persistStarted = vi.fn(async () => undefined);
-      const receipts: string[] = [];
-      const selected: ExternalToolVersion =
+      const ports = {
+        runOrigin: "playground" as const,
+        playgroundMocks: { http__lookup: { answer: "simulated" } },
+        getCallContext: () => ({ tenantId: "tenant", threadId: "thread", runId: "run" }),
+        persistStarted: async () => undefined,
+        authorizeAndConsume,
+        transport: { invoke },
+        recordReceipt: async () => undefined,
+        requireRecovery: async () => undefined,
+      };
+      const unmocked: ExternalToolVersion =
         source === "http"
-          ? toolVersion
+          ? { ...toolVersion, modelToolName: "http__other" }
           : {
               toolVersionId: "tv1",
               source: "mcp",
@@ -168,26 +175,22 @@ describe("外部工具运行骨架", () => {
               idempotent: toolVersion.idempotent,
               credentialRef: null,
             };
-      const tool = createExternalToolAgentTool(selected, {
-        runOrigin: "playground",
-        playgroundMocks: {},
-        resolveAddresses,
-        getCallContext: () => ({ tenantId: "tenant", threadId: "thread", runId: "run" }),
-        persistStarted,
-        authorizeAndConsume,
-        transport: { invoke },
-        recordReceipt: async ({ receipt }) => {
-          receipts.push(receipt);
-        },
-        requireRecovery: async () => undefined,
+
+      const mocked = await createExternalToolAgentTool(toolVersion, ports).execute("mocked-call", {
+        value: "q",
       });
-      const result = await tool.execute("unmocked-call", { value: "q" });
-      expect(result.details).toEqual({ error: "PLAYGROUND_MOCK_NOT_CONFIGURED" });
-      expect(persistStarted).toHaveBeenCalledOnce();
-      expect(resolveAddresses).not.toHaveBeenCalled();
-      expect(authorizeAndConsume).not.toHaveBeenCalled();
+      expect(mocked.details).toMatchObject({ executionMode: "mock" });
       expect(invoke).not.toHaveBeenCalled();
-      expect(parseControlledToolReceipt(receipts[0] ?? "")).toMatchObject({ outcome: "failed" });
+      expect(authorizeAndConsume).not.toHaveBeenCalled();
+
+      const real = await createExternalToolAgentTool(unmocked, ports).execute("real-call", {
+        value: "q",
+      });
+      expect(real.content).toEqual([{ type: "text", text: expect.stringContaining("real") }]);
+      expect(real.details).not.toHaveProperty("executionMode");
+      expect(authorizeAndConsume).toHaveBeenCalledOnce();
+      expect(invoke).toHaveBeenCalledOnce();
+      expect(invoke.mock.calls[0]?.[0].tool.modelToolName).toBe(unmocked.modelToolName);
     },
   );
 

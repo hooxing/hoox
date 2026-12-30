@@ -208,8 +208,8 @@ const commandDocs: Record<CommandName, CommandDoc> = {
   "playground start": {
     summary: "用指定版本发起一次试跑",
     fields:
-      "mocks 的值是模拟返回的 JSON。客户端工具用 name 作键，外部工具用 toolVersionId 或 modelToolName 作键（两者都有时优先用 toolVersionId）。\n" +
-      "试跑只模拟客户端工具和外部工具，未配置对应 mock 时调用失败。验证真实外部工具可用未配置该工具返回值的评测或正式运行；验证真实客户端工具请用接入该工具的正式客户端。",
+      "mocks 的值是模拟返回的 JSON。客户端工具用 name 作键；HTTP 和 MCP 工具用版本 ID 作键，即 hoox agent revision <definitionId> <revisionId> 返回的 data.content.tools.externalTools[].versionId（不接受工具名）。只写该版本实际有的工具，多一个键整个请求会被拒绝。\n" +
+      "填了 mock 的工具返回模拟值，不调用。未填的 HTTP 和 MCP 工具按正式运行真的调用，写操作也会执行，请接测试系统。未填的客户端工具调用失败，验证它请用接入该工具的正式客户端。",
     next: "hoox playground status <tenantId> <runId> --wait",
   },
   "playground status": {
@@ -424,6 +424,7 @@ const guideTopics: Readonly<Record<GuideTopic, GuideText>> = {
     title: "试跑并读取 trace",
     body: `## 试跑并读取 trace
 1. hoox playground start --input run.json（固定草稿 revisionId，输入用合成数据）。
+   未填 mocks 的 HTTP 和 MCP 工具会真的调用（含写操作），请接测试系统。
 2. hoox playground status <tenantId> <runId> --wait（退出码 6 表示仍在运行，用原 ID 继续查）。
    --wait 被 Ctrl+C 或 SIGTERM 中断时任务继续执行，按标准错误里的命令接着查。
    部署重启造成的 502、503、504 会自动退避重试约一分钟。仍报 retryable: true 时稍后重新执行；

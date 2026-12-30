@@ -558,30 +558,6 @@ describe("合并前评审问题", () => {
     expect(searched.textContent).toContain("这次运行已停止");
   });
 
-  it("只有结构权限时仍提示工具缺少模拟值", async () => {
-    const value = detail(false, { status: "failed", origin: "playground" });
-    const [record] = value.timeline.records;
-    const view = trace(
-      apiFor({
-        ...value,
-        timeline: {
-          ...value.timeline,
-          records: [
-            {
-              ...(record as NonNullable<typeof record>),
-              kind: "tool",
-              event: "http__lookup",
-              status: "failed",
-              detail: { failureCode: "PLAYGROUND_MOCK_NOT_CONFIGURED" },
-            },
-          ],
-        },
-      }),
-    );
-    await settle();
-    expect(rows(view)[0]?.textContent).toContain("未设置模拟返回值");
-  });
-
   it("英文界面的子任务标签和结构摘要不出现中文", async () => {
     const english = (api: RunExplorerApiContract) =>
       render(

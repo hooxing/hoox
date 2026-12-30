@@ -210,8 +210,8 @@ const commandDocs: (typeof zhDocs)["commandDocs"] = {
   "playground start": {
     summary: "Start a trial run on a specific revision",
     fields:
-      "Each mocks value is the JSON to return. Key client tools by name and external tools by toolVersionId or modelToolName (toolVersionId takes precedence).\n" +
-      "Playground simulates client and external tools. Calls without a matching mock fail. To verify a real external call, use an evaluation without a configured response for that tool or run the Agent normally. To verify client tools, run the Agent from a client that implements them.",
+      "Each mocks value is the JSON to return. Key client tools by name. Key HTTP and MCP tools by version ID, which is data.content.tools.externalTools[].versionId in hoox agent revision <definitionId> <revisionId> (tool names are not accepted). List only tools that revision has; one unknown key rejects the whole request.\n" +
+      "Tools with a mock return it and aren't called. HTTP and MCP tools without one are called for real, as in a normal run, including writes, so point them at a test system. Client tools without a mock fail; to verify them, run the Agent from a client that implements them.",
     next: "hoox playground status <tenantId> <runId> --wait",
   },
   "playground status": {
@@ -433,6 +433,7 @@ const guideTopics: (typeof zhDocs)["guideTopics"] = {
     title: "Try it and read the trace",
     body: `## Try it and read the trace
 1. hoox playground start --input run.json (pins a draft revisionId; use synthetic input).
+   HTTP and MCP tools without a mock are called for real, including writes; point them at a test system.
 2. hoox playground status <tenantId> <runId> --wait (exit code 6 means it's still running; keep checking with the same IDs).
    If Ctrl+C or SIGTERM interrupts --wait, the task keeps running; continue with the command printed on stderr.
    502, 503 and 504 during a deployment restart are retried with backoff for about a minute. If you still get retryable: true, run it again later;

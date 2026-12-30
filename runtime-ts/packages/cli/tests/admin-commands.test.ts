@@ -71,8 +71,9 @@ describe("hoox 管理工作流", () => {
     const usage = stdout.mock.calls[0]?.[0];
     expect(usage).toContain('"mocks"');
     expect(usage).toContain('"lookup_order"');
-    expect(usage).toContain("toolVersionId");
-    expect(usage).toContain("modelToolName");
+    expect(usage).toContain('"tool_version_example"');
+    expect(usage).toContain("tools.externalTools[].versionId");
+    expect(usage).not.toContain("modelToolName");
   });
 
   it.each([["create"], ["save", "agent_example"]])(

@@ -415,13 +415,6 @@ export function TraceList({
   );
 }
 
-/** 试跑缺模拟值时工具没有被调用，错误码可能只在原始记录里。 */
-const mockMissing = (step: TraceStep) =>
-  step.isError &&
-  `${step.errorCode ?? ""}${JSON.stringify(step.raw ?? "")}`.includes(
-    "PLAYGROUND_MOCK_NOT_CONFIGURED",
-  );
-
 function RowBody({ step }: { readonly step: TraceStep }) {
   const { t } = useAdminCopy();
   if (step.kind === "tool") {
@@ -433,8 +426,6 @@ function RowBody({ step }: { readonly step: TraceStep }) {
         )}
         {step.isRunning ? (
           t("traceRunning")
-        ) : mockMissing(step) ? (
-          t("playgroundMockMissing")
         ) : step.isError ? (
           <span className="trace-bad">
             {oneLine(operationDetail(step.errorMessage ?? "", step.errorCode, t))}
@@ -508,7 +499,6 @@ export function TracePane({
   step,
   steps,
   runDurationMs,
-  playground,
   isFinal,
   onSelect,
   failure,
@@ -517,7 +507,6 @@ export function TracePane({
   readonly step: TraceStep | undefined;
   readonly steps: readonly TraceStep[];
   readonly runDurationMs: number;
-  readonly playground: boolean;
   /** 整次运行最后的回复。 */
   readonly isFinal: boolean;
   readonly onSelect: (id: string) => void;
@@ -583,7 +572,6 @@ export function TracePane({
       )}
       {failure}
       <div className="trace-body">
-        {playground && mockMissing(step) && <p>{t("playgroundMockMissing")}</p>}
         {tab === "raw" ? (
           <>
             <CopyJson value={step.raw} />

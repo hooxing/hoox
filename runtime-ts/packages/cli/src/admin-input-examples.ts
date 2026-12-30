@@ -150,7 +150,11 @@ export function adminInputExamples(): Partial<Record<Operation, object>> {
       definitionId: "agent_example",
       revisionId: "revision_example",
       message: examples.playgroundMessage,
-      mocks: { lookup_order: { found: true, status: "shipped" } },
+      mocks: {
+        // 客户端工具用 name，HTTP 和 MCP 工具用版本 ID。
+        lookup_order: { found: true, status: "shipped" },
+        tool_version_example: { found: true },
+      },
     },
     createEvaluationSuite: { ...examples.suite, reviewer },
     updateEvaluationSuite: { expectedContentVersion: 1, changes: { reviewer } },

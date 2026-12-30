@@ -494,6 +494,7 @@ describe("Agent 卡片列表、共用顶栏与左配置右试跑", () => {
       message: "第一轮问题",
     });
     expect(startRun.mock.calls[0]?.[0].threadId).toBeUndefined();
+    expect(startRun.mock.calls[0]?.[0].mocks).toEqual({});
 
     // 只显示思考、工具调用和回复；时间线里的状态流转、Agent 启停不进对话。
     const chat = view.querySelector(".agent-chat-msgs")!;
@@ -1061,6 +1062,11 @@ describe("Agent 卡片列表、共用顶栏与左配置右试跑", () => {
       </AntApp>,
     );
     await settle();
+
+    // 没填模拟时入口是平常样子，不催填。
+    const entry = view.querySelector(".agent-chat-above .agent-runs-as.is-clickable")!;
+    expect(entry.textContent).toBe("模拟返回值");
+    expect(entry.classList.contains("is-warn")).toBe(false);
 
     // 打开模拟返回值抽屉并设置第一份 mock
     act(() =>

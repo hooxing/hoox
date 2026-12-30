@@ -19,6 +19,7 @@ import {
   isoTimestamp,
   type Membership,
   membershipId,
+  normalizeExternalToolSchema,
   rehydrateMembership,
   rehydrateTenant,
   rehydrateThread,
@@ -113,6 +114,7 @@ import {
   PgRenamePersonalThreadCommand,
 } from "../../runtime-ts/packages/persistence/src/pg-core-repositories.js";
 import { PgMemoryIngestionStore } from "../../runtime-ts/packages/persistence/src/pg-memory-ingestion.js";
+import { PgExternalToolSnapshotReader } from "../../runtime-ts/packages/persistence/src/pg-external-tool-snapshot-reader.js";
 import { PgPlaygroundRepository } from "../../runtime-ts/packages/persistence/src/pg-playground.js";
 import { PgResourceFilesystemCatalog } from "../../runtime-ts/packages/persistence/src/pg-resource-filesystem.js";
 import { PgResourceUploadRepository } from "../../runtime-ts/packages/persistence/src/pg-resource-upload.js";
@@ -5921,6 +5923,19 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
     const nextDraftId = `m4-next-draft-${label}`;
     const revokedRevisionId = `m4-revoked-${label}`;
     let otherPlaygroundThreadId: ReturnType<typeof threadId> | undefined;
+    // 两个写工具：首轮只给其中一个填模拟返回，续聊两个都不填。
+    const mockedToolVersionId = `m4-mocked-${label}`;
+    const realToolVersionId = `m4-real-${label}`;
+    const toolInput = normalizeExternalToolSchema({
+      type: "object",
+      properties: { order: { type: "string" } },
+      required: ["order"],
+      additionalProperties: false,
+    });
+    const externalCalls = () => [
+      fauxToolCall("mcp__m4__mocked", { order: "A" }, { id: `m4-mocked-call-${randomUUID()}` }),
+      fauxToolCall("mcp__m4__real", { order: "B" }, { id: `m4-real-call-${randomUUID()}` }),
+    ];
     if (origin === "playground") {
       const otherPlaygroundThread = createThread({
         id: threadId(`m4-playground-other-thread-${label}`),
@@ -5942,11 +5957,24 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
       await admin.query(`INSERT INTO "${schema}".agent_definitions(id,status) VALUES($1,'draft')`, [
         definitionId,
       ]);
+      for (const [versionId, name] of [
+        [mockedToolVersionId, "mocked"],
+        [realToolVersionId, "real"],
+      ] as const) {
+        await admin.query(
+          `INSERT INTO "${schema}".external_tool_versions(tool_version_id,source,endpoint,model_tool_name,remote_tool_name,description,input_schema,input_schema_digest,timeout_ms,max_response_bytes,side_effect,idempotent,published_by,result_policy)
+           VALUES($1,'mcp','https://8.8.8.8/mcp',$2,$3,'处理订单',$4,$5,1000,512,'write',false,$6,'content')`,
+          [versionId, `mcp__m4__${name}`, name, toolInput.schema, toolInput.digest, userA.id],
+        );
+      }
       const draft = fakeAgentSnapshot({
         tools: {
           mode: "configured",
           builtinTools: [],
-          externalTools: [],
+          externalTools: [
+            { kind: "mcp", versionId: mockedToolVersionId },
+            { kind: "mcp", versionId: realToolVersionId },
+          ],
           clientTools: [
             {
               name: "client_lookup",
@@ -6044,6 +6072,18 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
         },
         body: JSON.stringify({ definitionId, revisionId, threadId: thread, message: "续聊试跑" }),
       });
+    // 只替换最后的发包；快照读取、地址检查和许可消费都走真实实现。
+    // Session Factory 按包名加载注入到应用里的构建产物，这里须取同一份模块。
+    const { McpExternalToolTransport } = await import(
+      "../../runtime-ts/apps/agent-worker/node_modules/@hoox/tool-router/dist/index.js"
+    );
+    const sent =
+      origin === "playground"
+        ? vi
+            .spyOn(McpExternalToolTransport.prototype, "invoke")
+            .mockResolvedValue({ body: Buffer.from("订单已处理"), contentType: "text/plain" })
+        : undefined;
+    const sentTools = () => sent?.mock.calls.map(([call]) => call.tool.toolVersionId);
     try {
       if (origin === "playground") {
         const requestInit = {
@@ -6057,7 +6097,10 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
             definitionId,
             revisionId: draftId,
             message: "草稿试运行",
-            mocks: { client_lookup: { result: "本地模拟结果" } },
+            mocks: {
+              client_lookup: { result: "本地模拟结果" },
+              [mockedToolVersionId]: { status: "模拟已处理" },
+            },
           }),
         };
         const invalidMocks = await request("/v1/playground/runs", {
@@ -6283,7 +6326,12 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
       });
       faux.setResponses([
         ...(origin === "playground"
-          ? [fauxAssistantMessage([fauxToolCall("client_lookup", {}, { id: "m4-mock-call" })])]
+          ? [
+              fauxAssistantMessage([
+                fauxToolCall("client_lookup", {}, { id: "m4-mock-call" }),
+                ...externalCalls(),
+              ]),
+            ]
           : []),
         fauxAssistantMessage("M4 Faux Pi 执行完成"),
       ]);
@@ -6416,7 +6464,36 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
         undefined,
         undefined,
         prepareHistory,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        "native",
+        undefined,
+        undefined,
+        {
+          snapshots: new PgExternalToolSnapshotReader(workerCoordinator, {
+            decrypt: () => {
+              throw new Error("测试工具没有凭据");
+            },
+          }),
+          allowPrivateAddresses: false,
+        },
       );
+      const consumedToolPermits = async (run: string) =>
+        (
+          await admin.query<{ tool_version_id: string }>(
+            `SELECT permit.tool_version_id FROM "${schema}".external_effect_permits permit
+              JOIN "${schema}".execution_attempts attempt USING (tenant_id,attempt_id)
+             WHERE permit.tenant_id=$1 AND attempt.run_id=$2 AND permit.effect='tool_execution'
+               AND permit.consumed_at IS NOT NULL
+             ORDER BY permit.tool_version_id`,
+            [tenantA.tenant.id, run],
+          )
+        ).rows.map((row) => row.tool_version_id);
       const registeredSandboxes = new PgBackedSandboxSessionRegistry(runtime, upstream, 120);
       const worker = new RunWorker(
         {
@@ -6546,6 +6623,8 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
           [tenantA.tenant.id, generatedRunId],
         );
         expect(clientTools.rowCount).toBe(0);
+        expect(sentTools()).toEqual([realToolVersionId]);
+        expect(await consumedToolPermits(generatedRunId)).toEqual([realToolVersionId]);
         const revokedStart = await request("/v1/playground/runs", {
           method: "POST",
           headers: {
@@ -6584,7 +6663,11 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
           [tenantA.tenant.id, next?.runId, generatedThreadId],
         );
         expect(pinned.rows).toEqual([{ revision_id: nextDraftId, input_text: "续聊试跑" }]);
-        faux.setResponses([fauxAssistantMessage("续聊完成")]);
+        sent?.mockClear();
+        faux.setResponses([
+          fauxAssistantMessage(externalCalls()),
+          fauxAssistantMessage("续聊完成"),
+        ]);
         expect(
           await tick({
             tenantId: tenantA.tenant.id,
@@ -6593,6 +6676,11 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
             leaseMilliseconds: 30_000,
           }),
         ).toBe(1);
+        expect(sentTools()?.sort()).toEqual([mockedToolVersionId, realToolVersionId]);
+        expect(await consumedToolPermits(next?.runId ?? "")).toEqual([
+          mockedToolVersionId,
+          realToolVersionId,
+        ]);
         await expect(prepareHistory.mock.results.at(-1)?.value).resolves.toMatchObject({
           messages: expect.arrayContaining([
             expect.objectContaining({ role: "user", text: "草稿试运行" }),
@@ -6611,6 +6699,7 @@ describe.runIf(enabled)("PostgreSQL Run Worker 状态与并发契约", () => {
         expect((await responseJson(succeeded)).data?.status).toBe("succeeded");
       }
     } finally {
+      sent?.mockRestore();
       await app.close();
     }
   }

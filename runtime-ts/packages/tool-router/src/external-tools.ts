@@ -320,21 +320,10 @@ export function createExternalToolAgentTool(
         };
       }
       const argsDigest = digestCanonical(args);
-      const failed = async (
-        code: "PLAYGROUND_MOCK_NOT_CONFIGURED" | ExternalToolTransportError["safeCode"],
-        httpStatus?: number,
-      ) => {
+      const failed = async (code: ExternalToolTransportError["safeCode"], httpStatus?: number) => {
         await ports.recordReceipt({ callId, receipt: receipt("failed") });
         return {
-          content: [
-            {
-              type: "text" as const,
-              text:
-                code === "PLAYGROUND_MOCK_NOT_CONFIGURED"
-                  ? "外部工具调用未完成。"
-                  : externalFailure(code, httpStatus).message,
-            },
-          ],
+          content: [{ type: "text" as const, text: externalFailure(code, httpStatus).message }],
           details: { error: code, ...(httpStatus === undefined ? {} : { httpStatus }) },
         };
       };
@@ -360,10 +349,6 @@ export function createExternalToolAgentTool(
               },
             };
       };
-      if (ports.runOrigin === "playground") {
-        await ports.persistStarted({ callId, toolName: tool.modelToolName });
-        return failed("PLAYGROUND_MOCK_NOT_CONFIGURED");
-      }
       if (evaluationTools && configured) {
         await ports.persistStarted({ callId, toolName: tool.modelToolName });
         try {

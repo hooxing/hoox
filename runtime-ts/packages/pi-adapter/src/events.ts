@@ -29,7 +29,7 @@ export function playgroundMockFailure(details: unknown): ToolFailure | undefined
     "error" in details &&
     details.error === code
   ) {
-    return { code, message: "未设置模拟返回值，试跑未实际调用此工具。" };
+    return { code, message: "Playground 尚未为此客户端工具配置 Mock。" };
   }
   return undefined;
 }
@@ -106,7 +106,7 @@ export function mapPiEvent(event: PiAgentEvent): RuntimeAgentEvent | undefined {
       return { type: "tool.updated", callId: event.toolCallId, name: event.toolName };
     case "tool_execution_end": {
       const details = event.result.details;
-      // 缺少模拟值只标记执行轨迹；保留 Pi 的工具响应和错误标记。
+      // 客户端工具缺少模拟值只标记执行轨迹；保留 Pi 的工具响应和错误标记。
       const failure = playgroundMockFailure(details) ?? externalToolFailure(details);
       const isPlaygroundMock =
         typeof details === "object" &&

@@ -462,8 +462,6 @@ export function AgentPlaygroundPanel({
   nextDraftRevisionNumber,
   mockTools,
   mocksJson,
-  mocksValid,
-  missingMockCount,
   disabled,
   expanded,
   runApi,
@@ -486,8 +484,6 @@ export function AgentPlaygroundPanel({
   readonly nextDraftRevisionNumber: number;
   readonly mockTools: readonly PlaygroundMockToolSpec[];
   readonly mocksJson: string;
-  readonly mocksValid: boolean;
-  readonly missingMockCount: number;
   readonly disabled: boolean;
   readonly expanded: boolean;
   readonly runApi: RunExplorerApiContract;
@@ -523,20 +519,10 @@ export function AgentPlaygroundPanel({
     });
   }, []);
 
-  const parsedMocks = useMemo<Readonly<Record<string, unknown>> | undefined>(() => {
-    if (!mocksValid) return undefined;
-    const trimmed = mocksJson.trim();
-    if (mockTools.length === 0 || trimmed === "") return {};
-    try {
-      const parsed: unknown = JSON.parse(trimmed);
-      if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
-        return parsed as Readonly<Record<string, unknown>>;
-      }
-      return undefined;
-    } catch {
-      return undefined;
-    }
-  }, [mockTools.length, mocksJson, mocksValid]);
+  const parsedMocks = useMemo(
+    () => parsePlaygroundMocks(mocksJson, mockTools.length),
+    [mockTools.length, mocksJson],
+  );
 
   const willAutoSave = !readOnly && (isDirty || creating || targetRevisionNumber === undefined);
   const displayVersionNumber = willAutoSave
@@ -799,17 +785,11 @@ export function AgentPlaygroundPanel({
           {mockTools.length > 0 && (
             <button
               type="button"
-              className={`agent-runs-as is-clickable${!mocksValid || missingMockCount > 0 ? " is-warn" : ""}`}
+              className={`agent-runs-as is-clickable${parsedMocks ? "" : " is-warn"}`}
               onClick={onOpenMocks}
             >
               <ApiOutlined aria-hidden="true" />
-              <span>
-                {!mocksValid
-                  ? t("mockConfigInvalid")
-                  : missingMockCount > 0
-                    ? t("externalToolsMockMissingPill", missingMockCount)
-                    : t("externalToolsMockPill", mockTools.length)}
-              </span>
+              <span>{t(parsedMocks ? "mockToolsDrawerTitle" : "mockConfigInvalid")}</span>
             </button>
           )}
         </div>
@@ -844,6 +824,23 @@ export function AgentPlaygroundPanel({
       </div>
     </section>
   );
+}
+
+/** 空白表示没有模拟；不是 JSON 对象时返回 undefined。 */
+export function parsePlaygroundMocks(
+  json: string,
+  toolCount: number,
+): Readonly<Record<string, unknown>> | undefined {
+  const trimmed = json.trim();
+  if (toolCount === 0 || trimmed === "") return {};
+  try {
+    const parsed: unknown = JSON.parse(trimmed);
+    return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
+      ? (parsed as Readonly<Record<string, unknown>>)
+      : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 export function buildPlaygroundMockTools(

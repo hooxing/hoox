@@ -10,6 +10,7 @@ import {
   useAgentSessionIdentity,
 } from "./agent-harness.js";
 import { agentOptionLabel, selectableAgentOptions, toAgentOption } from "./agent-options.js";
+import { parsePlaygroundMocks } from "./agent-playground-panel.js";
 import { agentRunPath } from "./agent-runs-view.js";
 import { RevisionSelect } from "./agent-ui.js";
 import type { AgentDefinitionApiContract } from "./control-api.js";
@@ -176,13 +177,12 @@ export function PlaygroundWorkspace({
   readonly selectors: (busy: boolean) => ReactNode;
   readonly startRun?: typeof startPlaygroundRun;
 }) {
-  const { locale, t } = useAdminCopy();
+  const { t } = useAdminCopy();
   const navigate = useNavigate();
   const messageId = useId();
   const mocksId = useId();
   const [message, setMessage] = useState("");
   const [mocksJson, setMocksJson] = useState("");
-  const advanced = useRef<HTMLDetailsElement>(null);
   const [accepted, setAccepted] = useState<{ receipt: PlaygroundReceipt; version: string }>();
   const [error, setError] = useAdminNotice();
   const [busy, setBusy] = useState(false);
@@ -201,16 +201,7 @@ export function PlaygroundWorkspace({
         ]
       : [];
   const emptyMocks = mocksJson.trim() === "";
-  let mocks: Readonly<Record<string, unknown>> | undefined;
-  try {
-    const parsed: unknown = JSON.parse(mockTools.length && !emptyMocks ? mocksJson : "{}");
-    if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
-      mocks = parsed as Readonly<Record<string, unknown>>;
-    }
-  } catch {
-    mocks = undefined;
-  }
-  const missingMocks = mockTools.filter(({ key }) => !Object.hasOwn(mocks ?? {}, key));
+  const mocks = parsePlaygroundMocks(mocksJson, mockTools.length);
   const ready =
     !busy && !disabled && revision !== undefined && message.trim() !== "" && mocks !== undefined;
 
@@ -219,19 +210,14 @@ export function PlaygroundWorkspace({
     setError(undefined);
   }
 
-  function openMockSettings() {
-    if (!advanced.current) return;
-    advanced.current.open = true;
-    document.getElementById(mocksId)?.focus();
-  }
-
   function fillMockExample() {
     if (!emptyMocks) return;
     setMocksJson(
       JSON.stringify(Object.fromEntries(mockTools.map(({ key }) => [key, {}])), null, 2),
     );
     resetSubmission();
-    openMockSettings();
+    // 按钮填完即消失，焦点交给输入框。
+    document.getElementById(mocksId)?.focus();
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -267,7 +253,7 @@ export function PlaygroundWorkspace({
       <div className="admin-card playground-form" onChange={resetSubmission}>
         {selectors(busy)}
         {mockTools.length > 0 && (
-          <details className="playground-advanced" ref={advanced}>
+          <details className="playground-advanced">
             <summary>{t("advancedSettings")}</summary>
             <label className="agent-field" htmlFor={mocksId}>
               <span>{t("mockToolResults")}</span>
@@ -327,22 +313,6 @@ export function PlaygroundWorkspace({
         onSubmit={(event) => void submit(event)}
         onChange={resetSubmission}
       >
-        {missingMocks.length > 0 && (
-          <Alert
-            className="playground-mock-notice"
-            type="warning"
-            showIcon
-            title={t("playgroundMockRequired")}
-            description={
-              <>
-                <p>{new Intl.ListFormat(locale).format(missingMocks.map(({ name }) => name))}</p>
-                <Button size="small" disabled={busy} onClick={openMockSettings}>
-                  {t("openMockSettings")}
-                </Button>
-              </>
-            }
-          />
-        )}
         <label className="agent-field" htmlFor={messageId}>
           <Input.TextArea
             id={messageId}

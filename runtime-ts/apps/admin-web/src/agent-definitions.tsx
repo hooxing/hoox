@@ -85,6 +85,7 @@ import { AgentNextStep, type AgentOnboardingApi, useAgentModelReady } from "./ag
 import {
   AgentPlaygroundPanel,
   buildPlaygroundMockTools,
+  parsePlaygroundMocks,
   type PlaygroundSendResolution,
 } from "./agent-playground-panel.js";
 import { AgentRestoreModal } from "./agent-restore-modal.js";
@@ -1410,22 +1411,7 @@ function CreateAgent({
     () => buildPlaygroundMockTools(workspace.content.tools, externalToolOptions),
     [externalToolOptions, workspace.content.tools],
   );
-  const { mocksValid, missingMockCount } = useMemo(() => {
-    const trimmed = mocksJson.trim();
-    if (mockTools.length === 0 || trimmed === "") {
-      return { mocksValid: true, missingMockCount: mockTools.length };
-    }
-    try {
-      const parsed: unknown = JSON.parse(trimmed);
-      if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-        return { mocksValid: false, missingMockCount: mockTools.length };
-      }
-      const missing = mockTools.filter(({ key }) => !Object.hasOwn(parsed, key)).length;
-      return { mocksValid: true, missingMockCount: missing };
-    } catch {
-      return { mocksValid: false, missingMockCount: mockTools.length };
-    }
-  }, [mockTools, mocksJson]);
+  const mocksValid = parsePlaygroundMocks(mocksJson, mockTools.length) !== undefined;
 
   const saveMutation = useMutation({
     mutationKey: agentSessionKey(session, "create-agent", id),
@@ -1672,8 +1658,6 @@ function CreateAgent({
             nextDraftRevisionNumber={(createdState?.revisionNumber ?? 0) + 1}
             mockTools={mockTools}
             mocksJson={mocksJson}
-            mocksValid={mocksValid}
-            missingMockCount={missingMockCount}
             disabled={writeLocked}
             expanded={chatExpanded}
             runApi={playgroundRunApi}
@@ -2464,22 +2448,7 @@ function AgentHistory({
         : [],
     [effectiveWorkspace, externalToolOptions],
   );
-  const { mocksValid, missingMockCount } = useMemo(() => {
-    const trimmed = mocksJson.trim();
-    if (mockTools.length === 0 || trimmed === "") {
-      return { mocksValid: true, missingMockCount: mockTools.length };
-    }
-    try {
-      const parsed: unknown = JSON.parse(trimmed);
-      if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-        return { mocksValid: false, missingMockCount: mockTools.length };
-      }
-      const missing = mockTools.filter(({ key }) => !Object.hasOwn(parsed, key)).length;
-      return { mocksValid: true, missingMockCount: missing };
-    } catch {
-      return { mocksValid: false, missingMockCount: mockTools.length };
-    }
-  }, [mockTools, mocksJson]);
+  const mocksValid = parsePlaygroundMocks(mocksJson, mockTools.length) !== undefined;
 
   if (history.isError && !history.data)
     return (
@@ -2916,8 +2885,6 @@ function AgentHistory({
             nextDraftRevisionNumber={nextRevisionNumber}
             mockTools={mockTools}
             mocksJson={mocksJson}
-            mocksValid={mocksValid}
-            missingMockCount={missingMockCount}
             disabled={
               writeLocked ||
               historyReconnecting ||

@@ -34,9 +34,26 @@ import {
   type RevisionLabelEntry,
 } from "./evaluation-revision-labels.js";
 import { useAdminCopy } from "./i18n/copy.js";
+import type { PinnedModelCatalogEntry } from "./model-config-helpers.js";
 import { WorkspacePageHead } from "./workspace-page-head.js";
 
 const MAX_LAUNCH_TARGETS = 6;
+
+function pickPreferredRevision<
+  T extends { readonly id: string; readonly status: "draft" | "published" },
+>(
+  revisions: readonly T[],
+  onlineRevisionId: string | undefined,
+  excludeIds?: ReadonlySet<string>,
+): T | undefined {
+  const available = excludeIds ? revisions.filter((item) => !excludeIds.has(item.id)) : revisions;
+  return (
+    available.find((item) => item.status === "draft") ??
+    (onlineRevisionId ? available.find((item) => item.id === onlineRevisionId) : undefined) ??
+    available.find((item) => item.status === "published") ??
+    available[0]
+  );
+}
 
 function launched(result: EvaluationRedesignResponse<"launchBatches">["data"]) {
   return [
@@ -59,6 +76,8 @@ export interface EvaluationLaunchPageProps {
   readonly initialSuiteId?: string;
   readonly initialTarget?: { readonly definitionId: string; readonly revisionId?: string };
   readonly contentAccess?: boolean;
+  readonly pinnedModelCatalog?: readonly PinnedModelCatalogEntry[] | undefined;
+  readonly loadPinnedModelCatalog?: (() => Promise<readonly PinnedModelCatalogEntry[]>) | undefined;
   readonly onBack: () => void;
   readonly onLaunched: (
     suiteId: string,
@@ -117,6 +136,8 @@ function EvaluationLaunchForm({
   agents,
   initialSuiteId,
   initialTarget,
+  pinnedModelCatalog,
+  loadPinnedModelCatalog,
   session,
   onBack,
   onLaunched,
@@ -133,6 +154,8 @@ function EvaluationLaunchForm({
     initialTarget?.definitionId ?? "",
   );
   const [pickerRevisionId, setPickerRevisionId] = useState<string>(initialTarget?.revisionId ?? "");
+  const [autoSelectAgentId, setAutoSelectAgentId] = useState<string>("");
+  const [addingCompare, setAddingCompare] = useState<boolean>(false);
   const [targets, setTargets] = useState<readonly SelectedTarget[]>([]);
   const [maxConcurrency, setMaxConcurrency] = useState<number>(4);
   const [repeats, setRepeats] = useState(1);
@@ -142,6 +165,15 @@ function EvaluationLaunchForm({
     result: EvaluationRedesignResponse<"launchBatches">["data"];
   }>();
   const [conflictVersion, setConflictVersion] = useState<number>();
+
+  const modelCatalogQuery = useQuery({
+    queryKey: evaluationRedesignKey(session, "launch-model-catalog"),
+    queryFn: () => loadPinnedModelCatalog?.() ?? Promise.resolve([]),
+    enabled: pinnedModelCatalog === undefined && typeof loadPinnedModelCatalog === "function",
+    staleTime: 30_000,
+    gcTime: 0,
+  });
+  const effectiveModelCatalog = pinnedModelCatalog ?? modelCatalogQuery.data ?? [];
 
   const suitesQuery = useQuery({
     queryKey: evaluationRedesignKey(session, "launch-suites"),
@@ -207,10 +239,11 @@ function EvaluationLaunchForm({
     [revisionsQuery.data],
   );
 
-  // 如果带有 initialTarget，加载完成后自动预填进目标列表（缺省 revisionId 时自动选最新草稿或首个版本）。
+  // 如果带有 initialTarget，加载完成后自动预填进目标列表（缺省 revisionId 时优先草稿，其次线上版）。
   useEffect(() => {
     if (!initialTarget?.definitionId) return;
     if (targets.length > 0 || !definitionsQuery.data || !revisionsQuery.data) return;
+    if (revisionsQuery.data.definition.id !== initialTarget.definitionId) return;
     const matchedAgent = definitionsQuery.data.items.find(
       (item) => item.definition.id === initialTarget.definitionId,
     );
@@ -218,8 +251,7 @@ function EvaluationLaunchForm({
       (initialTarget.revisionId
         ? testableRevisions.find((item) => item.id === initialTarget.revisionId)
         : undefined) ??
-      testableRevisions.find((item) => item.status === "draft") ??
-      testableRevisions[0];
+      pickPreferredRevision(testableRevisions, revisionsQuery.data.definition.currentRevisionId);
     if (!matchedRevision) return;
     setTargets([
       {
@@ -234,6 +266,8 @@ function EvaluationLaunchForm({
         revisionStatus: matchedRevision.status,
       },
     ]);
+    setPickerDefinitionId("");
+    setPickerRevisionId("");
   }, [
     initialTarget,
     targets.length,
@@ -243,10 +277,81 @@ function EvaluationLaunchForm({
     testableRevisions,
   ]);
 
+  // 独立发起页选完 Agent 后直接选中首选版本（有草稿选草稿，否则选线上），不用再多点两步。
+  useEffect(() => {
+    if (!autoSelectAgentId || autoSelectAgentId !== pickerDefinitionId) return;
+    if (!definitionsQuery.data || !revisionsQuery.data) return;
+    if (revisionsQuery.data.definition.id !== pickerDefinitionId) return;
+    const preferred = pickPreferredRevision(
+      testableRevisions,
+      revisionsQuery.data.definition.currentRevisionId,
+    );
+    setAutoSelectAgentId("");
+    if (!preferred) return;
+    const matchedAgent = definitionsQuery.data.items.find(
+      (item) => item.definition.id === pickerDefinitionId,
+    );
+    setTargets([
+      {
+        definitionId: pickerDefinitionId,
+        definitionName: matchedAgent?.revision?.displayName ?? pickerDefinitionId,
+        revisionId: preferred.id,
+        revisionInfo: lookupRevisionLabel(pickerRevisionMap, pickerDefinitionId, preferred.id),
+        revisionStatus: preferred.status,
+      },
+    ]);
+    setPickerDefinitionId("");
+    setPickerRevisionId("");
+    setAddingCompare(false);
+  }, [
+    autoSelectAgentId,
+    pickerDefinitionId,
+    definitionsQuery.data,
+    revisionsQuery.data,
+    pickerRevisionMap,
+    testableRevisions,
+  ]);
+
+  // 追加对比版本时，选完 Agent 自动预选尚未加入的首选版本。
+  useEffect(() => {
+    if (!addingCompare || !pickerDefinitionId || pickerRevisionId) return;
+    if (!revisionsQuery.data || revisionsQuery.data.definition.id !== pickerDefinitionId) return;
+    const excluded = new Set(
+      targets
+        .filter((item) => item.definitionId === pickerDefinitionId)
+        .map((item) => item.revisionId),
+    );
+    const preferred = pickPreferredRevision(
+      testableRevisions,
+      revisionsQuery.data.definition.currentRevisionId,
+      excluded,
+    );
+    if (preferred) setPickerRevisionId(preferred.id);
+  }, [
+    addingCompare,
+    pickerDefinitionId,
+    pickerRevisionId,
+    revisionsQuery.data,
+    targets,
+    testableRevisions,
+  ]);
+
   const suiteDetail =
     suiteDetailQuery.isSuccess && suiteDetailQuery.isFetchedAfterMount
       ? suiteDetailQuery.data
       : undefined;
+
+  const reviewerProviderLabel = useMemo(() => {
+    const model = suiteDetail?.contentAccess ? suiteDetail.reviewer?.model : undefined;
+    if (!model) return undefined;
+    const exact = effectiveModelCatalog.find(
+      (entry) =>
+        entry.providerKey === model.providerKey &&
+        entry.providerRevision === model.providerRevision,
+    );
+    const fallback = effectiveModelCatalog.find((entry) => entry.providerKey === model.providerKey);
+    return exact?.providerDisplayName ?? fallback?.providerDisplayName ?? model.providerKey;
+  }, [suiteDetail, effectiveModelCatalog]);
 
   const targetPayload = useMemo(
     () =>
@@ -343,7 +448,9 @@ function EvaluationLaunchForm({
         revisionStatus: rev.status,
       },
     ]);
+    setPickerDefinitionId("");
     setPickerRevisionId("");
+    setAddingCompare(false);
   }
 
   // 从某个 Agent 进来时，版本单选只替换本 Agent 的首个目标，另外加入的目标保留。
@@ -396,6 +503,19 @@ function EvaluationLaunchForm({
       ? preview.totalRuns
       : preview.totalCases * targets.length * repeats);
 
+  const selectableAgents = useMemo(
+    () =>
+      (definitionsQuery.data?.items ?? [])
+        .filter(
+          ({ definition }) => definition.status !== "disabled" && definition.status !== "revoked",
+        )
+        .map(({ definition, revision }) => ({
+          value: definition.id,
+          label: revision?.displayName ?? t("agentNameUnavailable"),
+        })),
+    [definitionsQuery.data, t],
+  );
+
   const targetPicker = (
     <div className="eval-target-picker">
       <Select
@@ -404,14 +524,7 @@ function EvaluationLaunchForm({
         showSearch={{ optionFilterProp: "label" }}
         virtual={false}
         value={pickerDefinitionId || undefined}
-        options={(definitionsQuery.data?.items ?? [])
-          .filter(
-            ({ definition }) => definition.status !== "disabled" && definition.status !== "revoked",
-          )
-          .map(({ definition, revision }) => ({
-            value: definition.id,
-            label: revision?.displayName ?? t("agentNameUnavailable"),
-          }))}
+        options={selectableAgents}
         onChange={(value) => {
           setPickerDefinitionId(value ?? "");
           setPickerRevisionId("");
@@ -434,14 +547,44 @@ function EvaluationLaunchForm({
         value={pickerRevisionId}
         onChange={setPickerRevisionId}
       />
-      <Button
-        disabled={!pickerDefinitionId || !pickerRevisionId || targets.length >= MAX_LAUNCH_TARGETS}
-        onClick={addTarget}
-      >
-        {t("addTarget")}
-      </Button>
+      <div className="ev-launch-actions">
+        <Button
+          disabled={
+            !pickerDefinitionId || !pickerRevisionId || targets.length >= MAX_LAUNCH_TARGETS
+          }
+          onClick={addTarget}
+        >
+          {t("addTarget")}
+        </Button>
+        <Button
+          type="text"
+          onClick={() => {
+            setAddingCompare(false);
+            setPickerDefinitionId("");
+            setPickerRevisionId("");
+          }}
+        >
+          {t("cancel")}
+        </Button>
+      </div>
     </div>
   );
+
+  const addCompareButton =
+    targets.length > 0 && targets.length < MAX_LAUNCH_TARGETS && !addingCompare ? (
+      <div className="ev-launch-actions">
+        <Button
+          size="small"
+          onClick={() => {
+            setAddingCompare(true);
+            setPickerDefinitionId("");
+            setPickerRevisionId("");
+          }}
+        >
+          + {t("evrAddCompareTarget")}
+        </Button>
+      </div>
+    ) : null;
 
   const targetList = (items: readonly SelectedTarget[]) => (
     <Space orientation="vertical" style={{ width: "100%" }} size={8}>
@@ -589,17 +732,48 @@ function EvaluationLaunchForm({
                   {ownTarget && missingNote(ownTarget)}
                   {targets.length > (ownTarget ? 1 : 0) &&
                     targetList(targets.filter((item) => item !== ownTarget))}
+                  {addCompareButton}
+                  {addingCompare && targetPicker}
                 </>
               ) : (
                 <>
-                  <Typography.Text type="secondary">
-                    {t("selectedOfMax", targets.length, MAX_LAUNCH_TARGETS)}
-                  </Typography.Text>
-                  {targetPicker}
+                  {targets.length > 0 && (
+                    <Typography.Text type="secondary">
+                      {t("selectedOfMax", targets.length, MAX_LAUNCH_TARGETS)}
+                    </Typography.Text>
+                  )}
                   {targets.length === 0 ? (
-                    <Typography.Text type="secondary">{t("noTargetsYet")}</Typography.Text>
+                    <>
+                      <Select
+                        aria-label={t("targetAgent")}
+                        placeholder={t("selectAgent")}
+                        showSearch={{ optionFilterProp: "label" }}
+                        virtual={false}
+                        style={{ width: "100%" }}
+                        value={pickerDefinitionId || undefined}
+                        options={selectableAgents}
+                        onChange={(value) => {
+                          const nextId = value ?? "";
+                          setPickerDefinitionId(nextId);
+                          setPickerRevisionId("");
+                          setAutoSelectAgentId(nextId);
+                        }}
+                      />
+                      {pickerDefinitionId &&
+                        revisionsQuery.isSuccess &&
+                        revisionsQuery.data.definition.id === pickerDefinitionId &&
+                        testableRevisions.length === 0 && (
+                          <Typography.Text type="secondary">
+                            {t("evrNoTestableRevisions")}
+                          </Typography.Text>
+                        )}
+                    </>
                   ) : (
-                    targetList(targets)
+                    <>
+                      {targetList(targets)}
+                      {addCompareButton}
+                      {addingCompare && targetPicker}
+                    </>
                   )}
                 </>
               )}
@@ -640,8 +814,9 @@ function EvaluationLaunchForm({
                     {suiteDetail.contentAccess && suiteDetail.reviewer && (
                       <span>
                         {t("judgeModelColon")}
-                        <strong className="eval-mono">
-                          {`${suiteDetail.reviewer.model.providerKey} · ${suiteDetail.reviewer.model.modelId}`}
+                        <strong>
+                          {reviewerProviderLabel} ·{" "}
+                          <span className="eval-mono">{suiteDetail.reviewer.model.modelId}</span>
                         </strong>
                       </span>
                     )}
@@ -679,12 +854,6 @@ function EvaluationLaunchForm({
                 />
               </label>
             </div>
-            {ownDefinitionId && (
-              <div className="ev-step-body">
-                <strong>{t("evrMoreTargets", targets.length, MAX_LAUNCH_TARGETS)}</strong>
-                {targetPicker}
-              </div>
-            )}
           </details>
         </div>
 
@@ -798,13 +967,6 @@ function EvaluationLaunchForm({
             <Typography.Text type="secondary">{t("preflightHintAddTarget")}</Typography.Text>
           )}
 
-          <Alert
-            type="warning"
-            showIcon
-            title={t("realCallWarning")}
-            description={t("configuredToolExecutionNotice")}
-          />
-
           {launchMutation.isError &&
             !isWriteDiscarded(launchMutation.error) &&
             conflictVersion === undefined && (
@@ -828,6 +990,9 @@ function EvaluationLaunchForm({
           >
             {launchedResult ? t("startedOpeningMatrix") : t("evrStart")}
           </Button>
+          <p className="ev-launch-footnote">
+            {t("realCallWarning")} {t("configuredToolExecutionNotice")}
+          </p>
         </aside>
       </div>
     </div>

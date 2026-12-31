@@ -2839,6 +2839,7 @@ function AgentHistory({
                 onOpenAgent={(next, view) => evaluationNav?.onOpenAgent(next, view)}
                 onPublish={isRevoked ? undefined : requestPublish}
                 onOpenRun={onOpenRun}
+                pinnedModelCatalog={pinnedModelCatalog}
               />
             ) : (
               <Alert type="info" showIcon title={t("agentVerificationAdminsOnly")} />

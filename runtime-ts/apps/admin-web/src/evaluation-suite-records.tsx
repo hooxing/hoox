@@ -1,7 +1,7 @@
 import { RightOutlined } from "@ant-design/icons";
 import type { EvaluationRedesignResponse } from "@hoox/protocol";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
-import { Alert, Button, Checkbox, Spin } from "antd";
+import { Alert, Button, message, Spin } from "antd";
 import { useState } from "react";
 import { displayError } from "./admin-error-message.js";
 import { AgentAvatar, formatRelativeAgentTime, VersionBadge, versionKindFor } from "./agent-ui.js";
@@ -34,6 +34,7 @@ export function EvaluationSuiteRecords({
   readonly onCompare: (definitionId: string, batchIds: readonly [string, string]) => void;
 }) {
   const { t } = useAdminCopy();
+  const [compareMode, setCompareMode] = useState(false);
   const [picked, setPicked] = useState<readonly SuiteAgent[]>([]);
   const definitions = useQuery({
     queryKey: evaluationRedesignKey(session, "records-agents", suiteId),
@@ -53,6 +54,21 @@ export function EvaluationSuiteRecords({
   });
   useRevokeOnDenied(onAccessRevoked, records.error);
   const items = records.data?.pages.flatMap((page) => page.items) ?? [];
+  const comparableCount = items.filter((item) => item.latestCompletedBatch !== undefined).length;
+
+  const togglePick = (item: SuiteAgent) => {
+    if (!item.latestCompletedBatch) return;
+    setPicked((current) => {
+      if (current.some((pickedItem) => pickedItem.definitionId === item.definitionId)) {
+        return current.filter((pickedItem) => pickedItem.definitionId !== item.definitionId);
+      }
+      if (current.length >= 2) {
+        void message.info(t("evrPickTwo"));
+        return current;
+      }
+      return [...current, item];
+    });
+  };
 
   function compare() {
     const [first, second] = picked
@@ -67,12 +83,35 @@ export function EvaluationSuiteRecords({
   return (
     <section className="ev-card">
       {records.isError && <Alert type="error" showIcon title={displayError(records.error, t)} />}
-      <div className="ev-toolbar">
-        <span className="ev-muted">{t("evrPickTwo")}</span>
-        <span className="ev-spacer" />
-        <Button disabled={picked.length !== 2} onClick={compare}>
-          {t("evrCompare")}
-        </Button>
+      <div className="ev-records-head">
+        {compareMode ? (
+          <>
+            <span className="ev-muted tnum">{t("evrPickedAgentsCount", picked.length)}</span>
+            <Button size="small" type="primary" disabled={picked.length !== 2} onClick={compare}>
+              {t("evrStartCompare")}
+            </Button>
+            <Button
+              size="small"
+              onClick={() => {
+                setCompareMode(false);
+                setPicked([]);
+              }}
+            >
+              {t("cancel")}
+            </Button>
+          </>
+        ) : (
+          <Button
+            size="small"
+            disabled={comparableCount < 2}
+            onClick={() => {
+              setCompareMode(true);
+              setPicked([]);
+            }}
+          >
+            {t("evrCompareTwoAgents")}
+          </Button>
+        )}
       </div>
       {items.length === 0 && !records.isError ? (
         <p className="ev-empty">{t("evrNeverRun")}</p>
@@ -80,7 +119,7 @@ export function EvaluationSuiteRecords({
         <table className="ev-table">
           <thead>
             <tr>
-              <th aria-label={t("evrCompare")} />
+              {compareMode && <th className="ev-col-check" aria-label={t("evrCompare")} />}
               <th>Agent</th>
               <th>{t("evrVersion")}</th>
               <th>{t("evrLatestPassed")}</th>
@@ -92,27 +131,42 @@ export function EvaluationSuiteRecords({
           <tbody>
             {items.map((item) => {
               const latest = item.latestCompletedBatch;
+              const checked = picked.some((p) => p.definitionId === item.definitionId);
               return (
-                <tr key={item.definitionId}>
-                  <td>
-                    <Checkbox
-                      aria-label={t("evrPick", item.displayName)}
-                      disabled={!latest}
-                      checked={picked.some((p) => p.definitionId === item.definitionId)}
-                      onChange={(event) =>
-                        setPicked((current) =>
-                          event.target.checked
-                            ? [...current, item].slice(-2)
-                            : current.filter((p) => p.definitionId !== item.definitionId),
-                        )
-                      }
-                    />
-                  </td>
+                <tr
+                  key={item.definitionId}
+                  className={`ev-history-row${checked ? " is-selected" : ""}`}
+                  onClick={() => (compareMode ? togglePick(item) : onOpenAgent(item.definitionId))}
+                >
+                  {compareMode && (
+                    <td className="ev-col-check">
+                      <input
+                        type="checkbox"
+                        aria-label={t("evrPick", item.displayName)}
+                        disabled={!latest}
+                        checked={checked}
+                        onClick={(event) => event.stopPropagation()}
+                        onChange={() => togglePick(item)}
+                      />
+                    </td>
+                  )}
                   <th scope="row">
-                    <button type="button" onClick={() => onOpenAgent(item.definitionId)}>
-                      <AgentAvatar name={item.displayName} size="sm" /> {item.displayName}
-                      <RightOutlined aria-hidden="true" />
-                    </button>
+                    {compareMode ? (
+                      <span className="ev-history-suite-cell">
+                        <AgentAvatar name={item.displayName} size="sm" /> {item.displayName}
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          onOpenAgent(item.definitionId);
+                        }}
+                      >
+                        <AgentAvatar name={item.displayName} size="sm" /> {item.displayName}
+                        <RightOutlined aria-hidden="true" />
+                      </button>
+                    )}
                   </th>
                   <td>
                     {latest && (

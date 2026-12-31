@@ -1378,7 +1378,7 @@ for (const locale of ["zh-CN", "en"] as const) {
         .getByRole("cell")
         .filter({ hasText: zh ? "通过 → 无法判定" : "Passed → inconclusive" });
       await expect(lost).toBeVisible();
-      await expect(lost).not.toContainText(zh ? "变差" : "Worse");
+      await expect(lost).not.toContainText(zh ? "转为未通过" : "Now failing");
       await expect(page.locator(".platform-content")).not.toContainText(
         /eval_(?:batch|case|samples)_|agent_locale|revision_locale/,
       );

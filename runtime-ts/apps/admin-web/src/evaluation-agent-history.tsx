@@ -7,7 +7,7 @@ import {
 import type { EvaluationRedesignResponse, EvaluationSuiteSummary } from "@hoox/protocol";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Alert, Button, message, Spin } from "antd";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { displayError } from "./admin-error-message.js";
 import {
   AdminDropdownSelect,
@@ -33,30 +33,54 @@ export type HistoryBatch = EvaluationRedesignResponse<"listAgentBatches">["data"
 
 const HISTORY_PREVIEW_COUNT = 4;
 
-export type ComparisonVerdict =
-  | "better"
-  | "worse"
-  | "same"
-  | "running"
-  | "queued"
-  | "incomplete"
-  | "incomparable"
-  | "none";
+export type ComparisonChange =
+  | { readonly kind: "delta"; readonly delta: number }
+  | { readonly kind: "same" }
+  | { readonly kind: "repeats" }
+  | { readonly kind: "running" }
+  | { readonly kind: "queued" }
+  | { readonly kind: "incomplete" }
+  | { readonly kind: "incomparable" }
+  | { readonly kind: "none" };
+
+const repeatSamples = (batch: HistoryBatch | undefined) =>
+  batch?.samples && batch.samples.length > 1 ? batch.samples : undefined;
+
+const hasGroupStatus = (batch: HistoryBatch | undefined, status: HistoryBatch["status"]): boolean =>
+  batch !== undefined &&
+  (batch.status === status ||
+    (repeatSamples(batch)?.some((sample) => sample.status === status) ?? false));
+
+const isGroupActive = (batch: HistoryBatch | undefined): boolean =>
+  batch !== undefined &&
+  (isBatchActive(batch.status) ||
+    (repeatSamples(batch)?.some((sample) => isBatchActive(sample.status)) ?? false));
 
 /**
- * 仅在两边都已跑完、无无法判定题且两侧均带相同的题目集合摘要时给出「变好／变差／持平」；
- * 进行中、取消或含无法判定题展示对应状态，其余（未测、改题、缺摘要或抽跑不同子集）统一返回 `none`（界面写「—」）。
+ * 仅在两边都已跑完、无无法判定题且两侧均带相同的题目集合摘要时给出草稿通过题数差或「通过数相同」；
+ * 任一侧为重复跑组时返回 `repeats`（界面写「看各次」，不算平均、不下结论）；
+ * 进行中、取消或含无法判定题展示对应状态，其余统一返回 `none`（界面写「—」）。
  */
-export function computeComparisonVerdict(
+export function computeComparisonChange(
   online: HistoryBatch | undefined,
   draft: HistoryBatch | undefined,
-): ComparisonVerdict {
-  if (!online || !draft) return "none";
-  if (draft.status === "running" || online.status === "running") return "running";
-  if (draft.status === "queued" || online.status === "queued") return "queued";
-  if (draft.status === "cancelled" || online.status === "cancelled") return "incomplete";
-  if (online.status !== "completed" || draft.status !== "completed") return "none";
-  if (online.unknownCases > 0 || draft.unknownCases > 0) return "incomparable";
+): ComparisonChange {
+  if (!online || !draft) return { kind: "none" };
+  if (hasGroupStatus(draft, "running") || hasGroupStatus(online, "running")) {
+    return { kind: "running" };
+  }
+  if (hasGroupStatus(draft, "queued") || hasGroupStatus(online, "queued")) {
+    return { kind: "queued" };
+  }
+  if (hasGroupStatus(draft, "cancelled") || hasGroupStatus(online, "cancelled")) {
+    return { kind: "incomplete" };
+  }
+  if (hasGroupStatus(draft, "failed") || hasGroupStatus(online, "failed")) {
+    return { kind: "none" };
+  }
+  if (online.status !== "completed" || draft.status !== "completed") return { kind: "none" };
+  if (online.unknownCases > 0 || draft.unknownCases > 0) return { kind: "incomparable" };
+  if (repeatSamples(online) || repeatSamples(draft)) return { kind: "repeats" };
   if (
     online.totalCases === 0 ||
     draft.totalCases === 0 ||
@@ -68,11 +92,10 @@ export function computeComparisonVerdict(
     !draft.caseSetDigest ||
     online.caseSetDigest !== draft.caseSetDigest
   ) {
-    return "none";
+    return { kind: "none" };
   }
-  if (draft.passedCases > online.passedCases) return "better";
-  if (draft.passedCases < online.passedCases) return "worse";
-  return "same";
+  const delta = draft.passedCases - online.passedCases;
+  return delta === 0 ? { kind: "same" } : { kind: "delta", delta };
 }
 
 export interface AgentEvaluationHistoryProps {
@@ -85,7 +108,11 @@ export interface AgentEvaluationHistoryProps {
   readonly revisionId: string | undefined;
   readonly historyOpen: boolean;
   readonly highlight: readonly string[];
-  readonly onFilter: (filter: { suiteId?: string; revisionId?: string }) => void;
+  readonly onFilter: (filter: {
+    suiteId?: string;
+    revisionId?: string;
+    historyOpen?: boolean;
+  }) => void;
   readonly onHistoryOpenChange: (open: boolean) => void;
   readonly onOpen: (batch: HistoryBatch) => void;
   readonly onCompare: (base: HistoryBatch, other: HistoryBatch) => void;
@@ -135,6 +162,7 @@ function SessionAgentEvaluationHistory({
   const [historyExpanded, setHistoryExpanded] = useState(false);
   const [compareMode, setCompareMode] = useState(false);
   const [picked, setPicked] = useState<readonly HistoryBatch[]>([]);
+  const historyCardRef = useRef<HTMLElement>(null);
 
   const onlineRevision = onlineRevisionId
     ? revisions.find((item) => item.id === onlineRevisionId)
@@ -169,7 +197,7 @@ function SessionAgentEvaluationHistory({
       gcTime: 0,
       retry: false,
       refetchInterval: (query) =>
-        query.state.data?.items.some((item) => isBatchActive(item.status)) ? 2_000 : false,
+        query.state.data?.items.some((item) => isGroupActive(item)) ? 2_000 : false,
     });
 
   const onlineLatest = useLatestQuery("online", onlineRevision);
@@ -271,9 +299,7 @@ function SessionAgentEvaluationHistory({
       const suiteName = summary?.name ?? batch?.suiteName;
       const caseCount = summary?.caseCount ?? batch?.totalCases;
       if (suiteName === undefined || caseCount === undefined) return [];
-      const active =
-        (draft !== undefined && isBatchActive(draft.status)) ||
-        (online !== undefined && isBatchActive(online.status));
+      const active = isGroupActive(draft) || isGroupActive(online);
       const latestTime = [draft?.createdAt, online?.createdAt]
         .filter((value): value is string => value !== undefined)
         .sort()
@@ -490,12 +516,26 @@ function SessionAgentEvaluationHistory({
                     )}
                     {hasBoth && (
                       <td>
-                        <VerdictTag
-                          verdict={
+                        <ChangeCell
+                          change={
                             onlineFailed || draftFailed
-                              ? "none"
-                              : computeComparisonVerdict(row.online, row.draft)
+                              ? { kind: "none" }
+                              : computeComparisonChange(row.online, row.draft)
                           }
+                          suiteName={row.suiteName}
+                          online={row.online}
+                          draft={row.draft}
+                          onCompare={onCompare}
+                          onViewSuiteRuns={() => {
+                            setCollapsedWithFilter(false);
+                            setCompareMode(false);
+                            setPicked([]);
+                            onFilter({ suiteId: row.suiteId, historyOpen: true });
+                            historyCardRef.current?.scrollIntoView?.({
+                              behavior: "smooth",
+                              block: "nearest",
+                            });
+                          }}
                         />
                       </td>
                     )}
@@ -542,7 +582,11 @@ function SessionAgentEvaluationHistory({
         </section>
       )}
 
-      <section className="ev-card ev-history-card" aria-label={t("evrHistoryTitle")}>
+      <section
+        ref={historyCardRef}
+        className="ev-card ev-history-card"
+        aria-label={t("evrHistoryTitle")}
+      >
         <div className={`ev-history-head${isHistoryOpen ? " is-open" : ""}`}>
           <button
             type="button"
@@ -807,6 +851,7 @@ function BatchResultSummary({
   readonly footer?: React.ReactNode;
 }) {
   const done = batch.passedCases + batch.failedCases + batch.unknownCases;
+  const samples = !inline ? repeatSamples(batch) : undefined;
   let main: React.ReactNode;
   let bar: React.ReactNode = null;
 
@@ -818,6 +863,13 @@ function BatchResultSummary({
       </span>
     );
     bar = <ScoreBar passed={done} failed={0} total={batch.totalCases} className="ev-mini-bar" />;
+  } else if (samples && isGroupActive(batch)) {
+    main = (
+      <span className="ev-result-main">
+        <span className="ev-running-dot" aria-hidden="true" />
+        {t("evrEvaluating")}
+      </span>
+    );
   } else if (
     batch.status === "queued" ||
     batch.status === "cancelled" ||
@@ -852,6 +904,13 @@ function BatchResultSummary({
         />
       );
     }
+  } else if (samples?.every((sample) => sample.status === "completed")) {
+    const total = samples[0]?.totalCases ?? batch.totalCases;
+    main = (
+      <span className="ev-repeat-scores">
+        {t("evrRepeatScores", samples.map((sample) => sample.passedCases).join(" · "), total)}
+      </span>
+    );
   } else {
     main = (
       <span className="ev-result-main">
@@ -929,18 +988,62 @@ function ResultCell({
   );
 }
 
-function VerdictTag({ verdict }: { readonly verdict: ComparisonVerdict }) {
+function ChangeCell({
+  change,
+  suiteName,
+  online,
+  draft,
+  onCompare,
+  onViewSuiteRuns,
+}: {
+  readonly change: ComparisonChange;
+  readonly suiteName: string;
+  readonly online: HistoryBatch | undefined;
+  readonly draft: HistoryBatch | undefined;
+  readonly onCompare: (base: HistoryBatch, other: HistoryBatch) => void;
+  readonly onViewSuiteRuns: () => void;
+}) {
   const { t } = useAdminCopy();
-  if (verdict === "none") return <span className="ev-muted">—</span>;
+  if (change.kind === "none") return <span className="ev-muted">—</span>;
+  if (change.kind === "delta" || change.kind === "same") {
+    const label =
+      change.kind === "same"
+        ? t("evrSamePassedCount")
+        : change.delta > 0
+          ? t("evrDraftDeltaPlus", change.delta)
+          : t("evrDraftDeltaMinus", Math.abs(change.delta));
+    if (!online || !draft) return <span className="ev-muted">—</span>;
+    return (
+      <button
+        type="button"
+        className="ev-delta-btn"
+        aria-label={t("evrComparePairAria", suiteName, label)}
+        onClick={() => onCompare(online, draft)}
+      >
+        <span>{label}</span>
+        <RightOutlined aria-hidden="true" />
+      </button>
+    );
+  }
+  if (change.kind === "repeats") {
+    return (
+      <button
+        type="button"
+        className="ev-delta-btn"
+        aria-label={t("evrViewSuiteRunsAria", suiteName)}
+        onClick={onViewSuiteRuns}
+      >
+        <span>{t("evrViewRuns")}</span>
+        <RightOutlined aria-hidden="true" />
+      </button>
+    );
+  }
   const spec = {
-    better: ["is-better", t("evrBetter")],
-    worse: ["is-worse", t("evrWorse")],
-    same: ["is-same", t("evrSame")],
     incomparable: ["is-warn", t("evrIncomparable")],
     incomplete: ["is-muted", t("evrIncomplete")],
     running: ["is-muted", t("evrEvaluating")],
     queued: ["is-muted", batchStatusLabels(t).queued],
   } as const;
-  const [cls, label] = spec[verdict];
+  const [cls, label] = spec[change.kind];
   return <span className={`ev-verdict ${cls}`}>{label}</span>;
 }

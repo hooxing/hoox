@@ -280,8 +280,6 @@ const writes: readonly Write[] = [
     path: "evaluations/report-checks/launch",
     prepare: async (page, say) => {
       await pick(page, say("目标 Agent", "Target agent"));
-      await pick(page, say("目标版本", "Target version"));
-      await button(page, say("+ 加入目标", "+ Add target")).click();
       // 只跑一次时发起按钮不等预检，预检结果出来后页面才不再变化。
       await expect(page.locator(".ev-launch-pills")).toBeVisible();
       return page.getByRole("button", { name: say("开始运行", "Start") });
@@ -292,8 +290,6 @@ const writes: readonly Write[] = [
     path: "evaluations/report-checks/launch",
     prepare: async (page, say) => {
       await pick(page, say("目标 Agent", "Target agent"));
-      await pick(page, say("目标版本", "Target version"));
-      await button(page, say("+ 加入目标", "+ Add target")).click();
       await page.getByText(say("高级设置", "Advanced settings")).click();
       await page
         .getByRole("spinbutton", { name: say("每题运行次数", "Runs per test case") })
@@ -493,9 +489,17 @@ test("手机尺寸下示例后台不横向溢出", async ({ page }) => {
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });
 
-for (const [lang, tab, compareTwo, startCompare, latestScore, verdict] of [
-  ["zh-CN", "评测", "对比两次", "开始对比", "通过 3/3", "持平"],
-  ["en", "Evaluations", "Compare two", "Compare", "Passed 3/3", "Same"],
+for (const [lang, tab, compareTwo, startCompare, repeatScores, latestScore, changeLabel] of [
+  ["zh-CN", "评测", "对比两次", "开始对比", "各次通过 2 · 2 · 3（共 3 题）", "通过 3/3", "看各次"],
+  [
+    "en",
+    "Evaluations",
+    "Compare two",
+    "Compare",
+    "Runs: 2 · 2 · 3 (of 3)",
+    "Passed 3/3",
+    "View runs",
+  ],
 ] as const) {
   test(`手机尺寸下 Agent 评测记录与对比不超出屏幕（${lang}）`, async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
@@ -504,10 +508,10 @@ for (const [lang, tab, compareTwo, startCompare, latestScore, verdict] of [
     const fits = () => page.evaluate(() => document.documentElement.scrollWidth);
     const compareRow = page.locator(".ev-compare-section tbody tr").first();
     await expect(compareRow).toBeVisible();
-    // 线上最新是第 3 次连跑（3/3），与草稿（3/3）持平。
-    await expect(compareRow.locator("td").nth(1)).toContainText(latestScore);
+    // 线上跑过 3 次（2/3、2/3、3/3），草稿跑过 1 次（3/3），变化列写「看各次」。
+    await expect(compareRow.locator("td").nth(1)).toContainText(repeatScores);
     await expect(compareRow.locator("td").nth(2)).toContainText(latestScore);
-    await expect(compareRow.locator(".ev-verdict")).toHaveText(verdict);
+    await expect(compareRow.locator(".ev-delta-btn")).toHaveText(changeLabel);
     expect(await fits()).toBeLessThanOrEqual(390);
     await page.locator(".ev-history-toggle").click();
     await page.getByRole("button", { name: compareTwo, exact: true }).click();

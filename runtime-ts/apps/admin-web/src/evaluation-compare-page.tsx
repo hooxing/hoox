@@ -1,9 +1,4 @@
-import {
-  ArrowRightOutlined,
-  FileDoneOutlined,
-  RightOutlined,
-  SwapOutlined,
-} from "@ant-design/icons";
+import { FileDoneOutlined, RightOutlined, SwapOutlined } from "@ant-design/icons";
 import { useQuery } from "@tanstack/react-query";
 import { Alert, Button, Segmented, Spin } from "antd";
 import { useState } from "react";
@@ -178,11 +173,6 @@ function SessionEvaluationComparePage({
   return (
     <div className="ev-page">
       <div className="ev-crumbs">
-        {badge(base)}
-        <ArrowRightOutlined aria-hidden="true" />
-        {badge(other)}
-      </div>
-      <div className="ev-crumbs">
         <button type="button" className="ev-link-chip" onClick={() => onOpenSuite(suiteId)}>
           <span className="ev-suite-icon" aria-hidden="true">
             <FileDoneOutlined />
@@ -257,10 +247,10 @@ function SessionEvaluationComparePage({
                 ))}
                 <td>
                   {change(item) === "improved" && (
-                    <span className="ev-tag is-passed">▲ {t("evrBetter")}</span>
+                    <span className="ev-tag is-passed">▲ {t("evrTurnedPassed")}</span>
                   )}
                   {change(item) === "regressed" && (
-                    <span className="ev-tag is-failed">▼ {t("evrWorse")}</span>
+                    <span className="ev-tag is-failed">▼ {t("evrTurnedFailed")}</span>
                   )}
                   {item.cells[1]?.changeReason === "passed_to_unknown" ? (
                     <span className="ev-pill is-warning">{t("evaluationPassedToUnknown")}</span>

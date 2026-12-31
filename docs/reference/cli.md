@@ -224,6 +224,12 @@ hoox user-screening results <tenantId> <batchId> --json
 
 每个断言都填写 `kind`，其余字段按类型填写。`model_score` 可用 `rubric` 写只属于这条断言的评分标准，省略时使用套件的 `reviewer.rubric`。套件和用例的完整 JSON 示例分别见 `eval create --help` 和 `eval add-cases --help`。
 
+对于工具调用，评审模型只看到工具名和成败，看不到返回内容。贷款进度查询固定返回「待审批」时，把这个事实写进该题的评分标准。返回会变时，用[本地脚本评分](#用本地脚本评分)核对。
+
+```json
+{"kind":"model_score","minimumScore":1,"rubric":"本题贷款待审批。答复表达仍在审批中给 1 分，其他给 0 分。"}
+```
+
 | kind | 其他字段 |
 | --- | --- |
 | `text_contains` | `value`，可选 `negate` |
@@ -316,6 +322,16 @@ hoox eval run SUITE --batch BATCH --json -- node ./evals/check-loan.mjs
 ```
 
 修好脚本、等待超时或中断后，用批次号补评或重评。此命令只运行评分脚本，有效回执覆盖同一题原判定。后台发起的批次也可补评，回传者须是原发起者。Agent 失败或取消的题保留其执行结果。
+
+在 POSIX shell 用已有批次保存评分材料。每道有材料的题写一个文件并打印路径。只保存样本未给出判定时，命令退出 `7` 并保留已有判定。
+
+```sh
+hoox eval run SUITE --batch BATCH -- sh -c 'sample=$(mktemp /tmp/hoox-grader.XXXXXX) && cat > "$sample" && printf "%s\n" "$sample" >&2'
+```
+
+复制一份样本，只把 `finalReply` 和 `turns` 最后一项的 `finalReply` 改成同一句话。用 `node ./evals/check-progress.mjs < /tmp/hoox-grader.XXXXXX` 离线试分，换成自己的脚本和样本路径。
+
+用一句对的（「贷款还在审批」）和一句错的（「贷款已获批」）各试一次。题目应接受表达相同事实的不同答法。样本含真实数据，别提交到仓库。
 
 `hoox agent publish` 和 `hoox agent rollback` 的 JSON 可填写 `reason`。`hoox agent decline <definitionId> <revisionId> --input decision.json` 用 `expectedGeneration` 和 `reason` 记录不发布，回执的 `outcome` 为 `not_published`。在 `agent revisions` 中，该决定见 `publicationDecision`，草稿状态仍为 `draft`。`isCurrent` 标记当前线上版本。
 

@@ -666,4 +666,61 @@ describe("轨迹数据", () => {
     const main = steps.filter((step) => step.sessionLabel === "").map((step) => step.reply);
     expect(main).toEqual(["主回复", "第二条"]);
   });
+
+  it("第一步系统步骤显示模型供应商名称，不再暴露自定义 providerKey", async () => {
+    const events = [
+      ev(1, {
+        type: "session_created",
+        model: { provider: "custom-0aa1014a-add", id: "hy4-flash" },
+      }),
+      ...sampleEvents().map((item, idx) => ({ ...item, sequence: idx + 2 })),
+    ];
+    const view = trace(apiFor(detail(true), events), {
+      modelProviderApi: {
+        listModelProviders: vi.fn(async () => [
+          {
+            revision: 1,
+            createdAt: "2026-12-01T00:00:00.000Z",
+            updatedAt: "2026-12-01T00:00:00.000Z",
+            createdBy: "admin",
+            status: "active" as const,
+            versionToken: 1,
+            probeStatus: "healthy" as const,
+            configuration: {
+              providerKey: "custom-0aa1014a-add",
+              displayName: "腾讯混元",
+              protocol: "openai-completions" as const,
+              baseUrl: "https://api.example.test/v1",
+              credentialConfigured: true,
+              defaultModelId: "hy4-flash",
+              models: [],
+            },
+          },
+        ]),
+      },
+    });
+    await settle();
+    const firstRow = rows(view)[0]?.textContent ?? "";
+    expect(firstRow).toContain("会话开始 · 腾讯混元 / hy4-flash");
+    expect(firstRow).not.toContain("custom-0aa1014a-add");
+  });
+
+  it("供应商目录读取失败时第一步只显示模型名", async () => {
+    const events = [
+      ev(1, {
+        type: "session_created",
+        model: { provider: "custom-0aa1014a-add", id: "hy4-flash" },
+      }),
+      ...sampleEvents().map((item, idx) => ({ ...item, sequence: idx + 2 })),
+    ];
+    const view = trace(apiFor(detail(true), events), {
+      modelProviderApi: {
+        listModelProviders: vi.fn(async () => Promise.reject(new Error("unavailable"))),
+      },
+    });
+    await settle();
+    const firstRow = rows(view)[0]?.textContent ?? "";
+    expect(firstRow).toContain("会话开始 · hy4-flash");
+    expect(firstRow).not.toContain("custom-0aa1014a-add");
+  });
 });

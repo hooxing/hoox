@@ -7,7 +7,7 @@ import {
   runBackLabel,
   writeRunsView,
 } from "./agent-runs-view.js";
-import type { AgentDefinitionApiContract } from "./control-api.js";
+import type { AdminControlApiContract, AgentDefinitionApiContract } from "./control-api.js";
 import type { EvaluationRedesignApiContract } from "./evaluation-redesign-api.js";
 import type { AgentRevisionSummaryItem } from "./evaluation-revision-labels.js";
 import { useAdminCopy } from "./i18n/copy.js";
@@ -22,6 +22,9 @@ import { RunTrace } from "./run-trace.js";
 export interface AgentRunsTabProps {
   readonly api: RunExplorerApiContract;
   readonly agentApi: AgentDefinitionApiContract;
+  readonly modelProviderApi?:
+    | Partial<Pick<AdminControlApiContract, "listModelProviders">>
+    | undefined;
   readonly screeningApi: RunScreeningApiContract;
   readonly evaluationApi: EvaluationRedesignApiContract;
   readonly tenantApi?: Pick<IntegrationApi, "listTenants"> | undefined;
@@ -66,6 +69,7 @@ export function useRunsBack():
 export function AgentRunsTab({
   api,
   agentApi,
+  modelProviderApi,
   screeningApi,
   evaluationApi,
   tenantApi,
@@ -111,6 +115,7 @@ export function AgentRunsTab({
         key={`${view.trace.tenantId}/${view.trace.runId}`}
         api={api}
         agentApi={agentApi}
+        modelProviderApi={modelProviderApi}
         screeningApi={screeningApi}
         evaluationApi={evaluationApi}
         tenantId={view.trace.tenantId}

@@ -1,3 +1,4 @@
+import { DownOutlined, RightOutlined, SafetyCertificateOutlined } from "@ant-design/icons";
 import type {
   RunScreeningBatch,
   RunScreeningCategory,
@@ -6,7 +7,6 @@ import type {
   RunScreeningResultPage,
   RunScreeningSettings,
 } from "@hoox/protocol";
-import { DownOutlined, RightOutlined, SafetyCertificateOutlined } from "@ant-design/icons";
 import { Alert, Button, Empty, Input, Segmented, Select, Space, Spin } from "antd";
 import { Fragment, type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
 import { AddRunsToSuiteModal, type SuiteRun } from "./add-runs-to-suite-modal.js";
@@ -441,6 +441,9 @@ export function AgentScreeningList({
   const [loading, setLoading] = useState(true);
   const [spaceLoading, setSpaceLoading] = useState(false);
   const [error, setError] = useState<string>();
+  const [tenantsError, setTenantsError] = useState<string>();
+  const [groupsFailed, setGroupsFailed] = useState(false);
+  const [spaceFailed, setSpaceFailed] = useState(false);
   const [notice, setNotice] = useState<string>();
 
   const [launchOpen, setLaunchOpen] = useState(false);
@@ -450,7 +453,10 @@ export function AgentScreeningList({
   useEffect(() => {
     let active = true;
     void Promise.all([
-      tenantApi.listTenants().catch(() => [] as readonly IntegrationTenantDto[]),
+      tenantApi.listTenants().catch((caught) => {
+        if (active) setTenantsError(adminErrorMessage(caught, t));
+        return [] as readonly IntegrationTenantDto[];
+      }),
       agentApi.listAgentDefinitions().catch(() => ({ items: [] })),
     ])
       .then(([tenantItems, defs]) => {
@@ -483,6 +489,7 @@ export function AgentScreeningList({
   const loadGroups = useCallback(async () => {
     setLoading(true);
     setError(undefined);
+    setGroupsFailed(false);
     try {
       const [loadedSettings, page] = await Promise.all([
         screeningApi.getSettings(),
@@ -492,6 +499,7 @@ export function AgentScreeningList({
       setGroups(page.items);
       setGroupCursor(page.nextCursor);
     } catch (caught) {
+      setGroupsFailed(true);
       setError(adminErrorMessage(caught, t));
     } finally {
       setLoading(false);
@@ -501,6 +509,7 @@ export function AgentScreeningList({
   const loadSpace = useCallback(
     async (target: string) => {
       setSpaceLoading(true);
+      setSpaceFailed(false);
       try {
         const page = await screeningApi.listBatches(target, {
           limit: 50,
@@ -508,6 +517,7 @@ export function AgentScreeningList({
         });
         setBatches(page.items);
       } catch (caught) {
+        setSpaceFailed(true);
         setError(adminErrorMessage(caught, t));
       } finally {
         setSpaceLoading(false);
@@ -644,7 +654,7 @@ export function AgentScreeningList({
           title={notice}
         />
       )}
-      {error && <Alert type="error" showIcon title={error} />}
+      {(error ?? tenantsError) && <Alert type="error" showIcon title={error ?? tenantsError} />}
 
       <div className="runs-card">
         <div className="runs-filters screening-bar">
@@ -707,17 +717,37 @@ export function AgentScreeningList({
               agentName={agentName}
             />
           </div>
-        ) : (
+        ) : tenantsLoading ||
+          (loading && groups.length === 0) ||
+          (groups.length === 0 &&
+            Boolean(tenantId) &&
+            spaceLoading &&
+            singleBatches.length === 0) ? (
+          <div className="eval-redesign-state">
+            <Spin aria-label={t("loadingEllipsis2")} />
+          </div>
+        ) : groups.length === 0 && singleBatches.length === 0 ? (
           <>
-            {tenantsLoading || (loading && groups.length === 0) ? (
-              <div className="eval-redesign-state">
-                <Spin aria-label={t("loadingEllipsis2")} />
-              </div>
-            ) : groups.length === 0 ? (
+            {tenantId && spaceOptions.length > 1 && (
+              <section className="screening-single">
+                <div className="eval-redesign-toolbar screening-single-toolbar">
+                  <div>
+                    <strong>{t("screeningSingleSpaceHeading")}</strong>
+                    <p className="screening-form-hint">{t("screeningSingleSpaceHint")}</p>
+                  </div>
+                  {spacePicker}
+                </div>
+              </section>
+            )}
+            {!tenantsError && !groupsFailed && !spaceFailed && (
               <div className="eval-redesign-state">
                 <Empty description={t("screeningNoBatches")} />
               </div>
-            ) : (
+            )}
+          </>
+        ) : (
+          <>
+            {groups.length > 0 && (
               <ScreeningBatchTable
                 rows={groups.map((group) => ({
                   batch: group,
@@ -740,7 +770,7 @@ export function AgentScreeningList({
               </div>
             )}
 
-            {!tenantsLoading && tenantId && (
+            {tenantId && (singleBatches.length > 0 || spaceLoading || spaceOptions.length > 1) && (
               <section className="screening-single">
                 <div className="eval-redesign-toolbar screening-single-toolbar">
                   <div>
@@ -754,9 +784,11 @@ export function AgentScreeningList({
                     <Spin aria-label={t("loadingEllipsis2")} />
                   </div>
                 ) : singleBatches.length === 0 ? (
-                  <div className="eval-redesign-state">
-                    <Empty description={t("screeningNoSingleBatches")} />
-                  </div>
+                  !spaceFailed && (
+                    <p className="screening-form-hint screening-single-empty">
+                      {t("screeningNoSingleBatches")}
+                    </p>
+                  )
                 ) : (
                   <ScreeningBatchTable
                     rows={singleBatches.map((batch) => ({

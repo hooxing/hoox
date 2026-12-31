@@ -1315,4 +1315,117 @@ describe("Agent 卡片列表、共用顶栏与左配置右试跑", () => {
     expect(vi.mocked(api.saveAgentRevision).mock.calls[1]?.[1].expectedGeneration).toBe(9);
     expect(startRun).not.toHaveBeenCalled();
   });
+
+  it("15. 配置页同批次外部工具聚合为「名称 · N 个工具」，长期记忆未开启使用中性灰标签", async () => {
+    const rev = makeRevision({
+      id: "rev_ext_batch",
+      revision: 5,
+      status: "draft",
+      content: {
+        ...makeRevision().content,
+        tools: {
+          mode: "configured",
+          builtinTools: [],
+          externalTools: [
+            { kind: "mcp", versionId: "etv_1" },
+            { kind: "mcp", versionId: "etv_2" },
+            { kind: "mcp", versionId: "etv_3" },
+            { kind: "mcp", versionId: "etv_revoked" },
+          ],
+          clientTools: [],
+          toolCallingMode: "native",
+        },
+        memory: { mode: "platform_default" },
+      },
+    });
+    const { api } = makeAgentApi({
+      definition: makeDefinition({ status: "draft" }),
+      revisions: [toSummary(rev, false)],
+      revisionContents: { [rev.id]: rev },
+    });
+    vi.mocked(api.listAgentDefinitions).mockResolvedValue({
+      canManage: true,
+      defaultHarnessPrompt: "平台默认规则",
+      builtinToolLimit: ["read"],
+      pinnedModelOptions: [],
+      externalToolOptions: [
+        {
+          toolVersionId: "etv_1",
+          source: "mcp",
+          modelToolName: "lookup_order",
+          description: "查订单",
+          batchName: "电商售后客服 Mock API",
+        },
+        {
+          toolVersionId: "etv_2",
+          source: "mcp",
+          modelToolName: "query_logistics",
+          description: "查物流",
+          batchName: "电商售后客服 Mock API",
+        },
+        {
+          toolVersionId: "etv_3",
+          source: "mcp",
+          modelToolName: "create_return_request",
+          description: "创建退货单",
+          batchName: "电商售后客服 Mock API",
+        },
+      ],
+      skillOptions: [],
+      items: [
+        {
+          definition: makeDefinition({ status: "draft" }),
+          revision: toSummary(rev, false),
+          description: rev.content.description,
+          pendingDraftRevisionId: rev.id,
+          pendingDraftRevision: rev.revision,
+        },
+      ] as unknown as AdminAgentDefinitionList["items"],
+    });
+
+    const view = render(
+      <AntApp>
+        <AgentDefinitionsPage
+          api={api}
+          evaluationRedesignApi={makeEvalApi()}
+          destination={{ kind: "detail", id: "agent_gw" }}
+          loadPlatformDefaults={async () => ({
+            modelSummary: "腾讯混元 / hy4-flash",
+            memoryEnabled: false,
+          })}
+          playgroundRunApi={makeRunApi()}
+          onOpen={vi.fn()}
+          onBack={vi.fn()}
+        />
+      </AntApp>,
+    );
+    await settle();
+
+    const rows = [...view.querySelectorAll<HTMLElement>(".agent-cap-row")];
+    const extRow = rows.find((row) => row.textContent?.includes("外部工具"));
+    const extTags = [...(extRow?.querySelectorAll(".agent-tag") ?? [])];
+    expect(extTags.map((el) => el.textContent?.trim())).toEqual([
+      "电商售后客服 Mock API · 3 个工具",
+      "1 项不可用",
+    ]);
+
+    const memRow = rows.find((row) => row.textContent?.includes("长期记忆"));
+    const inertTag = [...(memRow?.querySelectorAll(".agent-tag") ?? [])].find((el) =>
+      el.textContent?.includes("平台未开启"),
+    );
+    expect(inertTag).toBeDefined();
+    expect(inertTag?.classList.contains("is-warn")).toBe(false);
+
+    // 不可用工具在摘要和抽屉里都不露版本编号，仍可逐项移除。
+    expect(extRow?.textContent).not.toContain("etv_revoked");
+    act(() => extRow?.querySelector<HTMLButtonElement>("button")?.click());
+    await settle();
+    const gone = [...document.querySelectorAll<HTMLElement>(".agent-drawer-opt")].find((el) =>
+      el.textContent?.includes("已不可选版本"),
+    );
+    expect(gone?.textContent).not.toContain("etv_revoked");
+    act(() => gone?.querySelector<HTMLInputElement>("input")?.click());
+    await settle();
+    expect(extRow?.textContent).not.toContain("项不可用");
+  });
 });

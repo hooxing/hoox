@@ -4,11 +4,12 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { AddRunsToSuiteModal } from "./add-runs-to-suite-modal.js";
 import { operationDetail } from "./admin-error-message.js";
 import { AdminApiError } from "./api.js";
-import type { AgentDefinitionApiContract } from "./control-api.js";
+import type { AdminControlApiContract, AgentDefinitionApiContract } from "./control-api.js";
 import type { EvaluationRedesignApiContract } from "./evaluation-redesign-api.js";
 import { type AdminTranslate, localeOf, useAdminCopy, zh } from "./i18n/copy.js";
 import { apiErrorNotice, useAdminNotice } from "./i18n/notice.js";
 import { Identifier } from "./identifier.js";
+import { isSecretLikeProviderKey } from "./model-config-helpers.js";
 import { MODEL_FAILURE_LABELS } from "./model-failure-labels.js";
 import { PlaygroundArtifacts } from "./playground-artifacts.js";
 import { computeRunUsageMetrics, runOriginLabel, runStatusLabel } from "./run-explorer.js";
@@ -85,6 +86,7 @@ interface Trace extends TraceEvents {
 export function RunTrace({
   api,
   agentApi,
+  modelProviderApi,
   screeningApi,
   evaluationApi,
   tenantId,
@@ -100,6 +102,9 @@ export function RunTrace({
 }: {
   readonly api: RunExplorerApiContract;
   readonly agentApi?: Partial<AgentDefinitionApiContract> | undefined;
+  readonly modelProviderApi?:
+    | Partial<Pick<AdminControlApiContract, "listModelProviders">>
+    | undefined;
   readonly screeningApi?: RunScreeningApiContract | undefined;
   readonly evaluationApi?: EvaluationRedesignApiContract | undefined;
   readonly tenantId: string;
@@ -136,6 +141,7 @@ export function RunTrace({
     status?: string | undefined;
     notes?: string | undefined;
   }>({});
+  const [providerNames, setProviderNames] = useState<ReadonlyMap<string, string>>();
   const shownKey = useRef("");
   const followed = useRef<string>(undefined);
 
@@ -249,16 +255,52 @@ export function RunTrace({
     };
   }, [agentApi, definitionId, revisionId, needsRevision]);
 
+  useEffect(() => {
+    const listModelProviders = modelProviderApi?.listModelProviders;
+    if (typeof listModelProviders !== "function") {
+      setProviderNames(undefined);
+      return;
+    }
+    let live = true;
+    void listModelProviders
+      .call(modelProviderApi)
+      .then((revisions) => {
+        if (!live) return;
+        const map = new Map<string, string>();
+        const latestRev = new Map<string, number>();
+        for (const rev of revisions) {
+          const { providerKey, displayName } = rev.configuration;
+          const trimmed = displayName.trim();
+          if (!providerKey || !trimmed || isSecretLikeProviderKey(providerKey)) continue;
+          const prev = latestRev.get(providerKey);
+          if (prev === undefined || rev.revision >= prev) {
+            latestRev.set(providerKey, rev.revision);
+            map.set(providerKey, trimmed);
+          }
+        }
+        setProviderNames(map);
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [modelProviderApi]);
+
   const active = run !== undefined && isActiveRun(run.status);
   const full = trace !== undefined && trace.projected.records.length > 0;
   const steps = useMemo(() => {
     if (!detail) return [];
     if (full) {
       const { status, userInput } = detail.run;
-      return stepsFromTrajectory(trace.projected.records, isActiveRun(status), userInput);
+      return stepsFromTrajectory(
+        trace.projected.records,
+        isActiveRun(status),
+        userInput,
+        providerNames,
+      );
     }
     return stepsFromTimeline(detail, (record) => eventSummary(record, detail.contentAccess, t));
-  }, [detail, trace, full, t]);
+  }, [detail, trace, full, providerNames, t]);
   const loading = progress !== undefined && !trace;
   const shownSteps = loading ? [] : steps;
 

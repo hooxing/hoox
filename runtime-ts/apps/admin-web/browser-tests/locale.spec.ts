@@ -1865,6 +1865,8 @@ test.describe("Admin trim batch 3", () => {
       await page.goto(`${detail}?tab=versions`);
       await expect(page.getByRole("tab", { selected: true })).toHaveText(delivery);
       const endpoint = new URL("/api/v1/threads", page.url()).href;
+      await expect(page.locator(".agent-delivery-example")).toHaveCount(0);
+      await page.getByRole("button", { name: zh ? "调用示例" : "API example" }).click();
       await expect(page.locator(".agent-delivery-example")).toContainText(endpoint);
       await expect(page.locator(".agent-delivery-example")).toContainText("YOUR_AGENT_ID");
       await expect(page.locator(".agent-delivery-example")).toContainText("Idempotency-Key");
@@ -1891,6 +1893,14 @@ test.describe("Admin trim batch 3", () => {
       await expect
         .poll(() => page.evaluate(() => navigator.clipboard.readText()))
         .toBe(revision.digest);
+      // 不含空格的长版本说明在版本卡内换行，不横跨到对比列。
+      const note = page.locator(".agent-rev-item-notes").first();
+      await note.evaluate((element) => {
+        element.textContent = "release_summary_".repeat(8);
+      });
+      expect(
+        await note.evaluate((element) => element.scrollWidth - element.clientWidth),
+      ).toBeLessThanOrEqual(0);
     });
   }
   test("publishes the draft, switches the user app, and exports the released YAML", async ({

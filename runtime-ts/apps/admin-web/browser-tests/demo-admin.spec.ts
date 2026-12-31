@@ -180,7 +180,7 @@ test("写操作只给出说明，筛选可用，未开放页面不进导航", as
   await expect(page.locator("#sample-notice")).toHaveText("这是示例后台，改动不会保存。");
 
   await page.goto(`${base}/${agent}?tab=delivery&lang=zh-CN`);
-  await page.getByRole("link", { name: "打开用户端" }).first().click();
+  await page.locator(".agent-delivery-address a").click();
   await expect(page.locator("#sample-notice")).toHaveText("示例后台不包含这个页面。");
 
   await page.goto(`${base}/settings?lang=zh-CN`);

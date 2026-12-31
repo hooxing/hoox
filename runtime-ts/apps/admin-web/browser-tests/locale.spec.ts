@@ -1844,6 +1844,11 @@ test.describe("Admin trim batch 3", () => {
       await page.goto(`${detail}?tab=evaluations&revisionId=${revisionId}`);
       await expect(page.getByRole("tab", { selected: true })).toHaveText(verify);
       await page.getByRole("button", { name: zh ? "发起评测" : "Start evaluation" }).click();
+      // 这个 Agent 没测过任何评测集，不预选，由用户自己选。
+      await page
+        .getByRole("combobox", { name: zh ? "选择评测集" : "Choose an evaluation suite" })
+        .click();
+      await page.locator(".ant-select-item-option").first().click();
       const launchForm = page.locator(".ev-launch-advanced");
       const concurrency = launchForm.getByRole("spinbutton", {
         name: zh ? "单批次最大并发" : "Max concurrency per batch",

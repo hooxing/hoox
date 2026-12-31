@@ -1140,6 +1140,28 @@ describe("后台 Agent 管理", () => {
     );
   });
 
+  it("用户端关闭时交付条标明已停用，不声称其他 Agent 正在对外服务", async () => {
+    const container = render(
+      <AgentDefinitionsPage
+        api={fixture(true)}
+        evaluationRedesignApi={evaluationFixture()}
+        destination={{ kind: "detail", id: definition.id }}
+        userAppSettings={{
+          enabled: false,
+          boundAgentDefinitionId: "agent_default",
+          generation: 4,
+        }}
+        onOpen={vi.fn()}
+        onBack={vi.fn()}
+      />,
+    );
+    await settle();
+    clickTab(container, "发布与交付");
+    const delivery = container.querySelector(".agent-delivery-strip");
+    expect(delivery?.textContent).toContain("已停用");
+    expect(delivery?.textContent).not.toContain("对外服务");
+  });
+
   it("紧急撤销必须显式确认并告知在途 Run 的后果", async () => {
     const api = fixture(true);
     const container = render(
@@ -3264,13 +3286,35 @@ describe("后台 Agent 管理", () => {
     // 不应因为存在更早的旧草稿而弹出黄色催发布横幅
     expect(container.textContent).not.toContain("尚未发布，工作台当前仍使用");
     clickTab(container, "发布与交付");
-    // 交付区使用部署配置的公共入口。
+    // 交付区使用部署配置的公共入口，且不重复放置顶栏已有的「打开用户端」链接。
     expect(container.querySelector('a[href*="?agent="]')).toBeNull();
-    const userAppLink = container.querySelector<HTMLAnchorElement>('a[href="/app"]');
-    expect(userAppLink).not.toBeNull();
+    expect(container.querySelector(".agent-delivery-address code")?.textContent).toContain("/app");
+    expect(container.querySelector('.agent-delivery-strip a[href="/app"]')).toBeNull();
     // 维护人展示 createdByDisplayName，绝不泄漏原始 UUID
     expect(container.textContent).toContain("林晓");
     expect(container.textContent).not.toContain("usr_01955555-aaaa");
+
+    // 确认发布与交付页保持单个主按钮、折叠 curl 示例并保留完整 API 文档和版本「查看」入口
+    const deliveryTabPanel = container.querySelector('[role="tabpanel"][aria-label="发布与交付"]');
+    expect(deliveryTabPanel?.querySelector(".agent-draft-banner")).toBeNull();
+    expect(deliveryTabPanel?.querySelector(".agent-delivery-example")).toBeNull();
+    expect(deliveryTabPanel?.querySelector('a[href*="public-api.md"]')).not.toBeNull();
+    const toggleCurlBtn = button(deliveryTabPanel as ParentNode, "调用示例");
+    expect(toggleCurlBtn.getAttribute("aria-expanded")).toBe("false");
+    act(() => toggleCurlBtn.click());
+    expect(deliveryTabPanel?.querySelector(".agent-delivery-example")).not.toBeNull();
+    expect(toggleCurlBtn.getAttribute("aria-expanded")).toBe("true");
+    // 版本历史卡内操作均为次要按钮，不与顶栏发布主按钮竞争
+    expect(
+      deliveryTabPanel?.querySelectorAll(".agent-rev-item-actions .ant-btn-primary"),
+    ).toHaveLength(0);
+    expect(
+      [
+        ...(deliveryTabPanel?.querySelectorAll<HTMLButtonElement>(
+          ".agent-rev-item-actions button",
+        ) ?? []),
+      ].some((btn) => btn.textContent?.replace(/\s+/gu, "") === "查看"),
+    ).toBe(true);
 
     // 切换到「发布与交付」标签页
     const versionsTab = [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(

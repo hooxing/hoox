@@ -207,6 +207,7 @@ export function stepsFromTrajectory(
   records: readonly RunTrajectoryRecordDto[],
   active: boolean,
   userInput?: string | undefined,
+  providerNames?: ReadonlyMap<string, string> | undefined,
 ): TraceStep[] {
   // userInput 是首轮原话；中途插话可能恰好以它结尾，不能据此截短。
   const prompt = records.find((record) => record.sessionLabel === "" && record.label === "USER");
@@ -223,7 +224,15 @@ export function stepsFromTrajectory(
       raw: record.detail,
     };
     if (record.kind === "system") {
-      return { ...base, kind: "system", text: record.summary };
+      const model = object(detail?.model);
+      const providerKey = string(model?.provider).trim();
+      const modelId = string(model?.id).trim();
+      const providerName = providerKey ? (providerNames?.get(providerKey) ?? providerKey) : "";
+      const text =
+        providerName || modelId
+          ? [providerName, modelId].filter(Boolean).join(" / ")
+          : record.summary;
+      return { ...base, kind: "system", text };
     }
     if (record.kind === "user") {
       const text =

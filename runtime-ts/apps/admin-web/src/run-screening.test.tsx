@@ -13,8 +13,8 @@ import { UiLocaleProvider } from "@hoox/ui-theme/locale";
 import { ConfigProvider } from "antd";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AgentRunsTab } from "./agent-runs-tab.js";
 import { AdminApiError } from "./api.js";
 import type { AdminControlApiContract, AgentDefinitionApiContract } from "./control-api.js";
@@ -1141,6 +1141,8 @@ describe("运行筛查管理后台前端", () => {
     });
     await settle();
     expect(document.body.textContent).toContain("只覆盖升级前已开启的空间");
+    // 旧范围配置下开关说明不能同时声称覆盖全部空间。
+    expect(document.body.textContent).not.toContain("开启后对全部空间");
     expect(document.body.textContent).toContain("所有空间共用此密钥，筛查会将所选对话发给 Google");
 
     const allAgents = Array.from(document.body.querySelectorAll("label")).find(
@@ -1321,5 +1323,51 @@ describe("运行筛查管理后台前端", () => {
     expect(mocks.evaluationApi.importSourceCases).toHaveBeenCalledWith("suite_peak_dispatch", {
       items: [expect.objectContaining(runKey(runFlagged))],
     });
+  });
+
+  it("筛查子视图仅在两类批次都为空时显示空态，有单空间批次时隐藏空态块", async () => {
+    const mocks = createMocks();
+    vi.mocked(mocks.screeningApi.listGroups).mockResolvedValue({ items: [] });
+    vi.mocked(mocks.screeningApi.listBatches).mockResolvedValue({ items: [sampleBatch] });
+    const rootWithSingle = renderApp("tab=runs&screen=1", mocks);
+    await settle();
+    expect(rootWithSingle.querySelector(".ant-empty")).toBeNull();
+    expect(rootWithSingle.querySelectorAll(".screening-batch-table tbody tr")).toHaveLength(1);
+
+    const emptyMocks = createMocks();
+    vi.mocked(emptyMocks.screeningApi.listGroups).mockResolvedValue({ items: [] });
+    vi.mocked(emptyMocks.screeningApi.listBatches).mockResolvedValue({ items: [] });
+    const rootEmpty = renderApp("tab=runs&screen=1", emptyMocks);
+    await settle();
+    expect(rootEmpty.querySelectorAll(".ant-empty")).toHaveLength(1);
+    expect(rootEmpty.textContent).toContain("暂无筛查批次");
+  });
+
+  it("平台运行筛查设置页使用标准开关、轻灰密钥说明和描边次要按钮", async () => {
+    const mocks = createMocks();
+    vi.mocked(mocks.screeningApi.getSettings).mockResolvedValue({
+      credentialConfigured: true,
+      automatic: { enabled: false, agentDefinitionIds: [], allSpaces: true },
+      disclosure: { zh: "", en: "" },
+    });
+    const root = renderApp("tab=runs&screen=1", mocks, "zh-CN");
+    await settle();
+    await act(async () => {
+      findButton(root, "设置在平台管理").click();
+    });
+    await settle();
+
+    // 已配置密钥时不显示橙红 warning 告警框，也不在页头漂浮孤立胶囊
+    expect(root.querySelector(".screening-settings .ant-alert-warning")).toBeNull();
+    expect(root.querySelector(".workspace-page-head .screening-sub-tag")).toBeNull();
+    // 自动全量筛查使用标准 Switch 控件
+    const autoSwitch = root.querySelector<HTMLButtonElement>(
+      'button[role="switch"][aria-label="自动全量筛查"]',
+    );
+    expect(autoSwitch).not.toBeNull();
+    expect(autoSwitch?.getAttribute("aria-checked")).toBe("false");
+    // 「按 Agent 单独设置」使用标准描边按钮，不再是纯文字 link 按钮
+    const perAgentBtn = findButton(root, "按 Agent 单独设置");
+    expect(perAgentBtn.classList.contains("ant-btn-link")).toBe(false);
   });
 });

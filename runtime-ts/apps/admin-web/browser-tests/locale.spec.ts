@@ -1865,6 +1865,8 @@ test.describe("Admin trim batch 3", () => {
       await page.goto(`${detail}?tab=versions`);
       await expect(page.getByRole("tab", { selected: true })).toHaveText(delivery);
       const endpoint = new URL("/api/v1/threads", page.url()).href;
+      await expect(page.locator(".agent-delivery-example")).toHaveCount(0);
+      await page.getByRole("button", { name: zh ? "调用示例" : "API example" }).click();
       await expect(page.locator(".agent-delivery-example")).toContainText(endpoint);
       await expect(page.locator(".agent-delivery-example")).toContainText("YOUR_AGENT_ID");
       await expect(page.locator(".agent-delivery-example")).toContainText("Idempotency-Key");
@@ -1876,7 +1878,6 @@ test.describe("Admin trim batch 3", () => {
       const userAppUrl = `${userAppOrigin}/`;
       const address = page.locator(".agent-delivery-address");
       await expect(address.locator("code")).toHaveText(userAppUrl);
-      await expect(address.getByRole("link")).toHaveAttribute("href", userAppUrl);
       const revisionNotes = page.locator(".agent-notes-banner");
       await expect(revisionNotes).not.toContainText("sha256:");
       await expect(revisionNotes).not.toContainText(revision.digest.slice(0, 12));

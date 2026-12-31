@@ -1636,12 +1636,16 @@ function LegacyRunsRoute() {
 function RunOwnerRoute({
   api,
   agentApi,
+  modelProviderApi,
   screeningApi,
   evaluationApi,
   canPublishSkills,
 }: {
   readonly api: RunExplorerApiContract;
   readonly agentApi: AgentDefinitionApiContract;
+  readonly modelProviderApi?:
+    | Partial<Pick<AdminControlApiContract, "listModelProviders">>
+    | undefined;
   readonly screeningApi: RunScreeningApiContract;
   readonly evaluationApi: EvaluationRedesignApiContract;
   readonly canPublishSkills: boolean;
@@ -1687,6 +1691,7 @@ function RunOwnerRoute({
       key={key}
       api={api}
       agentApi={agentApi}
+      modelProviderApi={modelProviderApi}
       screeningApi={screeningApi}
       evaluationApi={evaluationApi}
       tenantId={tenantId}
@@ -1907,6 +1912,7 @@ function AgentDefinitionsRoute({
                   screeningApi={runs.screeningApi}
                   tenantApi={runs.tenantApi}
                   agentApi={api}
+                  modelProviderApi={controlApi}
                   evaluationApi={evaluationRedesignApi}
                   definitionId={definitionId}
                   canPublishSkills={canPublishSkills === true}
@@ -2662,6 +2668,7 @@ function AdminPlatform({
                         <RunOwnerRoute
                           api={runApi}
                           agentApi={agentApi}
+                          modelProviderApi={activeControlApi}
                           screeningApi={runScreeningApi}
                           evaluationApi={evaluationRedesignApi}
                           canPublishSkills={publicationAccess}

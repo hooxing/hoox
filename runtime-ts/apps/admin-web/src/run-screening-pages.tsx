@@ -1,3 +1,4 @@
+import { DownOutlined, RightOutlined, SafetyCertificateOutlined } from "@ant-design/icons";
 import type {
   RunScreeningBatch,
   RunScreeningCategory,
@@ -6,7 +7,6 @@ import type {
   RunScreeningResultPage,
   RunScreeningSettings,
 } from "@hoox/protocol";
-import { DownOutlined, RightOutlined, SafetyCertificateOutlined } from "@ant-design/icons";
 import { Alert, Button, Empty, Input, Segmented, Select, Space, Spin } from "antd";
 import { Fragment, type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
 import { AddRunsToSuiteModal, type SuiteRun } from "./add-runs-to-suite-modal.js";
@@ -707,17 +707,35 @@ export function AgentScreeningList({
               agentName={agentName}
             />
           </div>
+        ) : tenantsLoading ||
+          (loading && groups.length === 0) ||
+          (groups.length === 0 &&
+            Boolean(tenantId) &&
+            spaceLoading &&
+            singleBatches.length === 0) ? (
+          <div className="eval-redesign-state">
+            <Spin aria-label={t("loadingEllipsis2")} />
+          </div>
+        ) : groups.length === 0 && singleBatches.length === 0 ? (
+          <>
+            {tenantId && spaceOptions.length > 1 && (
+              <section className="screening-single">
+                <div className="eval-redesign-toolbar screening-single-toolbar">
+                  <div>
+                    <strong>{t("screeningSingleSpaceHeading")}</strong>
+                    <p className="screening-form-hint">{t("screeningSingleSpaceHint")}</p>
+                  </div>
+                  {spacePicker}
+                </div>
+              </section>
+            )}
+            <div className="eval-redesign-state">
+              <Empty description={t("screeningNoBatches")} />
+            </div>
+          </>
         ) : (
           <>
-            {tenantsLoading || (loading && groups.length === 0) ? (
-              <div className="eval-redesign-state">
-                <Spin aria-label={t("loadingEllipsis2")} />
-              </div>
-            ) : groups.length === 0 ? (
-              <div className="eval-redesign-state">
-                <Empty description={t("screeningNoBatches")} />
-              </div>
-            ) : (
+            {groups.length > 0 && (
               <ScreeningBatchTable
                 rows={groups.map((group) => ({
                   batch: group,
@@ -740,7 +758,7 @@ export function AgentScreeningList({
               </div>
             )}
 
-            {!tenantsLoading && tenantId && (
+            {tenantId && (singleBatches.length > 0 || spaceLoading || spaceOptions.length > 1) && (
               <section className="screening-single">
                 <div className="eval-redesign-toolbar screening-single-toolbar">
                   <div>
@@ -754,9 +772,9 @@ export function AgentScreeningList({
                     <Spin aria-label={t("loadingEllipsis2")} />
                   </div>
                 ) : singleBatches.length === 0 ? (
-                  <div className="eval-redesign-state">
-                    <Empty description={t("screeningNoSingleBatches")} />
-                  </div>
+                  <p className="screening-form-hint screening-single-empty">
+                    {t("screeningNoSingleBatches")}
+                  </p>
                 ) : (
                   <ScreeningBatchTable
                     rows={singleBatches.map((batch) => ({

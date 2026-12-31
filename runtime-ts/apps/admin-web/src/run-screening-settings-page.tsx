@@ -3,7 +3,7 @@ import type {
   RunScreeningProfile,
   RunScreeningSettings,
 } from "@hoox/protocol";
-import { Alert, Button, Checkbox, Input, Modal, Radio, Select, Spin, Switch } from "antd";
+import { Alert, Button, Input, Modal, Radio, Segmented, Select, Spin, Switch } from "antd";
 import { useEffect, useMemo, useState } from "react";
 import { adminErrorMessage } from "./admin-error-message.js";
 import {
@@ -181,7 +181,6 @@ export function RunScreeningSettingsPage({
   }
 
   const weeklyRuns = estimate?.matchedRuns ?? 0;
-  const dailyRuns = weeklyRuns > 0 ? Math.max(1, Math.round(weeklyRuns / 7)) : 0;
   const weeklyCost = estimate?.estimatedCostUsd ?? 0;
   const monthlyCost = weeklyCost * (30 / 7);
 
@@ -189,9 +188,7 @@ export function RunScreeningSettingsPage({
     <main className="admin-page agent-page-wide workspace-page screening-settings">
       <WorkspacePageHead
         title={t("screeningSettingsTitle")}
-        description={
-          <span className="screening-sub-tag">{t("screeningSettingsPlatformWide")}</span>
-        }
+        description={t("screeningSettingsPlatformWide")}
         actions={
           <Button
             type="primary"
@@ -220,20 +217,40 @@ export function RunScreeningSettingsPage({
       ) : !settings ? null : (
         <div className="screening-drawer-stack">
           <section className="admin-card screening-settings-section">
-            <div className="screening-settings-title">
-              <h2>{t("screeningKeySectionTitle")}</h2>
-              <span
-                className={`screening-pill ${
-                  settings?.credentialConfigured && !clearKey ? "is-lime" : "is-muted"
-                }`}
-              >
-                {settings?.credentialConfigured && !clearKey
-                  ? t("screeningApiKeyConfigured")
-                  : t("screeningApiKeyMissing")}
-              </span>
+            <div className="screening-settings-head">
+              <div className="screening-settings-head-copy">
+                <div className="screening-settings-title">
+                  <h2>{t("screeningKeySectionTitle")}</h2>
+                  <span
+                    className={`screening-pill ${
+                      settings?.credentialConfigured && !clearKey ? "is-lime" : "is-muted"
+                    }`}
+                  >
+                    {settings?.credentialConfigured && !clearKey
+                      ? t("screeningApiKeyConfigured")
+                      : t("screeningApiKeyMissing")}
+                  </span>
+                </div>
+                <p className="screening-form-hint">{t("screeningKeyGoogleNotice")}</p>
+              </div>
+              {!clearKey && settings?.credentialConfigured && !replacingKey && (
+                <div className="screening-settings-actions">
+                  <Button size="small" onClick={() => setReplacingKey(true)}>
+                    {t("screeningKeyReplaceBtn")}
+                  </Button>
+                  <Button
+                    size="small"
+                    onClick={() => {
+                      setClearKey(true);
+                      setApiKeyInput("");
+                      setAutoEnabled(false);
+                    }}
+                  >
+                    {t("screeningKeyClearBtn")}
+                  </Button>
+                </div>
+              )}
             </div>
-
-            <Alert type="warning" showIcon title={t("screeningKeyGoogleNotice")} />
 
             {clearKey ? (
               <div className="screening-drawer-stack">
@@ -244,21 +261,7 @@ export function RunScreeningSettingsPage({
                   </Button>
                 </div>
               </div>
-            ) : settings?.credentialConfigured && !replacingKey ? (
-              <div className="screening-settings-actions">
-                <Button onClick={() => setReplacingKey(true)}>{t("screeningKeyReplaceBtn")}</Button>
-                <Button
-                  danger
-                  onClick={() => {
-                    setClearKey(true);
-                    setApiKeyInput("");
-                    setAutoEnabled(false);
-                  }}
-                >
-                  {t("screeningKeyClearBtn")}
-                </Button>
-              </div>
-            ) : (
+            ) : !settings?.credentialConfigured || replacingKey ? (
               <div className="screening-form-field">
                 <Input.Password
                   aria-label={t("screeningKeySectionTitle")}
@@ -285,38 +288,40 @@ export function RunScreeningSettingsPage({
                   </div>
                 )}
               </div>
-            )}
+            ) : null}
           </section>
+
           <section className="admin-card screening-settings-section">
-            <h2>{t("screeningAutoSectionTitle")}</h2>
-            <div className="screening-settings-actions">
-              <Checkbox
+            <div className="screening-settings-head">
+              <div className="screening-settings-head-copy">
+                <h2>{t("screeningAutoSectionTitle")}</h2>
+                {!(settings.automatic.enabled && settings.automatic.allSpaces === false) && (
+                  <p className="screening-form-hint">{t("screeningAutoSwitchLabel")}</p>
+                )}
+              </div>
+              <Switch
+                aria-label={t("screeningAutoSectionTitle")}
                 checked={willHaveKey && autoEnabled}
                 disabled={!willHaveKey}
-                onChange={(event) => setAutoEnabled(event.target.checked)}
-              >
-                {t("screeningAutoEnableLabel")}
-              </Checkbox>
-              {!(settings?.automatic.enabled && settings.automatic.allSpaces === false) && (
-                <span className="screening-sub-tag">{t("screeningAutoAllSpacesTag")}</span>
-              )}
+                onChange={setAutoEnabled}
+              />
             </div>
-            <p className="screening-form-hint">{t("screeningAutoSwitchLabel")}</p>
 
             {settings?.automatic.enabled && settings.automatic.allSpaces === false && (
               <Alert type="info" showIcon title={t("screeningAutoLegacyScope")} />
             )}
 
-            {!willHaveKey && <Alert type="info" showIcon title={t("screeningAutoRequiresKey")} />}
+            {!willHaveKey && <p className="screening-form-hint">{t("screeningAutoRequiresKey")}</p>}
 
             {willHaveKey && (
               <>
-                <div className="screening-form-field">
-                  <span className="screening-form-label">{t("screeningAutoScopeLabel")}</span>
-                  <Radio.Group
+                <div className="screening-settings-divider" />
+                <div className="screening-auto-row">
+                  <span className="screening-scope-label">{t("screeningAutoScopeLabel")}</span>
+                  <Segmented<"all" | "selected">
+                    aria-label={t("screeningAutoScopeLabel")}
                     value={autoScopeMode}
-                    onChange={(event) => {
-                      const next = event.target.value as "all" | "selected";
+                    onChange={(next) => {
                       setAutoScopeMode(next);
                       if (next === "all") setSelectedAgentIds([]);
                     }}
@@ -351,15 +356,16 @@ export function RunScreeningSettingsPage({
                 )}
 
                 <div className="screening-form-field">
-                  <span className="screening-form-label">{t("screeningAutoCostTitle")}</span>
                   {estimating ? (
                     <p className="screening-form-hint">{t("screeningEstimateLoading")}</p>
                   ) : estimate && weeklyRuns > 0 ? (
                     <>
                       <div className="screening-estimate-grid">
                         <div>
-                          <small>{t("screeningEstimateMatched")}</small>
-                          <strong>{weeklyRuns.toLocaleString(locale)}</strong>
+                          <small>{t("screeningEstimateMatched7d")}</small>
+                          <strong>
+                            {t("screeningEstimateRunsCount", weeklyRuns.toLocaleString(locale))}
+                          </strong>
                         </div>
                         <div>
                           <small>{t("screeningEstimateTokens")}</small>
@@ -367,21 +373,18 @@ export function RunScreeningSettingsPage({
                         </div>
                         <div>
                           <small>{t("screeningEstimateCost")}</small>
-                          <strong>{formatScreeningCostUsd(weeklyCost)} / 7d</strong>
+                          <strong>
+                            {t(
+                              "screeningEstimateWeeklyMonthly",
+                              formatScreeningCostUsd(weeklyCost),
+                              formatScreeningCostUsd(monthlyCost),
+                            )}
+                          </strong>
                         </div>
                       </div>
                       {estimate.plannedRuns > estimate.maximumRuns && (
                         <p className="screening-form-hint">{t("screeningAutoCostLowerBound")}</p>
                       )}
-                      <p className="screening-form-hint">
-                        {t(
-                          "screeningAutoCostSummary",
-                          weeklyRuns.toLocaleString(locale),
-                          dailyRuns.toLocaleString(locale),
-                          formatScreeningCostUsd(weeklyCost),
-                          formatScreeningCostUsd(monthlyCost),
-                        )}
-                      </p>
                     </>
                   ) : (
                     <p className="screening-form-hint">{t("screeningAutoCostZero")}</p>
@@ -390,30 +393,30 @@ export function RunScreeningSettingsPage({
               </>
             )}
           </section>
+
           <section className="admin-card screening-settings-section">
-            <h2>{t("screeningContextTitle")}</h2>
-            <div className="screening-settings-actions">
-              <span className="screening-sub-tag">
-                {t(
-                  "screeningContextDefaultSummary",
-                  context.default.mode === "summary"
-                    ? t("screeningContextSummary")
-                    : t("screeningContextFull"),
-                  context.default.redact
-                    ? t("screeningContextRedacted")
-                    : t("screeningContextNotRedacted"),
-                  context.default.includeFiles
-                    ? t("screeningContextWithFiles")
-                    : t("screeningContextNoFiles"),
-                )}
-              </span>
-              {context.agents.length > 0 && (
-                <span className="screening-sub-tag">
-                  {t("screeningContextOverrides", context.agents.length)}
-                </span>
-              )}
+            <div className="screening-settings-head">
+              <div className="screening-settings-head-copy">
+                <h2>{t("screeningContextTitle")}</h2>
+                <p className="screening-form-hint">
+                  {t(
+                    "screeningContextDefaultSummary",
+                    context.default.mode === "summary"
+                      ? t("screeningContextSummary")
+                      : t("screeningContextFull"),
+                    context.default.redact
+                      ? t("screeningContextRedacted")
+                      : t("screeningContextNotRedacted"),
+                    context.default.includeFiles
+                      ? t("screeningContextWithFiles")
+                      : t("screeningContextNoFiles"),
+                  )}
+                  {context.agents.length > 0 &&
+                    ` · ${t("screeningContextOverrides", context.agents.length)}`}
+                </p>
+              </div>
               <Button
-                type="link"
+                size="small"
                 aria-expanded={editingContext}
                 onClick={() => setEditingContext((value) => !value)}
               >
@@ -422,6 +425,7 @@ export function RunScreeningSettingsPage({
             </div>
             {editingContext && (
               <>
+                <div className="screening-settings-divider" />
                 <Select
                   aria-label={t("screeningContextScope")}
                   value={contextAgent}

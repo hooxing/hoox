@@ -71,6 +71,19 @@ function request(fetcher: ReturnType<typeof vi.fn<typeof fetch>>, suffix: string
 }
 
 describe("后台外部工具", () => {
+  it("新建和管理 MCP 草稿时保留二级页签", async () => {
+    const { root, click } = await mount(ok(overview()));
+    const tabs = () => root.querySelector('.admin-section-nav [aria-current="page"]')?.textContent;
+    await click("新建 MCP 草稿");
+    expect(tabs()).toBe("MCP");
+    // 表单顶栏的上级链接返回列表。
+    await click("MCP");
+    await click("管理草稿");
+    expect(tabs()).toBe("MCP");
+    await click("编辑设置");
+    expect(tabs()).toBe("MCP");
+  });
+
   it.each(["/external-tools", "/external-tools/http-preview"])(
     "直接访问 %s 无管理权限时不渲染注册或预览表单",
     async (path) => {

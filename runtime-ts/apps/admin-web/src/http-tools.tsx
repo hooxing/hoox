@@ -78,6 +78,7 @@ export function HttpToolsPage({ api, actorId, navigation }: HttpPageProps) {
   if (creating || editing)
     return (
       <HttpToolForm
+        navigation={navigation}
         draft={editing}
         back={() => {
           setCreating(undefined);
@@ -116,6 +117,7 @@ export function HttpToolsPage({ api, actorId, navigation }: HttpPageProps) {
         api={api}
         refresh={refresh}
         back={() => show()}
+        navigation={navigation}
         edit={() => setEditing(draft)}
         batch={batches.find(
           (b) => b.draftId === draft.draftId && b.draftGeneration === draft.generation,
@@ -215,6 +217,7 @@ function DraftPanel({
   actorId,
   refresh,
   back,
+  navigation,
   edit,
   published,
   batch,
@@ -357,6 +360,7 @@ function DraftPanel({
           )
         }
       />
+      {navigation}
       <Card
         title={t("httpSettings")}
         extra={

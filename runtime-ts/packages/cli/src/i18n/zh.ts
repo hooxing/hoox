@@ -125,14 +125,14 @@ export const zh = {
   originReadFailed: "无法安全读取已选择的后台地址",
   originWriteFailed: "无法保存后台地址，请检查帐号的凭据目录权限",
   missingToken: "请运行 hoox login，或通过 HOOX_TOKEN 或 --token-file 提供有效的后台凭据",
-  enterValidToken: "请输入有效的后台访问令牌",
+  enterValidToken: "请输入有效的后台凭据",
   tokenRejected:
-    "后台访问令牌无效、已过期或已撤销，请在后台创建新令牌后重新运行 hoox login --token-stdin",
+    "后台凭据无效、已过期或已撤销，请在后台创建新凭据后重新运行 hoox login --token-stdin",
   authorizationLink: (url: string, code: string) => `浏览器授权链接 ${url}\n请确认授权码 ${code}`,
   authorizationExpired: "授权链接已过期，请重新运行 hoox login",
   loginUnreachable: "无法连接后台，请检查地址和网络",
   loginVerifyUnreachable: "无法验证后台凭据，请检查地址和网络",
-  loginTokenLimit: "有效令牌已达创建者或平台上限，请在后台撤销不用的令牌后重新运行 hoox login",
+  loginTokenLimit: "有效凭据已达创建者或平台上限，请在后台撤销不用的凭据后重新运行 hoox login",
   loginPendingLimit: "当前待授权请求过多，请稍后重新运行 hoox login",
   loginFailed: "后台无法完成命令行授权",
 

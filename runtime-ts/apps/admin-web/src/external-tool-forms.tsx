@@ -42,7 +42,9 @@ export function McpSettingsForm({
   draft,
   onSave,
   onCancel,
+  navigation,
 }: {
+  navigation?: ReactNode;
   draft?: AdminMcpDraftDto;
   onSave: (settings: AdminMcpDraftSettings) => Promise<void>;
   onCancel: () => void;
@@ -80,7 +82,8 @@ export function McpSettingsForm({
             {t("saveDraft")}
           </Button>
         }
-      />{" "}
+      />
+      {navigation}
       <Card title={t("connectionSettings")}>
         <form id={formId} onSubmit={submit}>
           <fieldset className="tool-form-fields" disabled={action.pending}>

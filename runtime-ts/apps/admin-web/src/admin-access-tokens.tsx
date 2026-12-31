@@ -10,6 +10,7 @@ import {
   Space,
   Table,
   Tag,
+  Tooltip,
   Typography,
 } from "antd";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
@@ -317,11 +318,15 @@ export function AdminAccessTokensPage({ api }: { readonly api: AdminAccessTokenA
                   const shown = shortItems.slice(0, 2);
                   const hiddenCount = shortItems.length - shown.length;
                   return (
-                    <Space wrap size={[4, 4]} title={fullItems.join(" / ")}>
+                    <Space wrap size={[4, 4]}>
                       {shown.map((label) => (
                         <Tag key={label}>{label}</Tag>
                       ))}
-                      {hiddenCount > 0 && <Tag>{t("tokenMoreScopes", hiddenCount)}</Tag>}
+                      {hiddenCount > 0 && (
+                        <Tooltip title={fullItems.join(" / ")} trigger={["hover", "focus"]}>
+                          <Tag tabIndex={0}>{t("tokenMoreScopes", hiddenCount)}</Tag>
+                        </Tooltip>
+                      )}
                     </Space>
                   );
                 },
@@ -334,24 +339,23 @@ export function AdminAccessTokensPage({ api }: { readonly api: AdminAccessTokenA
               {
                 title: t("validUntil"),
                 width: 185,
-                render: (_, token) =>
-                  token.revokedAt !== null ? (
-                    <Tag>
-                      {t("revoked")} · <PlatformDate value={token.revokedAt} />
-                    </Tag>
-                  ) : Date.parse(token.expiresAt) <= now ? (
-                    <Tag color="warning">{t("expired")}</Tag>
-                  ) : (
-                    <span>
-                      <PlatformDate value={token.expiresAt} showTime />
-                      {!token.autoRenew && (
-                        <small className="credential-fixed-expiry">
-                          {" "}
-                          · {t("tokenFixedExpiration")}
-                        </small>
+                render: (_, token) => (
+                  <>
+                    <PlatformDate value={token.expiresAt} showTime />
+                    <div className="credential-expiry-note">
+                      {token.revokedAt !== null ? (
+                        <>
+                          {t("tokenRevokedAt")}
+                          <PlatformDate value={token.revokedAt} showTime />
+                        </>
+                      ) : Date.parse(token.expiresAt) <= now ? (
+                        <Tag color="warning">{t("expired")}</Tag>
+                      ) : (
+                        !token.autoRenew && t("tokenFixedExpiration")
                       )}
-                    </span>
-                  ),
+                    </div>
+                  </>
+                ),
               },
               {
                 title: t("actions"),

@@ -26,7 +26,7 @@
 | 用户 Web（静态） | `127.0.0.1:4173` | `/`、`/en/`（公开首页）、`/app*` 与 `/join*`（工作台 SPA，带 `noindex`） |
 | Hoox API | `127.0.0.1:3001` | `/api/`（健康检查 `/api/live`、`/api/ready`；**禁止暴露 `/internal/`**） |
 | Admin Web（静态） | `127.0.0.1:4174` | `/admin/`（后台静态页，建议独立鉴权与 `noindex`） |
-| 统一 Admin API | `127.0.0.1:3003` | `/v1/admin/`（CLI 使用 `hoox_at_` 后台访问令牌访问 Agent 配置路由） |
+| 统一 Admin API | `127.0.0.1:3003` | `/v1/admin/`（CLI 使用 `hoox_at_` 后台凭据访问 Agent 配置路由） |
 | Agent Worker | 无入站端口 | — |
 | Scheduler | 无入站端口 | — |
 

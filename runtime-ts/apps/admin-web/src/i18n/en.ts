@@ -266,6 +266,7 @@ export const en = {
   savedCloseToken: "I’ve saved it. Close",
   tokenShownOnce: "Shown once only; cannot be viewed after closing.",
   tokenMoreScopes: "+{1} more",
+  tokenRevokedAt: "Revoked at: ",
   scopeShortConfigWrite: "Agent config read/write",
   scopeShortConfigRead: "Agent config read",
   scopeShortMcp: "Platform MCP",

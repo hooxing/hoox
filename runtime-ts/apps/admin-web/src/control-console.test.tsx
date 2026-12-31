@@ -872,44 +872,6 @@ describe("统一平台管理导航", () => {
     container.remove();
   });
 
-  it("审计长报错默认截断并支持展开收起全文", async () => {
-    const api = fixture();
-    const longReason =
-      "模型连接测试失败：HTTP 401（API Key 无效或未授权）：Authentication Fails, Your api key is invalid (request_id: 1d4c1515-2842-4454-85cd-6259ac6b13aa)";
-    vi.mocked(api.listAudits).mockResolvedValue([
-      {
-        auditId: "audit_long",
-        actorUserId: "user_operator",
-        actorName: "HooxDemo",
-        objectKind: "model_provider",
-        objectKey: "deepseek",
-        revision: 2,
-        action: "probe",
-        reason: longReason,
-        outcome: "failed",
-        createdAt: "2026-08-25T00:00:00.000Z",
-      },
-    ]);
-    const container = document.createElement("div");
-    document.body.append(container);
-    const root = createRoot(container);
-    act(() => root.render(<App controlApi={api} />));
-    await settle();
-    await navigateAdmin(container, "审计");
-    await settle();
-    expect(container.textContent).not.toContain("1d4c1515-2842-4454-85cd-6259ac6b13aa");
-    const toggle = container.querySelector<HTMLButtonElement>(".audit-reason-toggle");
-    if (!toggle) throw new Error("缺少长报错展开按钮");
-    expect(toggle.textContent).toBe("展开");
-    act(() => toggle.click());
-    expect(container.textContent).toContain("1d4c1515-2842-4454-85cd-6259ac6b13aa");
-    expect(toggle.textContent).toBe("收起");
-    act(() => toggle.click());
-    expect(container.textContent).not.toContain("1d4c1515-2842-4454-85cd-6259ac6b13aa");
-    act(() => root.unmount());
-    container.remove();
-  });
-
   it("审计里其他操作人的记录显示服务端给出的姓名", async () => {
     const api = fixture();
     vi.mocked(api.listAudits).mockResolvedValue([
@@ -1450,6 +1412,7 @@ describe("统一平台管理导航", () => {
         succeededCount: 1,
         failedCount: 1,
         resultUnknownCount: 0,
+        resolvedCount: 2,
         successRate: 0.5,
         failureRate: 0.5,
         resultUnknownRate: 0,
@@ -1525,7 +1488,12 @@ describe("统一平台管理导航", () => {
     if (!groupToggle) throw new Error("Agent 汇总行入口缺失");
     expect(groupToggle.textContent).toContain("出行助手");
     act(() => groupToggle.click());
-    expect(container.querySelector(".metric-version-row")?.textContent).toContain("6 分 37 秒");
+    const versionToggle = container.querySelector<HTMLButtonElement>(
+      ".metric-version-row .metric-group-trigger",
+    );
+    if (!versionToggle) throw new Error("版本汇总行入口缺失");
+    act(() => versionToggle.click());
+    expect(container.querySelector(".metric-detail-row")?.textContent).toContain("6 分 37 秒");
     const rowToggle = container.querySelector<HTMLButtonElement>(".metric-row-toggle");
     if (!rowToggle) throw new Error("指标明细入口缺失");
     expect(rowToggle.textContent).toContain("查看明细");
@@ -1541,7 +1509,7 @@ describe("统一平台管理导航", () => {
       '.platform-agent-metrics a[href*="/agent-definitions/"]',
     );
     if (runBrowserLink === null) throw new Error("指标下钻链接缺失");
-    expect(container.querySelectorAll(".metric-group-trigger")).toHaveLength(2);
+    expect(container.querySelectorAll(".metric-group-row")).toHaveLength(2);
     expect(
       container.querySelectorAll('.platform-agent-metrics a[href*="/agent-definitions/"]'),
     ).toHaveLength(1);

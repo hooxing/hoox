@@ -638,6 +638,7 @@ async function mockApi(
         succeededCount: 2150,
         failedCount: 20,
         resultUnknownCount: 0,
+        resolvedCount: 2170,
         successRate: 2150 / 2170,
         failureRate: 20 / 2170,
         resultUnknownRate: 0,
@@ -1603,6 +1604,7 @@ test.describe("Admin trim batch 4", () => {
         });
         await expect(details).toHaveCount(0);
         await page.locator(".metric-group-trigger", { hasText: name }).click();
+        await page.locator(".metric-version-row .metric-group-trigger").click();
         await expect(details).toHaveAttribute("aria-expanded", "false");
         const recent = page.locator(".platform-audit.is-preview");
         await expect(recent).toContainText(actor.displayName);
@@ -2322,3 +2324,41 @@ for (const language of ["zh-CN", "en"] as const) {
     });
   }
 }
+
+test("audit reasons stay on one line until expanded", async ({ page }) => {
+  await mockApi(page, true, "light");
+  await page.addInitScript(() => localStorage.setItem("hoox.ui-locale", "zh-CN"));
+  const reason = `模型连接测试失败：HTTP 401（API Key 无效或未授权）：${"上游返回的详细错误说明。".repeat(8)}`;
+  const item = {
+    action: "test_connection",
+    objectKey: "openrouter",
+    actorUserId: actor.userId,
+    outcome: "failed",
+    createdAt: date,
+  };
+  await page.route("**/v1/admin/control/audits*", (route) =>
+    route.fulfill({
+      json: {
+        version: "v1",
+        requestId: "request_fixture",
+        data: {
+          items: [
+            { ...item, auditId: "audit_long", reason },
+            { ...item, auditId: "audit_short", reason: "模型文本请求测试成功" },
+          ],
+        },
+      },
+    }),
+  );
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("/admin/operations/audit");
+  const text = page.locator(".audit-reason > span").first();
+  const height = () => text.evaluate((element) => element.getBoundingClientRect().height);
+  await expect(text).toHaveText(reason);
+  const collapsed = await height();
+  expect(collapsed).toBeLessThan(30);
+  // 放得下的原因不给展开按钮。
+  await expect(page.getByRole("button", { name: "展开" })).toHaveCount(1);
+  await page.getByRole("button", { name: "展开" }).click();
+  expect(await height()).toBeGreaterThan(collapsed);
+});

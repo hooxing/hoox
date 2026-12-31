@@ -133,6 +133,10 @@ export const AgentMetricsRowDtoSchema = Type.Object(
     succeededCount: Type.Integer({ minimum: 0 }),
     failedCount: Type.Integer({ minimum: 0 }),
     resultUnknownCount: Type.Integer({ minimum: 0 }),
+    resolvedCount: Type.Integer({
+      minimum: 0,
+      description: "已结束的运行数（成功、失败、取消或结果未知），即各比率的分母。",
+    }),
     successRate: Type.Union([Type.Number({ minimum: 0, maximum: 1 }), Type.Null()]),
     failureRate: Type.Union([Type.Number({ minimum: 0, maximum: 1 }), Type.Null()]),
     resultUnknownRate: Type.Union([Type.Number({ minimum: 0, maximum: 1 }), Type.Null()]),

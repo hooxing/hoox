@@ -42,6 +42,12 @@ export function IntegrationApiKeysPage({
   );
 }
 
+/** 有效在前，其次已过期，已吊销最后；组内沿用接口顺序。 */
+function keyRank(key: { readonly revokedAt?: string; readonly expiresAt?: string }) {
+  if (key.revokedAt) return 2;
+  return key.expiresAt && Date.parse(key.expiresAt) <= Date.now() ? 1 : 0;
+}
+
 function KeyEditor({
   api,
   tenant,
@@ -203,10 +209,7 @@ function KeyEditor({
             </thead>
             <tbody>
               {[...state.items]
-                .sort(
-                  (left, right) =>
-                    Number(Boolean(left.revokedAt)) - Number(Boolean(right.revokedAt)),
-                )
+                .sort((left, right) => keyRank(left) - keyRank(right))
                 .map((key) => (
                   <tr key={key.id}>
                     <td>

@@ -69,6 +69,7 @@ export function ExternalToolsPage({
   if (creating)
     return (
       <McpSettingsForm
+        navigation={navigation}
         onCancel={() => setCreating(undefined)}
         onSave={async (settings) => {
           const saved = await api.createMcpDraft({
@@ -91,6 +92,7 @@ export function ExternalToolsPage({
         draft={draft}
         refresh={refresh}
         back={() => setSelected(undefined)}
+        navigation={navigation}
       />
     );
   const empty = query.data.drafts.length === 0 && query.data.batches.length === 0;
@@ -147,11 +149,13 @@ function DraftPanel({
   draft,
   refresh,
   back,
+  navigation,
 }: {
   api: ExternalToolApiContract;
   draft: AdminMcpDraftDto;
   refresh: () => Promise<void>;
   back: () => void;
+  navigation?: ReactNode;
 }) {
   const { t } = useAdminCopy();
   const [editing, setEditing] = useState(false);
@@ -163,6 +167,7 @@ function DraftPanel({
   if (editing)
     return (
       <McpSettingsForm
+        navigation={navigation}
         draft={draft}
         onCancel={() => setEditing(false)}
         onSave={async (settings) => {
@@ -213,6 +218,7 @@ function DraftPanel({
           </Button>
         }
       />
+      {navigation}
       <Card
         title={t("connectionSettings")}
         extra={

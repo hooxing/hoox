@@ -8,7 +8,7 @@ import type {
 } from "@hoox/protocol";
 import { UserAvatar } from "@hoox/ui-theme/user-avatar";
 import { Select } from "antd";
-import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { AdminControlApiContract } from "./control-api.js";
 import { type AdminTranslate, localeOf, useAdminCopy, zh } from "./i18n/copy.js";
 import { adminNotice, useAdminNotice } from "./i18n/notice.js";
@@ -343,8 +343,12 @@ function metricLabel(
 ) {
   if (key === "agentDefinitionId") return row.agentName || t("agentNameUnavailable");
   if (key === "tenantId") return metricWorkspaceName(row, t);
-  if (row.revisionLabel) return row.revisionLabel;
-  return row.revisionNumber != null ? t("versionN", row.revisionNumber) : t("versionUnavailable");
+  if (row.revisionNumber != null) {
+    const version = t("versionN", row.revisionNumber);
+    return row.versionNotes ? `${version} · ${row.versionNotes}` : version;
+  }
+  // 没有版本号时，服务端的说明只有中文。
+  return (t === zh && row.revisionLabel) || t("versionUnavailable");
 }
 
 function metricOptions(
@@ -368,15 +372,7 @@ function metricOptions(
   return [...choices.values()];
 }
 
-function MetricDetailRow({
-  item,
-  href,
-  nested = false,
-}: {
-  item: MetricRow;
-  href: string | undefined;
-  nested?: boolean;
-}) {
+function MetricDetailRow({ item, href }: { item: MetricRow; href: string | undefined }) {
   const { t } = useAdminCopy();
   const [open, setOpen] = useState(false);
   const agentName = metricLabel(item, "agentDefinitionId", t);
@@ -385,10 +381,9 @@ function MetricDetailRow({
   const source = metricSource(item, t);
   return (
     <>
-      <tr className={nested ? "metric-version-row" : undefined}>
+      <tr className="metric-detail-row">
         <td>
           <div className="metric-row-agent">
-            {!nested && <strong title={agentName}>{agentName}</strong>}
             <small>
               <span title={version}>{version}</span> ·{" "}
               <time dateTime={item.windowStart}>
@@ -422,7 +417,7 @@ function MetricDetailRow({
         <td>{item.cost === null ? "—" : `${item.currency ?? ""} ${item.cost.toFixed(6)}`}</td>
       </tr>
       {open && (
-        <tr className={nested ? "metric-version-row" : undefined}>
+        <tr className="metric-detail-row">
           <td colSpan={5}>
             <dl className="metric-row-details">
               {[
@@ -470,81 +465,92 @@ function MetricDetailRow({
 
 const AGENT_METRICS_PAGE_SIZE = 5;
 
-interface AgentMetricGroup {
+interface MetricSummary {
   readonly key: string;
-  readonly agentName: string;
   readonly runCount: number;
   readonly successRate: number | null;
   readonly cost: number | null;
   readonly currency: string | null;
-  readonly versionCount: number;
   readonly rows: readonly MetricRow[];
 }
 
-/** 行里只有比率，反推成功率的分母（已结束的运行数），汇总时才能按原口径相除。 */
-function resolvedRunCount(row: MetricRow): number | null {
-  if (row.successRate === null) return 0;
-  for (const [count, rate] of [
-    [row.succeededCount, row.successRate],
-    [row.failedCount, row.failureRate],
-    [row.resultUnknownCount, row.resultUnknownRate],
-  ] as const)
-    if (count > 0 && rate) return Math.round(count / rate);
-  // 只剩取消的运行时分母无从反推。
-  return null;
+interface AgentMetricGroup extends MetricSummary {
+  readonly agentName: string;
+  readonly versions: readonly MetricSummary[];
+}
+
+/** Agent 行和版本行共用的汇总口径：只做能由次数和总量准确算出的值。 */
+function summarizeRows(key: string, rows: readonly MetricRow[]): MetricSummary {
+  let runCount = 0;
+  let succeeded = 0;
+  let resolved = 0;
+  let totalCost = 0;
+  let costComplete = true;
+  let currency: string | null = null;
+  for (const row of rows) {
+    runCount += row.runCount;
+    succeeded += row.succeededCount;
+    resolved += row.resolvedCount;
+    // 没有模型调用的时段不带币种、成本为 0，不参与币种比较。
+    if (row.cost === null || (currency && row.currency && row.currency !== currency))
+      costComplete = false;
+    else {
+      currency ??= row.currency;
+      totalCost += row.cost;
+    }
+  }
+  return {
+    key,
+    runCount,
+    successRate: resolved ? succeeded / resolved : null,
+    cost: costComplete ? totalCost : null,
+    currency,
+    rows,
+  };
+}
+
+function groupRows(
+  rows: readonly MetricRow[],
+  keyOf: (row: MetricRow) => string,
+): ReadonlyMap<string, MetricRow[]> {
+  const groups = new Map<string, MetricRow[]>();
+  for (const row of rows) {
+    const key = keyOf(row);
+    const list = groups.get(key);
+    if (list) list.push(row);
+    else groups.set(key, [row]);
+  }
+  return groups;
 }
 
 function summarizeAgentGroups(
   items: readonly MetricRow[],
   t: AdminTranslate,
 ): readonly AgentMetricGroup[] {
-  const byAgent = new Map<string, MetricRow[]>();
-  for (const item of items) {
-    const key = item.agentDefinitionId || `unknown:${metricLabel(item, "agentDefinitionId", t)}`;
-    const list = byAgent.get(key);
-    if (list) list.push(item);
-    else byAgent.set(key, [item]);
-  }
-  const groups: AgentMetricGroup[] = [];
-  for (const [key, rows] of byAgent) {
-    let runCount = 0;
-    let succeeded = 0;
-    let resolved: number | null = 0;
-    let totalCost = 0;
-    let costComplete = true;
-    let currency: string | null = null;
-    const versions = new Set<string>();
-    for (const row of rows) {
-      runCount += row.runCount;
-      succeeded += row.succeededCount;
-      const rowResolved = resolvedRunCount(row);
-      resolved = resolved === null || rowResolved === null ? null : resolved + rowResolved;
-      // 没有模型调用的时段不带币种、成本为 0，不参与币种比较。
-      if (row.cost === null || (currency && row.currency && row.currency !== currency))
-        costComplete = false;
-      else {
-        currency ??= row.currency;
-        totalCost += row.cost;
-      }
-      versions.add(row.agentRevisionId || metricLabel(row, "agentRevisionId", t));
-    }
-    const first = rows[0];
-    if (!first) continue;
-    groups.push({
-      key,
-      agentName: metricLabel(first, "agentDefinitionId", t),
-      runCount,
-      successRate: resolved ? succeeded / resolved : null,
-      cost: costComplete ? totalCost : null,
-      currency,
-      versionCount: versions.size,
-      rows,
-    });
-  }
-  return groups.sort(
-    (left, right) =>
-      right.runCount - left.runCount || left.agentName.localeCompare(right.agentName),
+  const byAgent = groupRows(
+    items,
+    (row) => row.agentDefinitionId || `unknown:${metricLabel(row, "agentDefinitionId", t)}`,
   );
+  return [...byAgent]
+    .map(([key, rows]) => {
+      // 新版本在前；Agent 改名后标题和搜索都用最新版本里的名称。
+      const newestFirst = [...rows].sort(
+        (left, right) => (right.revisionNumber ?? -1) - (left.revisionNumber ?? -1),
+      );
+      const versions = groupRows(
+        newestFirst,
+        (row) => row.agentRevisionId || metricLabel(row, "agentRevisionId", t),
+      );
+      return {
+        ...summarizeRows(key, rows),
+        agentName: metricLabel(newestFirst[0] as MetricRow, "agentDefinitionId", t),
+        versions: [...versions].map(([version, list]) => summarizeRows(`${key}/${version}`, list)),
+      };
+    })
+    .sort(
+      (left, right) =>
+        right.runCount - left.runCount || left.agentName.localeCompare(right.agentName),
+    );
 }
 
 export function AgentMetricsDashboard({ api }: { readonly api: AdminControlApiContract }) {
@@ -568,7 +574,7 @@ export function AgentMetricsDashboard({ api }: { readonly api: AdminControlApiCo
   const [options, setOptions] = useState<readonly MetricRow[]>([]);
   const [agentSearch, setAgentSearch] = useState("");
   const [page, setPage] = useState(0);
-  const [expandedAgents, setExpandedAgents] = useState<ReadonlySet<string>>(() => new Set());
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
   const [error, setError] = useAdminNotice();
   const [busy, setBusy] = useState(false);
   const requestSequence = useRef(0);
@@ -613,8 +619,8 @@ export function AgentMetricsDashboard({ api }: { readonly api: AdminControlApiCo
     [filteredGroups, safePage],
   );
   const hasUnpricedCost = useMemo(() => items.some((item) => item.cost === null), [items]);
-  const toggleAgent = (key: string) => {
-    setExpandedAgents((current) => {
+  const toggle = (key: string) => {
+    setExpanded((current) => {
       const next = new Set(current);
       if (next.has(key)) next.delete(key);
       else next.add(key);
@@ -709,18 +715,15 @@ export function AgentMetricsDashboard({ api }: { readonly api: AdminControlApiCo
               </tr>
             </thead>
             <tbody>
-              {pageGroups.map((group) => {
-                const expanded = expandedAgents.has(group.key);
-                return (
-                  <AgentGroupRows
-                    key={group.key}
-                    group={group}
-                    expanded={expanded}
-                    onToggle={() => toggleAgent(group.key)}
-                    runLink={runLink}
-                  />
-                );
-              })}
+              {pageGroups.map((group) => (
+                <AgentGroupRows
+                  key={group.key}
+                  group={group}
+                  expanded={expanded}
+                  onToggle={toggle}
+                  runLink={runLink}
+                />
+              ))}
               {!pageGroups.length && (
                 <tr>
                   <td colSpan={5} className="empty-state">
@@ -971,6 +974,51 @@ function UserRow({
   );
 }
 
+function SummaryRow({
+  summary,
+  className,
+  title,
+  note,
+  expanded,
+  onToggle,
+}: {
+  readonly summary: MetricSummary;
+  readonly className: string;
+  readonly title: string;
+  readonly note?: string;
+  readonly expanded: boolean;
+  readonly onToggle: (key: string) => void;
+}) {
+  const { t } = useAdminCopy();
+  return (
+    <tr className={className}>
+      <td>
+        <button
+          type="button"
+          className="metric-group-trigger"
+          aria-expanded={expanded}
+          onClick={() => onToggle(summary.key)}
+        >
+          <span className="metric-group-chevron" aria-hidden="true">
+            {expanded ? <DownOutlined /> : <RightOutlined />}
+          </span>
+          <span className="metric-group-identity">
+            <strong title={title}>{title}</strong>
+            {note && <small>{note}</small>}
+          </span>
+        </button>
+      </td>
+      <td>{summary.runCount.toLocaleString(localeOf(t))}</td>
+      <td>{formatRate(summary.successRate, t)}</td>
+      {/* 接口只给分时段的分位数，合并不出全部运行的 P50。 */}
+      <td>—</td>
+      <td>
+        {summary.cost === null ? "—" : `${summary.currency ?? ""} ${summary.cost.toFixed(6)}`}
+      </td>
+    </tr>
+  );
+}
+
 function AgentGroupRows({
   group,
   expanded,
@@ -978,55 +1026,49 @@ function AgentGroupRows({
   runLink,
 }: {
   readonly group: AgentMetricGroup;
-  readonly expanded: boolean;
-  readonly onToggle: () => void;
+  readonly expanded: ReadonlySet<string>;
+  readonly onToggle: (key: string) => void;
   readonly runLink: (item: AgentMetricsRowDto) => string | undefined;
 }) {
   const { t } = useAdminCopy();
   return (
     <>
-      <tr className="metric-group-row">
-        <td>
-          <button
-            type="button"
-            className="metric-group-trigger"
-            aria-expanded={expanded}
-            onClick={onToggle}
-          >
-            <span className="metric-group-chevron" aria-hidden="true">
-              {expanded ? <DownOutlined /> : <RightOutlined />}
-            </span>
-            <span className="metric-group-identity">
-              <strong title={group.agentName}>{group.agentName}</strong>
-              <small>
-                {group.versionCount === 1
-                  ? t("agentVersionRecordsCountOne")
-                  : t("agentVersionRecordsCount", group.versionCount)}
-              </small>
-            </span>
-          </button>
-        </td>
-        <td>{group.runCount.toLocaleString(localeOf(t))}</td>
-        <td>{formatRate(group.successRate, t)}</td>
-        {/* 接口只给分时段的分位数，合并不出全部运行的 P50。 */}
-        <td>—</td>
-        <td>{group.cost === null ? "—" : `${group.currency ?? ""} ${group.cost.toFixed(6)}`}</td>
-      </tr>
-      {expanded &&
-        group.rows.map((item) => (
-          <MetricDetailRow
-            key={JSON.stringify([
-              item.windowStart,
-              item.agentDefinitionId,
-              item.agentRevisionId,
-              item.tenantId,
-              item.origin,
-              item.currency,
-            ])}
-            item={item}
-            href={runLink(item)}
-            nested
-          />
+      <SummaryRow
+        summary={group}
+        className="metric-group-row"
+        title={group.agentName}
+        note={
+          group.versions.length === 1
+            ? t("agentVersionRecordsCountOne")
+            : t("agentVersionRecordsCount", group.versions.length)
+        }
+        expanded={expanded.has(group.key)}
+        onToggle={onToggle}
+      />
+      {expanded.has(group.key) &&
+        group.versions.map((version) => (
+          <Fragment key={version.key}>
+            <SummaryRow
+              summary={version}
+              className="metric-version-row"
+              title={metricLabel(version.rows[0] as MetricRow, "agentRevisionId", t)}
+              expanded={expanded.has(version.key)}
+              onToggle={onToggle}
+            />
+            {expanded.has(version.key) &&
+              version.rows.map((item) => (
+                <MetricDetailRow
+                  key={JSON.stringify([
+                    item.windowStart,
+                    item.tenantId,
+                    item.origin,
+                    item.currency,
+                  ])}
+                  item={item}
+                  href={runLink(item)}
+                />
+              ))}
+          </Fragment>
         ))}
     </>
   );

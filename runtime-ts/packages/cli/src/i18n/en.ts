@@ -149,16 +149,16 @@ export const en: Messages = {
     "Couldn't save the console URL. Check the permissions of your credential directory",
   missingToken:
     "Run hoox login, or provide a valid console credential with HOOX_TOKEN or --token-file",
-  enterValidToken: "Enter a valid console access token",
+  enterValidToken: "Enter a valid admin credential",
   tokenRejected:
-    "The access token is invalid, expired or revoked. Create a new one in the console and run hoox login --token-stdin again",
+    "The admin credential is invalid, expired or revoked. Create a new one in the console and run hoox login --token-stdin again",
   authorizationLink: (url, code) =>
     `Open this link to authorize: ${url}\nCheck that the code matches: ${code}`,
   authorizationExpired: "The authorization link expired. Run hoox login again",
   loginUnreachable: "Couldn't reach the console. Check the URL and your network",
   loginVerifyUnreachable: "Couldn't verify the credential. Check the URL and your network",
   loginTokenLimit:
-    "You or the platform reached the active token limit. Revoke an unused token in the console and run hoox login again",
+    "You or the platform reached the active credential limit. Revoke an unused credential in the console and run hoox login again",
   loginPendingLimit: "Too many authorization requests are pending. Run hoox login again later",
   loginFailed: "The console couldn't complete the CLI authorization",
 

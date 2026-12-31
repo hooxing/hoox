@@ -253,6 +253,7 @@ export const zhCN = {
   savedCloseToken: "我已保存，关闭",
   tokenShownOnce: "仅显示这一次，关闭后无法查看。",
   tokenMoreScopes: "+{1} 项",
+  tokenRevokedAt: "撤销时间：",
   scopeShortConfigWrite: "Agent 配置读写",
   scopeShortConfigRead: "Agent 配置只读",
   scopeShortMcp: "平台 MCP 工具",

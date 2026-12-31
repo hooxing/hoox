@@ -138,6 +138,11 @@ describe("Agent 运营指标明细", () => {
     const groupBtn = container.querySelector<HTMLButtonElement>(".metric-group-trigger");
     if (!groupBtn) throw new Error("缺少 Agent 汇总行");
     act(() => groupBtn.click());
+    act(() =>
+      container
+        .querySelector<HTMLButtonElement>(".metric-version-row .metric-group-trigger")
+        ?.click(),
+    );
     const spaces = [...container.querySelectorAll(".metric-row-agent")].map((cell) =>
       cell.querySelectorAll("small")[1]?.textContent?.trim(),
     );
@@ -147,32 +152,26 @@ describe("Agent 运营指标明细", () => {
     container.remove();
   });
 
-  it("汇总成功率按已结束运行合计，没有模型调用的时段不影响成本", async () => {
+  it("展开 Agent 先按版本汇总，成功率以已结束次数为分母，再展开才是各时段明细", async () => {
     const row = {
       windowStart: "2026-12-17T02:00:00.000Z",
       agentName: "默认助手",
-      revisionLabel: "第 1 版",
+      revisionNumber: 1,
       agentDefinitionId: "agent_a",
       agentRevisionId: "rev_a",
       tenantId: "tenant_a",
       origin: "normal",
-      failedCount: 0,
-      resultUnknownCount: 0,
-      failureRate: 0,
-      resultUnknownRate: 0,
       latencyP50Ms: 1000,
     };
-    // 第一行 100 次里只结束了 2 次：按运行数加权会得出约 99%，实际是 3 / 4。
+    // 第二个时段只有 1 次取消：分母仍要算上它。
     const rows = [
-      { ...row, runCount: 100, succeededCount: 2, successRate: 1, currency: null, cost: 0 },
+      { ...row, runCount: 100, succeededCount: 1, resolvedCount: 1, currency: null, cost: 0 },
       {
         ...row,
         windowStart: "2026-12-17T03:00:00.000Z",
-        runCount: 2,
-        succeededCount: 1,
-        failedCount: 1,
-        successRate: 0.5,
-        failureRate: 0.5,
+        runCount: 1,
+        succeededCount: 0,
+        resolvedCount: 1,
         currency: "USD",
         cost: 1.5,
       },
@@ -186,46 +185,82 @@ describe("Agent 运营指标明细", () => {
       ),
     );
     await settle();
-    const cells = [...container.querySelectorAll(".metric-group-row td")].map(
-      (cell) => cell.textContent,
-    );
-    // 分时段的 P50 合并不出汇总值。
-    expect(cells.slice(1)).toEqual(["102", "75%", "—", "USD 1.500000"]);
+    const open = (selector: string) =>
+      act(() =>
+        container.querySelector<HTMLButtonElement>(`${selector} .metric-group-trigger`)?.click(),
+      );
+    const cells = (selector: string) =>
+      [...container.querySelectorAll(`${selector} td`)].slice(1).map((cell) => cell.textContent);
+    const summary = ["101", "50%", "—", "USD 1.500000"];
+    expect(cells(".metric-group-row")).toEqual(summary);
+    open(".metric-group-row");
+    expect(container.querySelectorAll(".metric-version-row")).toHaveLength(1);
+    expect(cells(".metric-version-row")).toEqual(summary);
+    expect(container.querySelectorAll(".metric-detail-row")).toHaveLength(0);
+    open(".metric-version-row");
+    expect(container.querySelectorAll(".metric-detail-row")).toHaveLength(2);
     act(() => root.unmount());
     container.remove();
   });
 
-  it("某时段只剩取消的运行时，汇总行不显示成功率", async () => {
+  it("Agent 改名后标题与搜索用最新版本的名称，版本标签按界面语言显示", async () => {
     const row = {
       windowStart: "2026-12-17T02:00:00.000Z",
-      agentName: "默认助手",
       agentDefinitionId: "agent_a",
-      agentRevisionId: "rev_a",
       tenantId: "tenant_a",
       origin: "normal",
-      runCount: 2,
-      failedCount: 0,
-      resultUnknownCount: 0,
-      failureRate: 0,
-      resultUnknownRate: 0,
-      latencyP50Ms: null,
+      runCount: 1,
+      succeededCount: 1,
+      resolvedCount: 1,
       currency: null,
-      cost: 0,
+      cost: null,
     };
+    // 接口按时间排序，旧版本的旧名称排在前面。
     const rows = [
-      { ...row, succeededCount: 2, successRate: 1 },
-      { ...row, windowStart: "2026-12-17T03:00:00.000Z", succeededCount: 0, successRate: 0 },
+      {
+        ...row,
+        agentName: "旧名称",
+        agentRevisionId: "r1",
+        revisionNumber: 1,
+        revisionLabel: "第 1 版",
+      },
+      {
+        ...row,
+        windowStart: "2026-12-17T03:00:00.000Z",
+        agentName: "New name",
+        agentRevisionId: "r2",
+        revisionNumber: 2,
+        revisionLabel: "第 2 版 · notes",
+        versionNotes: "notes",
+      },
     ] as unknown as AgentMetricsRowDto[];
     const container = document.createElement("div");
     document.body.append(container);
     const root = createRoot(container);
     act(() =>
       root.render(
-        <AgentMetricsDashboard api={{ agentMetrics: vi.fn(async () => rows) } as never} />,
+        <UiLocaleProvider initialLocale="en">
+          <AgentMetricsDashboard api={{ agentMetrics: vi.fn(async () => rows) } as never} />
+        </UiLocaleProvider>,
       ),
     );
     await settle();
-    expect(container.querySelectorAll(".metric-group-row td")[2]?.textContent).toBe("—");
+    const title = () => container.querySelector(".metric-group-row strong")?.textContent;
+    expect(title()).toBe("New name");
+    const search = container.querySelector<HTMLInputElement>(".metric-agent-search");
+    if (!search) throw new Error("缺少搜索框");
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(
+        search,
+        "new name",
+      );
+      search.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(title()).toBe("New name");
+    act(() => container.querySelector<HTMLButtonElement>(".metric-group-trigger")?.click());
+    expect(
+      [...container.querySelectorAll(".metric-version-row strong")].map((el) => el.textContent),
+    ).toEqual(["Version 2 · notes", "Version 1"]);
     act(() => root.unmount());
     container.remove();
   });

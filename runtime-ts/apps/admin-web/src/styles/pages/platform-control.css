@@ -151,12 +151,17 @@
   font-size: 12px;
 }
 
-.metric-version-row td {
+.metric-version-row td,
+.metric-detail-row td {
   background: var(--surface-subtle);
 }
 
 .metric-version-row td:first-child {
   padding-left: 36px;
+}
+
+.metric-detail-row td:first-child {
+  padding-left: 58px;
 }
 
 .operations-pagination {
@@ -186,11 +191,27 @@
 .audit-reason {
   display: flex;
   align-items: baseline;
-  flex-wrap: wrap;
   gap: 6px;
+  min-width: 0;
+}
+
+.audit-reason > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.audit-reason.is-expanded {
+  flex-wrap: wrap;
+}
+
+.audit-reason.is-expanded > span {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .audit-reason-toggle {
+  flex: none;
   padding: 0;
   font-size: 12px;
 }

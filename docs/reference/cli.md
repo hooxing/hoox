@@ -44,7 +44,7 @@ CLI 访问后台控制面。地址使用后台 API 的 origin，例如 `https://
 
 用 `hoox login <后台地址>` 登录并保存当前部署。用 `hoox use <后台地址>` 在已登录的部署间切换。普通命令优先使用 `HOOX_URL`，否则使用已保存的地址。`hoox login` 省略地址时沿用同一顺序，显式指定地址时以参数为准。
 
-Demo 可用 `hoox login https://admin.hooxing.cv`。Demo 代理仅将 CLI 操作目录中配置的路由及 `hoox_at_` 凭据交给后台访问令牌校验。
+Demo 可用 `hoox login https://admin.hooxing.cv`。Demo 代理仅将 CLI 操作目录中配置的路由及 `hoox_at_` 凭据交给后台凭据校验。
 
 凭据依次从 `--token-file <file>`、`HOOX_TOKEN` 和当前后台地址的登录凭据读取。文件可以带结尾换行，最大 8192 字节。CLI 避免在命令参数、输出与错误中显示明文凭据。
 
@@ -339,7 +339,7 @@ hoox eval run SUITE --batch BATCH -- sh -c 'sample=$(mktemp /tmp/hoox-grader.XXX
 
 `agent create` 和 `agent save` 的 JSON 可填写 `versionNotes`（最长 2000 字）。`agent save` 回执的 `definitionGeneration` 可用于下次写入。`expectedGeneration` 过期时用 `hoox agent revisions <definitionId>` 重新读取 `definition.generation`，核对最新状态后再提交。
 
-创建者账号被停用时，其后台访问令牌会在同一事务中撤销。兼容未关联 `user_accounts` 登录账号的后台服务主体：仍按其后台操作员角色验证；具有关联账号的令牌要求账号和后台角色均为有效状态。每位创建者最多持有 20 枚有效令牌，平台最多 1,000 枚；后台列表每页最多返回 200 条记录。过期、撤销令牌及使用审计保留在数据库中，不因状态变化自动删除。
+创建者账号被停用时，其后台凭据会在同一事务中撤销。兼容未关联 `user_accounts` 登录账号的后台服务主体：仍按其后台操作员角色验证；具有关联账号的凭据要求账号和后台角色均为有效状态。每位创建者最多持有 20 个有效凭据，平台最多 1,000 枚；后台列表每页最多返回 200 条记录。过期、撤销的凭据及使用审计保留在数据库中，不因状态变化自动删除。
 
 `HOOX_TOKEN` 和 `--token-file` 也接受现有后台 JWT，作为兼容备选。JWT 由部署方现有受信签发流程提供：`aud` 必须匹配 `ADMIN_CONTROL_JWT_AUDIENCE`，不能使用公开 API audience；`sub` 必须是当前有效的后台身份。不要把 `ADMIN_CONTROL_JWT_SIGNING_KEYS` 交给 CLI。JWT 没有逐令牌撤销和路由作用域；创建者失权后仍会按当前后台角色复核。管理会话也可通过既有会话验证入口使用，开发固定凭据只有在显式启用时才可用。公开 API Key 不能访问后台；见[架构概览](../architecture/overview.md#调度并发与持久化边界)。
 

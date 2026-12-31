@@ -7,7 +7,7 @@ import type {
 } from "@hoox/protocol";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Switch } from "antd";
-import { type FormEvent, type ReactNode, useState } from "react";
+import { type FormEvent, type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import { adminErrorMessage } from "./admin-error-message.js";
 import {
   type AdminControlActor,
@@ -67,7 +67,37 @@ const auditActionLabels = (t: AdminTranslate = zh) =>
     rollback: t("restoreConfiguration"),
   }) as const;
 
-const AUDIT_REASON_PREVIEW_LIMIT = 90;
+function AuditReason({ reason }: { readonly reason: string }) {
+  const { t } = useAdminCopy();
+  const text = useRef<HTMLSpanElement>(null);
+  const [expanded, setExpanded] = useState(false);
+  const [truncated, setTruncated] = useState(false);
+  useLayoutEffect(() => {
+    const node = text.current;
+    if (!node || expanded) return;
+    const measure = () => setTruncated(node.scrollWidth > node.clientWidth);
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [expanded]);
+  return (
+    <small className={`audit-reason${expanded ? " is-expanded" : ""}`}>
+      <span ref={text}>{reason}</span>
+      {truncated && (
+        <button
+          type="button"
+          className="text-button audit-reason-toggle"
+          aria-expanded={expanded}
+          onClick={() => setExpanded(!expanded)}
+        >
+          {t(expanded ? "collapseErrorDetail" : "expandErrorDetail")}
+        </button>
+      )}
+    </small>
+  );
+}
 
 function AuditTrail({
   items,
@@ -81,7 +111,6 @@ function AuditTrail({
   readonly overview?: AdminControlOverviewDto | undefined;
 }) {
   const { t } = useAdminCopy();
-  const [expandedIds, setExpandedIds] = useState<ReadonlySet<string>>(() => new Set());
   const model = overview?.activeModel?.configuration;
   const memory = overview?.activeMemory?.configuration;
 
@@ -96,14 +125,6 @@ function AuditTrail({
     );
     return provider?.displayName ?? t("navModels");
   }
-  const toggleReason = (auditId: string) => {
-    setExpandedIds((current) => {
-      const next = new Set(current);
-      if (next.has(auditId)) next.delete(auditId);
-      else next.add(auditId);
-      return next;
-    });
-  };
   return (
     <section
       className={`admin-card platform-audit${onOpenAll ? " is-preview" : ""}`}
@@ -127,13 +148,7 @@ function AuditTrail({
       ) : (
         <div className="audit-list">
           {items.map((item) => {
-            const reason = item.reason?.trim() ?? "";
-            const isLong = reason.length > AUDIT_REASON_PREVIEW_LIMIT || reason.includes("\n");
-            const expanded = expandedIds.has(item.auditId);
-            const shownReason =
-              isLong && !expanded
-                ? `${reason.replace(/\s+/gu, " ").slice(0, AUDIT_REASON_PREVIEW_LIMIT)}…`
-                : reason;
+            const reason = item.reason?.trim();
             return (
               <article key={item.auditId}>
                 <span className="audit-change">
@@ -142,21 +157,7 @@ function AuditTrail({
                       {auditActionLabels(t)[item.action]} · {configurationName(item)}
                     </strong>
                   </span>
-                  {reason && (
-                    <small className="audit-reason">
-                      <span>{shownReason}</span>
-                      {isLong && (
-                        <button
-                          type="button"
-                          className="text-button audit-reason-toggle"
-                          aria-expanded={expanded}
-                          onClick={() => toggleReason(item.auditId)}
-                        >
-                          {t(expanded ? "collapseErrorDetail" : "expandErrorDetail")}
-                        </button>
-                      )}
-                    </small>
-                  )}
+                  {reason && <AuditReason reason={reason} />}
                 </span>
                 <UserName
                   userId={item.actorUserId}

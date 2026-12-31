@@ -95,7 +95,46 @@ describe("后台凭据", () => {
       await settle();
     });
     expect(api.revokeAccessToken).toHaveBeenCalledWith(accessToken.id);
-    expect(root.textContent).toContain("已撤销");
+    expect(root.textContent).toContain("撤销时间：");
+  });
+
+  it.each([
+    ["expired", { expiresAt: "2026-11-30T12:00:00.000Z" }, "已过期"],
+    [
+      "revoked",
+      { expiresAt: "2026-11-30T12:00:00.000Z", revokedAt: "2026-11-22T12:00:00.000Z" },
+      "撤销时间：2026/11/22",
+    ],
+  ] as const)("%s 凭据的有效期列仍显示有效期", async (status, patch, note) => {
+    const api = {
+      listAccessTokens: vi.fn(async () => ({
+        items: [
+          {
+            ...accessToken,
+            ...patch,
+            delegatedScopes: ["skill:publish", "user-app:write"] as const,
+          },
+        ],
+        nextCursor: null,
+      })),
+    } as unknown as AdminAccessTokenApiContract;
+    const root = render(
+      <MemoryRouter initialEntries={[`/access-tokens?status=${status}`]}>
+        <AdminAccessTokensPage api={api} />
+      </MemoryRouter>,
+    );
+    await settle();
+    const cell = root.querySelector("tbody tr.ant-table-row td:nth-child(4)");
+    expect(cell?.textContent).toContain("2026/11/30");
+    expect(cell?.textContent).toContain(note);
+    // 折叠的权限能用键盘聚焦查看。
+    const more = root.querySelector<HTMLElement>('tbody [tabindex="0"]');
+    expect(more?.textContent).toBe("+1 项");
+    await act(async () => {
+      more?.focus();
+      await settle();
+    });
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toContain("修改用户端设置");
   });
 
   it("明确确认后才授权 CLI，并提示真实对话内容及到期时间", async () => {

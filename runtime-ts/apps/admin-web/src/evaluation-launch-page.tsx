@@ -350,7 +350,7 @@ function EvaluationLaunchForm({
         entry.providerRevision === model.providerRevision,
     );
     const fallback = effectiveModelCatalog.find((entry) => entry.providerKey === model.providerKey);
-    return exact?.providerDisplayName ?? fallback?.providerDisplayName ?? model.providerKey;
+    return exact?.providerDisplayName ?? fallback?.providerDisplayName;
   }, [suiteDetail, effectiveModelCatalog]);
 
   const targetPayload = useMemo(
@@ -603,7 +603,7 @@ function EvaluationLaunchForm({
               size="small"
               type="text"
               danger
-              onClick={() =>
+              onClick={() => {
                 setTargets((prev) =>
                   prev.filter(
                     (item) =>
@@ -612,8 +612,15 @@ function EvaluationLaunchForm({
                         item.revisionId === target.revisionId
                       ),
                   ),
-                )
-              }
+                );
+                // 移除最后一个目标即回到首次选择，未确认的对比选择不能带过去。
+                if (targets.length === 1) {
+                  setAddingCompare(false);
+                  setPickerDefinitionId("");
+                  setPickerRevisionId("");
+                  setAutoSelectAgentId("");
+                }
+              }}
             >
               {t("remove")}
             </Button>
@@ -815,7 +822,7 @@ function EvaluationLaunchForm({
                       <span>
                         {t("judgeModelColon")}
                         <strong>
-                          {reviewerProviderLabel} ·{" "}
+                          {reviewerProviderLabel && `${reviewerProviderLabel} · `}
                           <span className="eval-mono">{suiteDetail.reviewer.model.modelId}</span>
                         </strong>
                       </span>

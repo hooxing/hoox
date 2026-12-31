@@ -10,7 +10,6 @@
   padding: 20px 0 48px;
 }
 
-.ev-toolbar,
 .ev-crumbs,
 .ev-meta {
   display: flex;
@@ -52,7 +51,6 @@
   box-shadow: var(--shadow-card);
 }
 
-.ev-card > .ev-toolbar,
 .ev-card > .ant-segmented {
   margin: 14px 16px 4px;
 }
@@ -348,7 +346,7 @@
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   line-height: 1.4;
-  white-space: nowrap;
+  word-break: keep-all;
 }
 
 .ev-result-warn {

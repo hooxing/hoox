@@ -46,41 +46,36 @@ export type ComparisonChange =
 const repeatSamples = (batch: HistoryBatch | undefined) =>
   batch?.samples && batch.samples.length > 1 ? batch.samples : undefined;
 
-const hasGroupStatus = (batch: HistoryBatch | undefined, status: HistoryBatch["status"]): boolean =>
-  batch !== undefined &&
-  (batch.status === status ||
-    (repeatSamples(batch)?.some((sample) => sample.status === status) ?? false));
+/**
+ * 重复组按整组判断，代表批次只是组里任意一次；单次就是自身状态。
+ * 全部排队记 `queued`，仍有未结束的记 `running`，整组结束记 `completed`。
+ */
+const groupStatus = (batch: HistoryBatch): HistoryBatch["status"] => {
+  const samples = repeatSamples(batch);
+  if (!samples) return batch.status;
+  if (samples.every((sample) => sample.status === "queued")) return "queued";
+  return samples.some((sample) => isBatchActive(sample.status)) ? "running" : "completed";
+};
 
 const isGroupActive = (batch: HistoryBatch | undefined): boolean =>
-  batch !== undefined &&
-  (isBatchActive(batch.status) ||
-    (repeatSamples(batch)?.some((sample) => isBatchActive(sample.status)) ?? false));
+  batch !== undefined && isBatchActive(groupStatus(batch));
 
 /**
  * 仅在两边都已跑完、无无法判定题且两侧均带相同的题目集合摘要时给出草稿通过题数差或「通过数相同」；
- * 任一侧为重复跑组时返回 `repeats`（界面写「看各次」，不算平均、不下结论）；
- * 进行中、取消或含无法判定题展示对应状态，其余统一返回 `none`（界面写「—」）。
+ * 两侧都有记录且已结束时，任一侧为重复跑组即返回 `repeats`（界面写「看各次」，不算平均、不下结论）；
+ * 进行中、单次取消或含无法判定题展示对应状态，其余统一返回 `none`（界面写「—」）。
  */
 export function computeComparisonChange(
   online: HistoryBatch | undefined,
   draft: HistoryBatch | undefined,
 ): ComparisonChange {
   if (!online || !draft) return { kind: "none" };
-  if (hasGroupStatus(draft, "running") || hasGroupStatus(online, "running")) {
-    return { kind: "running" };
-  }
-  if (hasGroupStatus(draft, "queued") || hasGroupStatus(online, "queued")) {
-    return { kind: "queued" };
-  }
-  if (hasGroupStatus(draft, "cancelled") || hasGroupStatus(online, "cancelled")) {
-    return { kind: "incomplete" };
-  }
-  if (hasGroupStatus(draft, "failed") || hasGroupStatus(online, "failed")) {
-    return { kind: "none" };
-  }
-  if (online.status !== "completed" || draft.status !== "completed") return { kind: "none" };
-  // 重复组的代表批次是同组里任意一次，不能用它的单次计数决定结论。
+  const statuses = [groupStatus(online), groupStatus(draft)];
+  if (statuses.includes("running")) return { kind: "running" };
+  if (statuses.includes("queued")) return { kind: "queued" };
   if (repeatSamples(online) || repeatSamples(draft)) return { kind: "repeats" };
+  if (statuses.includes("cancelled")) return { kind: "incomplete" };
+  if (statuses.includes("failed")) return { kind: "none" };
   if (online.unknownCases > 0 || draft.unknownCases > 0) return { kind: "incomparable" };
   if (
     online.totalCases === 0 ||
@@ -529,6 +524,7 @@ function SessionAgentEvaluationHistory({
                           onCompare={onCompare}
                           onViewSuiteRuns={() => {
                             setCollapsedWithFilter(false);
+                            setHistoryExpanded(true);
                             setCompareMode(false);
                             setPicked([]);
                             onFilter({ suiteId: row.suiteId, historyOpen: true });
@@ -541,7 +537,7 @@ function SessionAgentEvaluationHistory({
                       </td>
                     )}
                     <td className="ev-col-action">
-                      {targetFailed ? null : targetBatch && isBatchActive(targetBatch.status) ? (
+                      {targetFailed ? null : targetBatch && isGroupActive(targetBatch) ? (
                         targetBatch.canCancel ? (
                           <Button
                             size="small"
@@ -856,15 +852,9 @@ function BatchResultSummary({
   let main: React.ReactNode;
   let bar: React.ReactNode = null;
 
-  // 重复组先按整组判断：`batch` 只是同组里任意一次，它的状态和计数不代表整组。
-  if (samples && isGroupActive(batch) && samples.some((sample) => sample.status !== "queued")) {
-    main = (
-      <span className="ev-result-main">
-        <span className="ev-running-dot" aria-hidden="true" />
-        {t("evrEvaluating")}
-      </span>
-    );
-  } else if (!isGroupActive(batch) && samples?.some((sample) => sample.status === "completed")) {
+  const status = samples ? groupStatus(batch) : batch.status;
+
+  if (samples && !isBatchActive(status)) {
     const scores = samples.map((sample) =>
       sample.status === "completed" ? sample.passedCases : batchStatusLabels(t)[sample.status],
     );
@@ -873,24 +863,22 @@ function BatchResultSummary({
         {t("evrRepeatScores", scores.join(" · "), samples[0]?.totalCases ?? batch.totalCases)}
       </span>
     );
-  } else if (batch.status === "running") {
+  } else if (status === "running") {
     main = (
       <span className="ev-result-main">
         <span className="ev-running-dot" aria-hidden="true" />
-        {t("evrRunningRatio", done, batch.totalCases)}
+        {samples ? t("evrEvaluating") : t("evrRunningRatio", done, batch.totalCases)}
       </span>
     );
-    bar = <ScoreBar passed={done} failed={0} total={batch.totalCases} className="ev-mini-bar" />;
-  } else if (
-    batch.status === "queued" ||
-    batch.status === "cancelled" ||
-    batch.status === "failed"
-  ) {
+    if (!samples) {
+      bar = <ScoreBar passed={done} failed={0} total={batch.totalCases} className="ev-mini-bar" />;
+    }
+  } else if (status === "queued" || status === "cancelled" || status === "failed") {
     main = (
-      <span className={`ev-result-main ${batch.status === "failed" ? "is-alert" : "is-muted"}`}>
-        {batch.status === "cancelled"
+      <span className={`ev-result-main ${status === "failed" ? "is-alert" : "is-muted"}`}>
+        {status === "cancelled"
           ? t("evrCancelledRatio", done, batch.totalCases)
-          : batchStatusLabels(t)[batch.status]}
+          : batchStatusLabels(t)[status]}
       </span>
     );
   } else if (batch.unknownCases > 0) {

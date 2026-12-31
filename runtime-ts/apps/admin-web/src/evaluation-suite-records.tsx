@@ -54,7 +54,7 @@ export function EvaluationSuiteRecords({
   });
   useRevokeOnDenied(onAccessRevoked, records.error);
   const items = records.data?.pages.flatMap((page) => page.items) ?? [];
-  const comparableCount = items.filter((item) => item.latestCompletedBatch !== undefined).length;
+  const comparableCount = items.filter((item) => item.latestCompletedBatch).length;
 
   const togglePick = (item: SuiteAgent) => {
     if (!item.latestCompletedBatch) return;

@@ -1466,7 +1466,6 @@ export const en = {
   selectDraftOrPublished: "Select a draft or published version",
   selectAgentFirst: "Select an agent first",
   addTarget: "+ Add target",
-  noTargetsYet: "Add at least one target.",
   missingToolsStartAllowed: "; related assertions will fail.",
   advancedExecution: "Advanced settings",
   evaluationRepeats: "Runs per test case",

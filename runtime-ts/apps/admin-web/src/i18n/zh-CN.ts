@@ -1309,7 +1309,6 @@ export const zhCN = {
   selectDraftOrPublished: "选择草稿或已发布版本",
   selectAgentFirst: "请先选择 Agent",
   addTarget: "+ 加入目标",
-  noTargetsYet: "请至少添加一个目标。",
   missingToolsStartAllowed: "；相关断言会判失败。",
   advancedExecution: "高级设置",
   evaluationRepeats: "每题运行次数",

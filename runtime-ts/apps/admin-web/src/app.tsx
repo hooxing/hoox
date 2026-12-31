@@ -1512,21 +1512,11 @@ function EvaluationLaunchRoute({
   const definitionId = searchParams.get("definitionId") ?? undefined;
   const revisionId = searchParams.get("revisionId") ?? undefined;
   const back = suiteId ? suitePath(suiteId) : "/evaluations";
-  const loadPinnedModelCatalog =
-    typeof controlApi.listModelProviders === "function"
-      ? async () => {
-          try {
-            return buildPinnedModelCatalog(await controlApi.listModelProviders());
-          } catch {
-            return [];
-          }
-        }
-      : undefined;
   return (
     <EvaluationLaunchPage
       api={api}
       agents={agents}
-      loadPinnedModelCatalog={loadPinnedModelCatalog}
+      modelProviderApi={controlApi}
       {...(suiteId === undefined ? {} : { initialSuiteId: suiteId })}
       {...(definitionId === undefined
         ? {}
@@ -1883,6 +1873,7 @@ function AgentDefinitionsRoute({
               : undefined,
           onOpenAgent: (id: string, view: EvaluationView) =>
             navigate(agentEvaluationPath(id, view)),
+          modelProviderApi: controlApi,
         };
   return (
     <AgentDefinitionsPage

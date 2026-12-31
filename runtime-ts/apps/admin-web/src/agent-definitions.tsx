@@ -98,7 +98,7 @@ import {
 import { AgentWorkspaceShellContext } from "./agent-workspace-shell.js";
 import { AgentWorkspaceTopbar, type WorkspaceTabKey } from "./agent-workspace-topbar.js";
 import { AdminApiError, isWriteDiscarded, type SkillAdminApiContract } from "./api.js";
-import type { AgentDefinitionApiContract } from "./control-api.js";
+import type { AdminControlApiContract, AgentDefinitionApiContract } from "./control-api.js";
 import {
   AgentEvaluationTab,
   type EvaluationView,
@@ -291,6 +291,10 @@ export interface EvaluationNav {
   /** 从别处跳进来时顶栏返回到原处。 */
   readonly back?: { readonly label: string; readonly onClick: () => void } | undefined;
   readonly onOpenAgent: (definitionId: string, view: EvaluationView) => void;
+  /** 页签内发起评测时读取评审模型的供应商名称。 */
+  readonly modelProviderApi?:
+    | Partial<Pick<AdminControlApiContract, "listModelProviders">>
+    | undefined;
 }
 
 export function AgentDefinitionsPage(props: AgentDefinitionsPageProps) {
@@ -2850,7 +2854,7 @@ function AgentHistory({
                 onOpenAgent={(next, view) => evaluationNav?.onOpenAgent(next, view)}
                 onPublish={isRevoked ? undefined : requestPublish}
                 onOpenRun={onOpenRun}
-                pinnedModelCatalog={pinnedModelCatalog}
+                modelProviderApi={evaluationNav?.modelProviderApi}
               />
             ) : (
               <Alert type="info" showIcon title={t("agentVerificationAdminsOnly")} />

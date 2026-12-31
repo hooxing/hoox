@@ -7,6 +7,7 @@ import { displayError } from "./admin-error-message.js";
 import type { RevisionSummaryItem } from "./agent-harness.js";
 import { AgentAvatar, RevisionSelect, VersionBadge, versionKindFor } from "./agent-ui.js";
 import { isWriteDiscarded } from "./api.js";
+import type { AdminControlApiContract } from "./control-api.js";
 import type {
   EvaluationRedesignAgentApiContract,
   EvaluationRedesignApiContract,
@@ -34,7 +35,7 @@ import {
   type RevisionLabelEntry,
 } from "./evaluation-revision-labels.js";
 import { useAdminCopy } from "./i18n/copy.js";
-import type { PinnedModelCatalogEntry } from "./model-config-helpers.js";
+import { providerDisplayNames } from "./model-config-helpers.js";
 import { WorkspacePageHead } from "./workspace-page-head.js";
 
 const MAX_LAUNCH_TARGETS = 6;
@@ -76,8 +77,9 @@ export interface EvaluationLaunchPageProps {
   readonly initialSuiteId?: string;
   readonly initialTarget?: { readonly definitionId: string; readonly revisionId?: string };
   readonly contentAccess?: boolean;
-  readonly pinnedModelCatalog?: readonly PinnedModelCatalogEntry[] | undefined;
-  readonly loadPinnedModelCatalog?: (() => Promise<readonly PinnedModelCatalogEntry[]>) | undefined;
+  readonly modelProviderApi?:
+    | Partial<Pick<AdminControlApiContract, "listModelProviders">>
+    | undefined;
   readonly onBack: () => void;
   readonly onLaunched: (
     suiteId: string,
@@ -136,8 +138,7 @@ function EvaluationLaunchForm({
   agents,
   initialSuiteId,
   initialTarget,
-  pinnedModelCatalog,
-  loadPinnedModelCatalog,
+  modelProviderApi,
   session,
   onBack,
   onLaunched,
@@ -166,14 +167,15 @@ function EvaluationLaunchForm({
   }>();
   const [conflictVersion, setConflictVersion] = useState<number>();
 
-  const modelCatalogQuery = useQuery({
-    queryKey: evaluationRedesignKey(session, "launch-model-catalog"),
-    queryFn: () => loadPinnedModelCatalog?.() ?? Promise.resolve([]),
-    enabled: pinnedModelCatalog === undefined && typeof loadPinnedModelCatalog === "function",
+  const providerNamesQuery = useQuery({
+    queryKey: evaluationRedesignKey(session, "launch-provider-names"),
+    queryFn: async () =>
+      providerDisplayNames((await modelProviderApi?.listModelProviders?.()) ?? []),
+    enabled: modelProviderApi?.listModelProviders !== undefined,
     staleTime: 30_000,
     gcTime: 0,
+    retry: false,
   });
-  const effectiveModelCatalog = pinnedModelCatalog ?? modelCatalogQuery.data ?? [];
 
   const suitesQuery = useQuery({
     queryKey: evaluationRedesignKey(session, "launch-suites"),
@@ -340,18 +342,6 @@ function EvaluationLaunchForm({
     suiteDetailQuery.isSuccess && suiteDetailQuery.isFetchedAfterMount
       ? suiteDetailQuery.data
       : undefined;
-
-  const reviewerProviderLabel = useMemo(() => {
-    const model = suiteDetail?.contentAccess ? suiteDetail.reviewer?.model : undefined;
-    if (!model) return undefined;
-    const exact = effectiveModelCatalog.find(
-      (entry) =>
-        entry.providerKey === model.providerKey &&
-        entry.providerRevision === model.providerRevision,
-    );
-    const fallback = effectiveModelCatalog.find((entry) => entry.providerKey === model.providerKey);
-    return exact?.providerDisplayName ?? fallback?.providerDisplayName;
-  }, [suiteDetail, effectiveModelCatalog]);
 
   const targetPayload = useMemo(
     () =>
@@ -822,8 +812,12 @@ function EvaluationLaunchForm({
                       <span>
                         {t("judgeModelColon")}
                         <strong>
-                          {reviewerProviderLabel && `${reviewerProviderLabel} · `}
-                          <span className="eval-mono">{suiteDetail.reviewer.model.modelId}</span>
+                          {[
+                            providerNamesQuery.data?.get(suiteDetail.reviewer.model.providerKey),
+                            suiteDetail.reviewer.model.modelId,
+                          ]
+                            .filter(Boolean)
+                            .join(" · ")}
                         </strong>
                       </span>
                     )}

@@ -1,11 +1,10 @@
-import type { AgentDefinitionApiContract } from "./control-api.js";
+import type { AdminControlApiContract, AgentDefinitionApiContract } from "./control-api.js";
 import { AgentEvaluationHistory } from "./evaluation-agent-history.js";
 import { EvaluationComparePage } from "./evaluation-compare-page.js";
 import { EvaluationLaunchPage } from "./evaluation-launch-page.js";
 import type { EvaluationRedesignApiContract } from "./evaluation-redesign-api.js";
 import type { AgentRevisionSummaryItem } from "./evaluation-revision-labels.js";
 import { EvaluationRunPage } from "./evaluation-run-page.js";
-import type { PinnedModelCatalogEntry } from "./model-config-helpers.js";
 
 /** 「评测」页签里当前看什么；全部来自网址，返回和刷新都停在原处。 */
 export interface EvaluationView {
@@ -101,7 +100,7 @@ export function AgentEvaluationTab({
   onOpenAgent,
   onPublish,
   onOpenRun,
-  pinnedModelCatalog,
+  modelProviderApi,
 }: {
   readonly api: EvaluationRedesignApiContract;
   readonly agents: AgentDefinitionApiContract;
@@ -120,7 +119,9 @@ export function AgentEvaluationTab({
   readonly onOpenAgent: (definitionId: string, view: EvaluationView) => void;
   readonly onPublish?: ((revisionId: string) => void) | undefined;
   readonly onOpenRun?: ((tenantId: string, runId: string) => void) | undefined;
-  readonly pinnedModelCatalog?: readonly PinnedModelCatalogEntry[] | undefined;
+  readonly modelProviderApi?:
+    | Partial<Pick<AdminControlApiContract, "listModelProviders">>
+    | undefined;
 }) {
   const filters = {
     ...(view.suiteId ? { suiteId: view.suiteId } : {}),
@@ -139,7 +140,7 @@ export function AgentEvaluationTab({
       <EvaluationLaunchPage
         api={api}
         agents={agents}
-        pinnedModelCatalog={pinnedModelCatalog}
+        modelProviderApi={modelProviderApi}
         {...(view.suiteId ? { initialSuiteId: view.suiteId } : {})}
         initialTarget={{
           definitionId,

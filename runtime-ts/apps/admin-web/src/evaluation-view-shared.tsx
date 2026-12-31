@@ -34,20 +34,25 @@ interface ComparableBatch {
   readonly target: { readonly definitionId: string };
 }
 
-/** 通过、未通过和其余（无法判定、取消、未跑完）三段。 */
+/** 通过、无法判定、未通过和其余（取消、未跑完）分段条。 */
 export function ScoreBar({
   passed,
   failed,
+  unknown = 0,
   total,
+  className,
 }: {
   readonly passed: number;
   readonly failed: number;
+  readonly unknown?: number;
   readonly total: number;
+  readonly className?: string;
 }) {
-  const share = (value: number) => `${total > 0 ? (value / total) * 100 : 0}%`;
+  const share = (value: number) => `${total > 0 ? Math.min(100, (value / total) * 100) : 0}%`;
   return (
-    <span className="ev-bar" aria-hidden="true">
+    <span className={className ? `ev-bar ${className}` : "ev-bar"} aria-hidden="true">
       <i className="is-passed" style={{ width: share(passed) }} />
+      {unknown > 0 && <i className="is-unknown" style={{ width: share(unknown) }} />}
       <i className="is-failed" style={{ width: share(failed) }} />
     </span>
   );

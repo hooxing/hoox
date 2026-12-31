@@ -15,17 +15,24 @@ const [latest, previous] = (await evaluationApi.listBatches(suiteId, {})).items;
 // 上一版按每题 3 次运行，用来展示重复采样与逐题结果。
 const sampleGroupId = "report-samples";
 const sampled = { ...previous!, sampleGroupId };
-const repeats = [2, 3].map((run) => ({ ...sampled, batchId: `report-repeat-${run}` }));
+const repeatTimes = ["2026-12-09T08:15:00Z", "2026-12-09T08:30:00Z"] as const;
+const repeats = [2, 3].map((run, index) => ({
+  ...sampled,
+  batchId: `report-repeat-${run}`,
+  createdAt: repeatTimes[index]!,
+  finishedAt: repeatTimes[index]!,
+}));
 // 第三次运行三题全过，其余两次的结果与原批次一致。
 const allPassed = repeats[1]!.batchId;
 Object.assign(repeats[1]!, { passRate: 1, passedCases: 3, failedCases: 0 });
-export const batches = [latest!, sampled, ...repeats];
+export const batches = [latest!, ...[...repeats].reverse(), sampled];
 const samples = [sampled, ...repeats].map(({ batchId, passedCases, totalCases, status }) => ({
   batchId,
   passedCases,
   totalCases,
   status,
 }));
+export const sampleCaseSetDigest = "sample_report_checks_v2";
 export const agentBatches = batches.map((batch) =>
   "sampleGroupId" in batch ? { ...batch, samples } : batch,
 );

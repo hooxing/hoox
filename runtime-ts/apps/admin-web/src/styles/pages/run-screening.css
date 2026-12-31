@@ -332,7 +332,7 @@
   flex-shrink: 0;
 }
 
-/* ── 估算框（发起抽屉 & 全量设置抽屉） ── */
+/* ── 估算框（发起抽屉 & 全量设置页） ── */
 .screening-estimate-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -356,6 +356,25 @@
   font-weight: var(--weight-bold);
   color: var(--ink-primary);
   font-variant-numeric: tabular-nums;
+}
+
+/* 设置页每项单独成卡。 */
+.screening-settings .screening-estimate-grid {
+  gap: 10px;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+.screening-settings .screening-estimate-grid > div {
+  padding: 12px 16px;
+  border-radius: 14px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border-hairline);
+}
+
+.screening-settings .screening-estimate-grid strong {
+  font-size: 13.5px;
 }
 
 /* ── 证据抽屉与运行详情归因横幅 ── */
@@ -539,8 +558,42 @@
 }
 
 .screening-settings-section
-  > :is(.ant-alert, .screening-form-field, .screening-auto-row, .screening-estimate-grid) {
+  > :is(
+    .ant-alert,
+    .screening-settings-head,
+    .screening-settings-divider,
+    .screening-form-field,
+    .screening-auto-row,
+    .screening-estimate-grid,
+    .screening-drawer-stack
+  ) {
   justify-self: stretch;
+}
+
+.screening-settings-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
+.screening-settings-head-copy {
+  display: grid;
+  gap: 4px;
+  flex: 1 1 280px;
+  min-width: 0;
+}
+
+.screening-settings-divider {
+  height: 1px;
+  background: var(--border-hairline);
+}
+
+.screening-scope-label {
+  font-size: 13.5px;
+  font-weight: var(--weight-medium);
+  color: var(--ink-primary);
 }
 
 .screening-settings-title,
@@ -553,8 +606,8 @@
 
 .screening-settings-section h2 {
   margin: 0;
-  font-size: 14.5px;
-  font-weight: var(--weight-bold);
+  font-size: 15.5px;
+  font-weight: var(--weight-semibold);
   color: var(--ink-primary);
 }
 
@@ -562,6 +615,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: var(--space-3);
 }
 
@@ -886,4 +940,8 @@
 
 .screening-single .screening-single-toolbar {
   padding: 0 18px var(--space-3);
+}
+
+.screening-single-empty {
+  padding: 0 18px var(--space-4);
 }

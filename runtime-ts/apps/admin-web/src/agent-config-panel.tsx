@@ -358,6 +358,7 @@ function ChipSlice({
   readonly items: readonly {
     readonly key: string;
     readonly label: string;
+    readonly title?: string | undefined;
     readonly warn?: boolean;
   }[];
   readonly max?: number | undefined;
@@ -370,7 +371,7 @@ function ChipSlice({
         <span
           key={item.key}
           className={`agent-tag${item.warn ? " is-warn" : ""}`}
-          title={item.label}
+          title={item.title ?? item.label}
         >
           {item.label}
         </span>
@@ -924,20 +925,66 @@ export function AgentConfigPanel({
     webToolsConfiguration?.enabled,
   ]);
 
-  // External tool summary chips
+  // 同一批次下的外部工具聚合为一个标签（名称 · N 个工具），避免重复胶囊占满多行。
   const extSummaryChips = useMemo(() => {
     if (!configured) return [];
-    return configured.externalTools.map((tool) => {
+    const grouped = new Map<
+      string,
+      { readonly key: string; readonly batchName: string; readonly names: string[] }
+    >();
+    // 查不到的工具不进摘要，不露版本编号；可用性已知时另有「N 项不可用」。
+    const ordered: (
+      | { readonly kind: "group"; readonly groupKey: string }
+      | { readonly kind: "single"; readonly key: string; readonly label: string }
+    )[] = [];
+    let unnamed = 0;
+
+    for (const tool of configured.externalTools) {
       const opt = externalToolOptions.find(
         (candidate) => candidate.toolVersionId === tool.versionId,
       );
+      if (!opt) {
+        unnamed += 1;
+        continue;
+      }
+      const batchName = opt.batchName.trim();
+      if (batchName) {
+        const groupKey = `${opt.source}\0${batchName}`;
+        const existing = grouped.get(groupKey);
+        if (existing) {
+          existing.names.push(opt.modelToolName);
+        } else {
+          grouped.set(groupKey, {
+            key: `batch:${groupKey}`,
+            batchName,
+            names: [opt.modelToolName],
+          });
+          ordered.push({ kind: "group", groupKey });
+        }
+      } else {
+        ordered.push({ kind: "single", key: tool.versionId, label: opt.modelToolName });
+      }
+    }
+
+    const chips = ordered.map((entry) => {
+      if (entry.kind === "single") {
+        return { key: entry.key, label: entry.label };
+      }
+      const group = grouped.get(entry.groupKey)!;
       return {
-        key: tool.versionId,
-        label: opt?.batchName || opt?.modelToolName || tool.versionId,
-        warn: availabilityKnown && !opt,
+        key: group.key,
+        label:
+          group.names.length > 1
+            ? t("externalToolBatchCount", group.batchName, group.names.length)
+            : group.batchName,
+        title: `${group.batchName}: ${group.names.join(", ")}`,
       };
     });
-  }, [availabilityKnown, configured, externalToolOptions]);
+    if (!availabilityKnown && unnamed > 0) {
+      chips.push({ key: "unnamed", label: t("itemCount", unnamed) });
+    }
+    return chips;
+  }, [availabilityKnown, configured, externalToolOptions, t]);
 
   // Skill summary chips
   const skillSummaryChips = useMemo(() => {
@@ -1298,7 +1345,7 @@ export function AgentConfigPanel({
                 }}
               />
               <div>
-                <strong>{t("unavailableVersionRevoked", tool.versionId)}</strong>
+                <strong>{t("unavailableVersionRevoked")}</strong>
                 <span className="agent-tag is-warn">{t("unavailable")}</span>
               </div>
             </label>
@@ -1566,7 +1613,7 @@ export function AgentConfigPanel({
         <div className="agent-drawer-stack">
           {memoryInert && (
             <div className="agent-drawer-banner">
-              <span className="agent-tag is-warn">
+              <span className="agent-tag">
                 {t(
                   content.memory.mode === "platform_default"
                     ? "agentMemoryFollowingOff"
@@ -2362,9 +2409,7 @@ export function AgentConfigPanel({
                 ) : (
                   <span className="agent-tag">{t(t === zh ? "close" : "notEnabledOption")}</span>
                 )}
-                {memoryInert && (
-                  <span className="agent-tag is-warn">{t("memoryPlatformOffInert")}</span>
-                )}
+                {memoryInert && <span className="agent-tag">{t("memoryPlatformOffInert")}</span>}
               </>
             }
             actionLabel={readOnly ? t("viewAction") : t("setupAction")}

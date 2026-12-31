@@ -62,6 +62,7 @@ export function adminInputExamples(): Partial<Record<Operation, object>> {
       mode: "pinned",
       providerKey: "provider_example",
       providerRevision: 1,
+      providerDigest: "a".repeat(64),
       modelId: "judge-example",
     },
     rubric: examples.rubric,

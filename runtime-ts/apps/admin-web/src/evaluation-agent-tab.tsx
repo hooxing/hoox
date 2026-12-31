@@ -1,4 +1,4 @@
-import type { AgentDefinitionApiContract } from "./control-api.js";
+import type { AdminControlApiContract, AgentDefinitionApiContract } from "./control-api.js";
 import { AgentEvaluationHistory } from "./evaluation-agent-history.js";
 import { EvaluationComparePage } from "./evaluation-compare-page.js";
 import { EvaluationLaunchPage } from "./evaluation-launch-page.js";
@@ -100,6 +100,7 @@ export function AgentEvaluationTab({
   onOpenAgent,
   onPublish,
   onOpenRun,
+  modelProviderApi,
 }: {
   readonly api: EvaluationRedesignApiContract;
   readonly agents: AgentDefinitionApiContract;
@@ -118,6 +119,9 @@ export function AgentEvaluationTab({
   readonly onOpenAgent: (definitionId: string, view: EvaluationView) => void;
   readonly onPublish?: ((revisionId: string) => void) | undefined;
   readonly onOpenRun?: ((tenantId: string, runId: string) => void) | undefined;
+  readonly modelProviderApi?:
+    | Partial<Pick<AdminControlApiContract, "listModelProviders">>
+    | undefined;
 }) {
   const filters = {
     ...(view.suiteId ? { suiteId: view.suiteId } : {}),
@@ -136,6 +140,7 @@ export function AgentEvaluationTab({
       <EvaluationLaunchPage
         api={api}
         agents={agents}
+        modelProviderApi={modelProviderApi}
         {...(view.suiteId ? { initialSuiteId: view.suiteId } : {})}
         initialTarget={{
           definitionId,
@@ -215,7 +220,14 @@ export function AgentEvaluationTab({
       historyOpen={view.historyOpen === true}
       highlight={view.highlight ?? []}
       onFilter={(filter) =>
-        onView({ ...filter, ...(view.historyOpen ? { historyOpen: true } : {}) }, { replace: true })
+        onView(
+          {
+            ...(filter.suiteId ? { suiteId: filter.suiteId } : {}),
+            ...(filter.revisionId ? { revisionId: filter.revisionId } : {}),
+            ...(filter.historyOpen || view.historyOpen ? { historyOpen: true } : {}),
+          },
+          { replace: true },
+        )
       }
       onHistoryOpenChange={(open) =>
         onView(

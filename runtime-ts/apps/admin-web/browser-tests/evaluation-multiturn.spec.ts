@@ -694,9 +694,6 @@ test.describe("多轮对话评测界面与防溢出验证", () => {
       await page.goto(`/admin/evaluations/${suite.suiteId}/launch`);
       await page.getByRole("combobox", { name: "目标 Agent" }).click();
       await page.getByTitle("安禾贷款助手").click();
-      await page.getByRole("combobox", { name: "目标版本" }).click();
-      await page.getByRole("option", { name: /第 3 版/ }).click();
-      await page.getByRole("button", { name: "+ 加入目标" }).click();
       await page.getByText("预检明细").click();
       await expect(page.getByText("Agent 回复上限")).toBeVisible();
       await expect(page.getByText("扮演用户次数上限")).toBeVisible();

@@ -118,6 +118,25 @@ export function buildPinnedModelCatalog(
   return entries;
 }
 
+/** 供应商标识到显示名：同一标识取最新版本的名称，疑似密钥的标识不收。 */
+export function providerDisplayNames(
+  revisions: readonly ModelProviderRevisionDto[],
+): ReadonlyMap<string, string> {
+  const names = new Map<string, string>();
+  const latest = new Map<string, number>();
+  for (const revision of revisions) {
+    const { providerKey, displayName } = revision.configuration;
+    const trimmed = displayName.trim();
+    if (!providerKey || !trimmed || isSecretLikeProviderKey(providerKey)) continue;
+    const previous = latest.get(providerKey);
+    if (previous === undefined || revision.revision >= previous) {
+      latest.set(providerKey, revision.revision);
+      names.set(providerKey, trimmed);
+    }
+  }
+  return names;
+}
+
 const TEMPLATE_PLACEHOLDER_PATTERN = /\{[A-Z0-9_]+\}/u;
 const SECRET_LIKE_PROVIDER_KEY_PATTERN =
   /^(?:(?:sk|rk|pk)[._-][a-z0-9_-]{16,}|(?:gh[pousr]|xox[baprs]|hf)[_-][a-z0-9_-]{16,})$/iu;

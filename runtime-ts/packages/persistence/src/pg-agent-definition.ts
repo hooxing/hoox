@@ -26,6 +26,7 @@ import type {
   AgentDefinitionCommandInput,
   AgentDefinitionRepositoryPort,
   CliPublishAgentResult,
+  DeactivateAgentDefinitionInput,
   PublishAgentRevisionInput,
   StoredAgentDefinition,
   StoredAgentRevision,
@@ -1382,12 +1383,7 @@ export class PgAgentDefinitionRepository
     }
   }
 
-  async deactivate(input: {
-    actorUserId: string;
-    definitionId: string;
-    idempotencyKey: string;
-    expectedGeneration: number;
-  }): Promise<StoredAgentDefinition> {
+  async deactivate(input: DeactivateAgentDefinitionInput): Promise<StoredAgentDefinition> {
     return this.changeDefinition(input, "disabled", "disabled", "停用 Agent");
   }
   async revoke(input: {
@@ -1432,12 +1428,7 @@ export class PgAgentDefinitionRepository
     }
   }
   private async changeDefinition(
-    input: {
-      actorUserId: string;
-      definitionId: string;
-      idempotencyKey: string;
-      expectedGeneration: number;
-    },
+    input: DeactivateAgentDefinitionInput,
     status: "disabled",
     action: "disabled",
     reason: string,
@@ -1446,8 +1437,10 @@ export class PgAgentDefinitionRepository
       return await admin(this.pool, input.actorUserId, async (client) => {
         const request = { ...input };
         const replay = await lockIdempotency(client, input.idempotencyKey, request);
-        if (replay !== undefined) return replay as StoredAgentDefinition;
         const def = await readDefinition(client, input.definitionId, true);
+        // 归属可能在路由授权后被收回，停用和幂等重放均在行锁内复核。
+        await requireCliAgentWorkspace(client, input.definitionId, input.cliWorkspaceId);
+        if (replay !== undefined) return replay as StoredAgentDefinition;
         if (!def) throw new PersistenceError("CONFLICT", "Agent 不存在");
         if (Number(def.generation) !== input.expectedGeneration)
           throw new GenerationConflictError(def.generation);
@@ -1469,7 +1462,8 @@ export class PgAgentDefinitionRepository
         return result;
       });
     } catch (error) {
-      if (error instanceof UserAppSettingsError) throw error;
+      if (error instanceof EvaluationRedesignError || error instanceof UserAppSettingsError)
+        throw error;
       throw mapPersistenceError(error, "变更 Agent 状态");
     }
   }

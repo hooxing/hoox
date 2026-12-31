@@ -263,7 +263,7 @@ export const en: Messages = {
         "Download files delivered by trial and evaluation runs in your personal workspace (excludes files from real user conversations)",
     },
     workflow:
-      "Manage agent versions, trial runs, evaluations, screening, and real run content in your personal workspace",
+      "Manage Agent versions (including publishing and disabling Agents), trial runs, evaluations, screening, and real run content in your personal workspace",
     write: "Write agent configuration (includes read access)",
   },
   missingGrants: (labels, note) =>

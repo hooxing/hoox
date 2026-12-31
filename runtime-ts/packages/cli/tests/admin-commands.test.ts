@@ -537,6 +537,29 @@ describe("hoox 管理工作流", () => {
     });
   });
 
+  it("停用 Agent 发送 generation 和幂等键并返回 Agent 状态", async () => {
+    const data = { id: "agent_example", status: "disabled", generation: 4 };
+    const fetcher = vi.fn<typeof fetch>(async () => envelope(data));
+    const stdout = vi.fn();
+    const body = JSON.stringify({ expectedGeneration: 3 });
+    expect(
+      await runCli(["agent", "disable", data.id, "--input", "disable.json", "--json"], {
+        env,
+        fetcher,
+        stdout,
+        readFile: async () => body,
+      }),
+    ).toBe(0);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    const [url, request] = fetcher.mock.calls[0] ?? [];
+    expect(String(url)).toBe(
+      `${env.HOOX_URL}/v1/admin/control/agent-definitions/${data.id}/deactivate`,
+    );
+    expect(request).toMatchObject({ method: "POST", body });
+    expect(new Headers(request?.headers).get("idempotency-key")).toBeTruthy();
+    expect(JSON.parse(stdout.mock.calls[0]?.[0])).toMatchObject({ ok: true, data });
+  });
+
   it("保留错误码、字段路径、幂等键和后续动作，省略上游错误文本", async () => {
     const fetcher = vi.fn<typeof fetch>(async () =>
       Response.json(

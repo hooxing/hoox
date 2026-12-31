@@ -487,7 +487,7 @@ export function registerAgentDefinitionRoutes(
     },
   );
   app.post<{ Params: DefinitionPath; Body: AdminAgentGeneration }>(
-    `${base}/:definitionId/deactivate`,
+    adminOperations.deactivateAgent.path,
     {
       preValidation: json,
       schema: {

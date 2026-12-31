@@ -99,6 +99,7 @@ export const adminOperations = {
   saveAgentRevision: operation("POST", `${agent}/revisions`, "agent-config:write", created),
   publishAgentRevision: evaluation("publishRevision", "agent:publish", keyed),
   declineAgentRevision: evaluation("declineRevision", "agent:publish", keyed),
+  deactivateAgent: operation("POST", `${agent}/deactivate`, "agent:publish", keyed),
   restoreAgent: operation("POST", `${agent}/restore`, "agent:publish", keyed),
   listModelProviders: operation("GET", `${control}/model-providers`, "catalog:read"),
   createCliModelDraft: operation(

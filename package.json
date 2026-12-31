@@ -129,12 +129,12 @@
       "brace-expansion@2.1.4": "2.1.7",
       "@cubesandbox/sdk>undici": "6.29.1",
       "e2b>undici8": "npm:undici@8.12.2",
-      "e2b>glob": "15.0.5",
-      "archiver-utils>glob": "15.0.5",
-      "glob@15.0.5>minimatch": "11.0.25",
+      "e2b>glob": "15.0.20",
+      "archiver-utils>glob": "15.0.20",
+      "glob@15.0.20>minimatch": "11.0.31",
       "zod@>=4.0.0 <5.0.0": "4.6.6",
       "e2b>tar": "8.2.3",
-      "ws": "8.23.2",
+      "ws": "8.23.4",
       "source-map-js@1.2.1": "1.2.2"
     }
   }

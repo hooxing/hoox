@@ -230,7 +230,8 @@ export const zhCN = {
   tokenFixedExpiration: "固定到期",
   tokenQuotaError: "有效凭据已达创建者或平台上限。请在列表中撤销不用的凭据后重试。",
   cliLoginAuthorize: "授权 hoox 命令行",
-  cliLoginWorkflowScope: "管理个人空间中的 Agent 版本、试运行、评测、筛查和真实运行原文",
+  cliLoginWorkflowScope:
+    "管理个人空间中的 Agent 版本（含发布与停用）、试运行、评测、筛查和真实运行原文",
   cliLoginPublishSkills: "发布平台 Skill",
   cliLoginPublishMcpTools: "注册、探测并发布平台 MCP 工具",
   cliLoginConfigureModels: "创建模型供应商草稿并探测连接",

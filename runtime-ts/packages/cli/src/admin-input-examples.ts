@@ -62,6 +62,7 @@ export function adminInputExamples(): Partial<Record<Operation, object>> {
       mode: "pinned",
       providerKey: "provider_example",
       providerRevision: 1,
+      providerDigest: "a".repeat(64),
       modelId: "judge-example",
     },
     rubric: examples.rubric,
@@ -145,6 +146,7 @@ export function adminInputExamples(): Partial<Record<Operation, object>> {
     },
     publishAgentRevision: { expectedGeneration: 3, reason: examples.publishReason },
     declineAgentRevision: { expectedGeneration: 3, reason: examples.declineReason },
+    deactivateAgent: { expectedGeneration: 3 },
     restoreAgent: { expectedGeneration: 3, revisionId: "revision_example" },
     startPlaygroundRun: {
       definitionId: "agent_example",

@@ -59,6 +59,8 @@ To turn real user app conversations into cases instead, run `hoox eval draft-cas
 
 Each command that takes `--input` prints an example of the file with `--help`, for instance `hoox agent save --help`. If publishing returns `pending_confirmation`, open `confirmationUrl` in the console to confirm.
 
+Use `hoox agent disable <definitionId> --input disable.json --json` to disable a published Agent managed by your personal workspace and unbound from an enabled user app. Set `expectedGeneration` to `definition.generation` from `hoox agent revisions <definitionId>`. A successful response shows `data.status` as `disabled`. Use `hoox agent publish` to bring a disabled Agent back online.
+
 `hoox catalog tools --json` lists published MCP and HTTP tool versions for `agent.yaml`. HTTP tools and all external tool secrets are configured, tried, and published in the Admin Console rather than with CLI tokens; responses from newly published MCP and HTTP tool versions are passed to the agent, so keep secrets out of them.
 
 ## Scripting

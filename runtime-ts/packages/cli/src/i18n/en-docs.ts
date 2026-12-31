@@ -207,6 +207,7 @@ const commandDocs: (typeof zhDocs)["commandDocs"] = {
     fields: generation,
     next: "The receipt's outcome is not_published. See the draft's publicationDecision with hoox agent revisions.",
   },
+  "agent disable": { summary: "Disable a published Agent", fields: generation },
   "agent restore": { summary: "Restore a revoked Agent", fields: generation },
   "playground start": {
     summary: "Start a trial run on a specific revision",
@@ -472,7 +473,7 @@ ${assertionFields}
 3. Run the old and new versions on the same suite and compare; set repeats for flaky cases.
 4. When it passes, hoox agent publish <definitionId> <revisionId> --input publish.json (put your evidence in reason).
    hoox agent decline records why you're not publishing; publicationDecision in agent revisions shows not_published.
-   To go back, use hoox agent rollback.
+   To go back, use hoox agent rollback. To disable the Agent, use hoox agent disable <definitionId> --input disable.json.
 5. Switching the user app returns a confirmationUrl; give it to the developer to confirm.`,
   },
   screening: {

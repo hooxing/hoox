@@ -1105,11 +1105,34 @@ it("Agent 目录、修订与 YAML 导入导出遵守工作流归属，浏览器�
       await request(workflow.side.owner, "PUT", `${path}/cli-ownership`, ownership),
     );
     const deactivate = { expectedGeneration: assigned.generation };
-    await checked(other, "POST", `${path}/deactivate`, 403, deactivate);
-    await checked(ordinary, "POST", `${path}/deactivate`, 401, deactivate);
+    const deactivatePath = `${path}/deactivate`;
+    await checked(other, "POST", deactivatePath, 404, deactivate);
+    await checked(ordinary, "POST", deactivatePath, 401, deactivate);
+    const headers = { "idempotency-key": randomUUID() };
     const disabled = data<{ generation: number }>(
-      await request(workflow.side.owner, "POST", `${path}/deactivate`, deactivate),
+      await request(workflow, "POST", deactivatePath, deactivate, headers),
     );
+    expect(disabled).toMatchObject({
+      id: agent.definitionId,
+      status: "disabled",
+      generation: assigned.generation + 1,
+      currentRevisionId: agent.revisionId,
+    });
+    expect(data(await request(workflow, "POST", deactivatePath, deactivate, headers))).toEqual(
+      disabled,
+    );
+    const { rows } = await database.admin.query(
+      "SELECT actor_user_id, generation::text FROM agent_definition_audits WHERE definition_id=$1 AND action='disabled'",
+      [agent.definitionId],
+    );
+    expect(rows).toEqual([
+      { actor_user_id: workflow.side.owner.user.id, generation: String(disabled.generation) },
+    ]);
+    const tokenUse = await database.admin.query(
+      "SELECT result FROM admin_access_token_audits WHERE token_id=$1 AND route=$2 ORDER BY result",
+      [workflow.accessTokenId, `POST ${agentBase}/:definitionId/deactivate`],
+    );
+    expect(tokenUse.rows).toEqual(expect.arrayContaining([{ result: "scope_allowed" }]));
     const revoke = { expectedGeneration: disabled.generation, reason: "撤销合成发布版本" };
     const revokePath = `${revisions}/${agent.revisionId}/revoke`;
     await checked(other, "POST", revokePath, 403, revoke);

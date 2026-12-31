@@ -205,7 +205,8 @@ const commandDocs: Record<CommandName, CommandDoc> = {
     fields: generation,
     next: "回执 outcome 为 not_published。用 hoox agent revisions 查看该草稿的 publicationDecision。",
   },
-  "agent restore": { summary: "恢复已停用的 Agent", fields: generation },
+  "agent disable": { summary: "停用已发布的 Agent", fields: generation },
+  "agent restore": { summary: "恢复已撤销的 Agent", fields: generation },
   "playground start": {
     summary: "用指定版本发起一次试跑",
     fields:
@@ -463,7 +464,7 @@ ${assertionFields}
 3. 用同一评测集跑新旧两个版本再比较；波动的题设 repeats。
 4. 通过后 hoox agent publish <definitionId> <revisionId> --input publish.json（reason 写明依据）。
    hoox agent decline 记录不发布的原因，agent revisions 的 publicationDecision 显示 not_published。
-   需要回退时用 hoox agent rollback。
+   需要回退时用 hoox agent rollback。需要停用时用 hoox agent disable <definitionId> --input disable.json。
 5. 用户端入口切换返回 confirmationUrl，交给开发者确认。`,
   },
   screening: {

@@ -9,7 +9,7 @@ import type { EvaluationRedesignApiContract } from "./evaluation-redesign-api.js
 import { type AdminTranslate, localeOf, useAdminCopy, zh } from "./i18n/copy.js";
 import { apiErrorNotice, useAdminNotice } from "./i18n/notice.js";
 import { Identifier } from "./identifier.js";
-import { isSecretLikeProviderKey } from "./model-config-helpers.js";
+import { providerDisplayNames } from "./model-config-helpers.js";
 import { MODEL_FAILURE_LABELS } from "./model-failure-labels.js";
 import { PlaygroundArtifacts } from "./playground-artifacts.js";
 import { computeRunUsageMetrics, runOriginLabel, runStatusLabel } from "./run-explorer.js";
@@ -265,20 +265,7 @@ export function RunTrace({
     void listModelProviders
       .call(modelProviderApi)
       .then((revisions) => {
-        if (!live) return;
-        const map = new Map<string, string>();
-        const latestRev = new Map<string, number>();
-        for (const rev of revisions) {
-          const { providerKey, displayName } = rev.configuration;
-          const trimmed = displayName.trim();
-          if (!providerKey || !trimmed || isSecretLikeProviderKey(providerKey)) continue;
-          const prev = latestRev.get(providerKey);
-          if (prev === undefined || rev.revision >= prev) {
-            latestRev.set(providerKey, rev.revision);
-            map.set(providerKey, trimmed);
-          }
-        }
-        setProviderNames(map);
+        if (live) setProviderNames(providerDisplayNames(revisions));
       })
       .catch(() => undefined);
     return () => {

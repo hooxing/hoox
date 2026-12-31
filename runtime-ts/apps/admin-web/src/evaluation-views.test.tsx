@@ -7,7 +7,7 @@ import { storeAdminSession } from "./admin-session.js";
 import { AdminApiError, type SkillAdminApiContract } from "./api.js";
 import { App } from "./app.js";
 import type { AdminControlApiContract } from "./control-api.js";
-import { computeComparisonVerdict, type HistoryBatch } from "./evaluation-agent-history.js";
+import { computeComparisonChange, type HistoryBatch } from "./evaluation-agent-history.js";
 import type { EvaluationRedesignApiContract } from "./evaluation-redesign-api.js";
 import type { RunExplorerApiContract } from "./run-explorer-api.js";
 import { button, render, settle } from "./testing/admin-component.js";
@@ -75,11 +75,17 @@ async function open(
   api: EvaluationRedesignApiContract,
   path: string,
   agentApi = createAgentFixture(),
+  controlOverrides: Partial<AdminControlApiContract> = {},
 ) {
   const root = render(
     <App
       apiClient={{} as SkillAdminApiContract}
-      controlApi={{ getControlAccess: async () => ({ allowed: true }) } as AdminControlApiContract}
+      controlApi={
+        {
+          getControlAccess: async () => ({ allowed: true }),
+          ...controlOverrides,
+        } as AdminControlApiContract
+      }
       agentApi={agentApi}
       runApi={
         {
@@ -217,7 +223,8 @@ describe("Agent「评测」页签", () => {
 
     const rows = compareRows(root);
     expect(rows).toHaveLength(2);
-    expect(rows[0]?.textContent).toContain("变好");
+    expect(rows[0]?.textContent).toContain("草稿 +1 题");
+    expect(rows[0]?.textContent).not.toContain("变好");
     expect(rows[1]?.textContent).toContain("没测过");
     expect(rows[1]?.textContent).toContain("—");
 
@@ -417,7 +424,7 @@ describe("Agent「评测」页签", () => {
     draftShouldFail = false;
     await click(row?.querySelector<HTMLButtonElement>(".ev-cell-error button"));
     expect(compareRows(root)[0]?.textContent).toContain("通过 4/4");
-    expect(compareRows(root)[0]?.textContent).toContain("变好");
+    expect(compareRows(root)[0]?.textContent).toContain("草稿 +1 题");
   });
 
   it("历史行可取消任意进行中批次且不打开详情，取消后刷新列表", async () => {
@@ -547,7 +554,7 @@ describe("Agent「评测」页签", () => {
   });
 });
 
-describe("变化判定规则（computeComparisonVerdict）", () => {
+describe("变化判定规则（computeComparisonChange）", () => {
   const baseBatch = (overrides: Partial<HistoryBatch> = {}): HistoryBatch => ({
     ...older,
     suiteVersion: 3,
@@ -559,54 +566,320 @@ describe("变化判定规则（computeComparisonVerdict）", () => {
     ...overrides,
   });
 
-  it("仅在两边都跑完且题目集合完全一致时给出变好/变差/持平，否则不误判", () => {
+  it("仅在两边都跑完且题目集合完全一致时给出题数差或通过数相同，任一侧有重复时返回看各次", () => {
     const online = baseBatch();
-    expect(computeComparisonVerdict(online, baseBatch({ passedCases: 6, failedCases: 0 }))).toBe(
-      "better",
+    expect(computeComparisonChange(online, baseBatch({ passedCases: 6, failedCases: 0 }))).toEqual({
+      kind: "delta",
+      delta: 1,
+    });
+    expect(computeComparisonChange(online, baseBatch({ passedCases: 4, failedCases: 2 }))).toEqual({
+      kind: "delta",
+      delta: -1,
+    });
+    expect(computeComparisonChange(online, baseBatch())).toEqual({ kind: "same" });
+    expect(computeComparisonChange(online, undefined)).toEqual({ kind: "none" });
+    expect(computeComparisonChange(online, baseBatch({ status: "running" }))).toEqual({
+      kind: "running",
+    });
+    expect(computeComparisonChange(online, baseBatch({ status: "queued" }))).toEqual({
+      kind: "queued",
+    });
+    expect(computeComparisonChange(online, baseBatch({ status: "cancelled" }))).toEqual({
+      kind: "incomplete",
+    });
+    expect(computeComparisonChange(online, baseBatch({ unknownCases: 1, failedCases: 0 }))).toEqual(
+      { kind: "incomparable" },
     );
-    expect(computeComparisonVerdict(online, baseBatch({ passedCases: 4, failedCases: 2 }))).toBe(
-      "worse",
-    );
-    expect(computeComparisonVerdict(online, baseBatch())).toBe("same");
-    expect(computeComparisonVerdict(online, undefined)).toBe("none");
-    expect(computeComparisonVerdict(online, baseBatch({ status: "running" }))).toBe("running");
-    expect(computeComparisonVerdict(online, baseBatch({ status: "queued" }))).toBe("queued");
-    expect(computeComparisonVerdict(online, baseBatch({ status: "cancelled" }))).toBe("incomplete");
-    expect(computeComparisonVerdict(online, baseBatch({ unknownCases: 1, failedCases: 0 }))).toBe(
-      "incomparable",
-    );
-    // 评测集版本、题数、抽跑题目集合不同或缺少题目摘要时一律不给变好/变差/持平，界面写「—」。
+
+    const doneSamples = [
+      { batchId: "s1", passedCases: 7, totalCases: 10, status: "completed" as const },
+      { batchId: "s2", passedCases: 8, totalCases: 10, status: "completed" as const },
+      { batchId: "s3", passedCases: 9, totalCases: 10, status: "completed" as const },
+    ];
     expect(
-      computeComparisonVerdict(
+      computeComparisonChange(
+        online,
+        baseBatch({
+          sampleGroupId: "grp_1",
+          samples: doneSamples,
+          totalCases: 10,
+          passedCases: 9,
+          failedCases: 1,
+        }),
+      ),
+    ).toEqual({ kind: "repeats" });
+    expect(
+      computeComparisonChange(
+        baseBatch({
+          sampleGroupId: "grp_2",
+          samples: doneSamples,
+          totalCases: 10,
+          passedCases: 8,
+          failedCases: 2,
+        }),
+        baseBatch({ totalCases: 10, passedCases: 8, failedCases: 2 }),
+      ),
+    ).toEqual({ kind: "repeats" });
+    // 代表批次带无法判定题时仍按重复组处理，不随取到哪一次而变。
+    expect(
+      computeComparisonChange(
+        online,
+        baseBatch({
+          sampleGroupId: "grp_unknown",
+          samples: doneSamples,
+          unknownCases: 1,
+          failedCases: 0,
+        }),
+      ),
+    ).toEqual({ kind: "repeats" });
+    // 同组中若有任一次仍在运行，按评测中处理，不提前给看各次。
+    expect(
+      computeComparisonChange(
+        online,
+        baseBatch({
+          sampleGroupId: "grp_run",
+          samples: [
+            { batchId: "s1", passedCases: 5, totalCases: 6, status: "completed" },
+            { batchId: "s2", passedCases: 0, totalCases: 6, status: "running" },
+          ],
+        }),
+      ),
+    ).toEqual({ kind: "running" });
+
+    // 评测集版本、题数、抽跑题目集合不同或缺少题目摘要时一律返回 none（界面写「—」）。
+    expect(
+      computeComparisonChange(
         online,
         baseBatch({ suiteVersion: 4, passedCases: 6, failedCases: 0 }),
       ),
-    ).toBe("none");
+    ).toEqual({ kind: "none" });
     expect(
-      computeComparisonVerdict(
-        online,
-        baseBatch({ totalCases: 8, passedCases: 8, failedCases: 0 }),
-      ),
-    ).toBe("none");
+      computeComparisonChange(online, baseBatch({ totalCases: 8, passedCases: 8, failedCases: 0 })),
+    ).toEqual({ kind: "none" });
     expect(
-      computeComparisonVerdict(
+      computeComparisonChange(
         online,
         baseBatch({ caseSetDigest: "digest_other", passedCases: 6, failedCases: 0 }),
       ),
-    ).toBe("none");
+    ).toEqual({ kind: "none" });
     const { caseSetDigest: _omitOnline, ...onlineWithoutDigest } = online;
     const { caseSetDigest: _omitDraft, ...draftWithoutDigest } = baseBatch({
       passedCases: 6,
       failedCases: 0,
     });
-    expect(computeComparisonVerdict(online, draftWithoutDigest)).toBe("none");
-    expect(computeComparisonVerdict(onlineWithoutDigest, draftWithoutDigest)).toBe("none");
-    expect(computeComparisonVerdict(online, baseBatch({ status: "failed" }))).toBe("none");
+    expect(computeComparisonChange(online, draftWithoutDigest)).toEqual({ kind: "none" });
+    expect(computeComparisonChange(onlineWithoutDigest, draftWithoutDigest)).toEqual({
+      kind: "none",
+    });
+    expect(computeComparisonChange(online, baseBatch({ status: "failed" }))).toEqual({
+      kind: "none",
+    });
+  });
+});
+
+describe("变化列点击、重复跑展示与对比页文案", () => {
+  it("通过数相同同样可点进对比页，对比页去掉顶部重复版本行并写转为通过/转为未通过", async () => {
+    const sameDraft = run("batch_draft_same", "2026-11-29T10:00:00.000Z", 2, {
+      passedCases: 3,
+      failedCases: 1,
+      passRate: 0.75,
+    });
+    const matrix = evaluationRedesignFixtures.matrix.data;
+    const [col0, col1] = matrix.columns;
+    const [sampleRow] = matrix.rows;
+    if (!col0 || !col1 || !sampleRow) throw new Error("missing matrix fixture");
+    const api = createRedesignApiFixture({
+      listAgentBatches: vi.fn(async (query) => {
+        const items = [sameDraft, older].filter(
+          (item) =>
+            (!query.suiteId || item.suiteId === query.suiteId) &&
+            (!query.revisionId || item.target.revisionId === query.revisionId),
+        );
+        return { items };
+      }),
+      getMatrix: vi.fn(async () => ({
+        ...matrix,
+        baselineBatchId: "batch_published",
+        columns: [
+          {
+            ...col0,
+            batchId: "batch_published",
+            passedCases: 3,
+            failedCases: 1,
+            totalCases: 4,
+          },
+          {
+            ...col1,
+            batchId: "batch_draft_same",
+            passedCases: 3,
+            failedCases: 1,
+            totalCases: 4,
+          },
+        ],
+        rows: [
+          {
+            ...sampleRow,
+            caseId: "case_to_pass",
+            name: "待审批如实告知",
+            cells: [
+              {
+                batchId: "batch_published",
+                outcome: "failed" as const,
+                change: "unchanged" as const,
+                canOpenDetail: true,
+              },
+              {
+                batchId: "batch_draft_same",
+                outcome: "passed" as const,
+                change: "improved" as const,
+                canOpenDetail: true,
+              },
+            ],
+          },
+          {
+            ...sampleRow,
+            caseId: "case_to_fail",
+            name: "接口报错不编造",
+            cells: [
+              {
+                batchId: "batch_published",
+                outcome: "passed" as const,
+                change: "unchanged" as const,
+                canOpenDetail: true,
+              },
+              {
+                batchId: "batch_draft_same",
+                outcome: "failed" as const,
+                change: "regressed" as const,
+                canOpenDetail: true,
+              },
+            ],
+          },
+        ],
+      })) as unknown as EvaluationRedesignApiContract["getMatrix"],
+    });
+
+    const root = await open(api, "/agent-definitions/agent_refund?tab=verify");
+    const deltaBtn = root.querySelector<HTMLButtonElement>(".ev-delta-btn");
+    expect(deltaBtn?.textContent).toContain("通过数相同");
+    await click(deltaBtn);
+
+    expect(api.getMatrix).toHaveBeenCalledWith(
+      "suite_refund",
+      expect.objectContaining({
+        batchIds: "batch_published,batch_draft_same",
+        baselineBatchId: "batch_published",
+      }),
+    );
+    // 顶部只保留评测集/Agent 那一行，不再渲染重复的版本面包屑行。
+    expect(root.querySelectorAll(".ev-page > .ev-crumbs")).toHaveLength(1);
+    expect(root.textContent).toContain("转为通过 1");
+    expect(root.textContent).toContain("转为未通过 1");
+    expect(root.textContent).toContain("只看转为未通过 1");
+    expect(root.textContent).toContain("▲ 转为通过");
+    expect(root.textContent).toContain("▼ 转为未通过");
+    expect(root.textContent).not.toContain("变好");
+    expect(root.textContent).not.toContain("变差");
+  });
+
+  it("任一侧重复跑过时直接列各次通过数并显示看各次，点击展开并筛选历史", async () => {
+    const samples = [
+      { batchId: "batch_rep_1", passedCases: 7, totalCases: 10, status: "completed" as const },
+      { batchId: "batch_rep_2", passedCases: 8, totalCases: 10, status: "completed" as const },
+      { batchId: "batch_rep_3", passedCases: 9, totalCases: 10, status: "completed" as const },
+    ];
+    const onlineSingle = run("batch_pub_10", "2026-11-28T10:00:00.000Z", 1, {
+      totalCases: 10,
+      passedCases: 8,
+      failedCases: 2,
+      passRate: 0.8,
+    });
+    const draftRepeats = samples.map((sample, index) =>
+      run(sample.batchId, `2026-11-29T10:0${index}:00.000Z`, 2, {
+        totalCases: 10,
+        passedCases: sample.passedCases,
+        failedCases: 10 - sample.passedCases,
+        passRate: sample.passedCases / 10,
+        sampleGroupId: "grp_loan",
+        samples,
+      }),
+    );
+    const onlineOlder = run("batch_pub_older", "2026-11-27T10:00:00.000Z", 1);
+    const all = [...draftRepeats.reverse(), onlineSingle, onlineOlder];
+    const api = createRedesignApiFixture({
+      listAgentBatches: vi.fn(async (query) => {
+        const filtered = all.filter(
+          (item) =>
+            (!query.suiteId || item.suiteId === query.suiteId) &&
+            (!query.revisionId || item.target.revisionId === query.revisionId),
+        );
+        return { items: query.latestPerSuite ? filtered.slice(0, 1) : filtered };
+      }),
+    });
+
+    const root = await open(api, "/agent-definitions/agent_refund?tab=verify");
+    const row = compareRows(root)[0];
+    expect(row?.textContent).toContain("各次通过 7 · 8 · 9（共 10 题）");
+    expect(row?.textContent).toContain("看各次");
+
+    await click(row?.querySelector<HTMLButtonElement>(".ev-delta-btn"));
+    expect(historyToggle(root)?.getAttribute("aria-expanded")).toBe("true");
+    expect(api.listAgentBatches).toHaveBeenLastCalledWith(
+      expect.objectContaining({ definitionId: "agent_refund", suiteId: "suite_refund" }),
+    );
+    expect(historyRows(root)).toHaveLength(5);
+  });
+
+  it("重复组里有一次已取消时，仍逐次列出，不只显示取到的那一次", async () => {
+    const samples = [
+      { batchId: "batch_mix_1", passedCases: 7, totalCases: 10, status: "completed" as const },
+      { batchId: "batch_mix_2", passedCases: 2, totalCases: 10, status: "cancelled" as const },
+      { batchId: "batch_mix_3", passedCases: 9, totalCases: 10, status: "completed" as const },
+    ];
+    const representative = run("batch_mix_1", "2026-11-29T10:00:00.000Z", 2, {
+      totalCases: 10,
+      passedCases: 7,
+      failedCases: 3,
+      sampleGroupId: "grp_mix",
+      samples,
+    });
+    const api = createRedesignApiFixture({
+      listAgentBatches: vi.fn(async () => ({ items: [representative] })),
+    });
+
+    const root = await open(api, "/agent-definitions/agent_refund?tab=verify");
+    expect(compareRows(root)[0]?.textContent).toContain("各次通过 7 · 已取消 · 9（共 10 题）");
+    expect(compareRows(root)[0]?.querySelector(".ev-delta-btn")?.textContent).toContain("看各次");
+  });
+
+  it("代表批次已完成但同组仍在运行时，操作列不给再测一次", async () => {
+    const representative = run("batch_busy_1", "2026-11-29T10:00:00.000Z", 2, {
+      canCancel: false,
+      sampleGroupId: "grp_busy",
+      samples: [
+        { batchId: "batch_busy_1", passedCases: 3, totalCases: 4, status: "completed" },
+        { batchId: "batch_busy_2", passedCases: 0, totalCases: 4, status: "running" },
+      ],
+    });
+    const api = createRedesignApiFixture({
+      listAgentBatches: vi.fn(async () => ({ items: [representative] })),
+    });
+
+    const root = await open(api, "/agent-definitions/agent_refund?tab=verify");
+    expect(compareRows(root)[0]?.textContent).toContain("评测中");
+    expect(compareRows(root)[0]?.querySelector(".ev-col-action button")).toBeNull();
   });
 });
 
 describe("评测集的评测记录与旧网址", () => {
-  it("评测记录列出跑过的 Agent，点进去按这套题筛好，返回回到记录", async () => {
+  it("评测记录平时不露勾选框，点整行进入 Agent 评测，点「对比两个 Agent」才显示勾选框", async () => {
+    const otherRun = run("batch_other", "2026-11-29T09:00:00.000Z", 1, {
+      target: {
+        definitionId: "agent_other",
+        revisionId: "rev_other",
+        revisionStatus: "published" as const,
+      },
+    });
     const api = historyApi({
       listSuiteAgents: vi.fn(async () => ({
         items: [
@@ -616,13 +889,35 @@ describe("评测集的评测记录与旧网址", () => {
             batchCount: 2,
             latestCompletedBatch: older,
           },
+          {
+            definitionId: "agent_other",
+            displayName: "物流助手",
+            batchCount: 1,
+            latestCompletedBatch: otherRun,
+          },
         ],
       })),
     });
     const root = await open(api, "/evaluations/suite_refund/records");
 
-    act(() => root.querySelector<HTMLButtonElement>(".ev-table tbody th button")?.click());
+    expect(root.querySelectorAll('.ev-table input[type="checkbox"]')).toHaveLength(0);
+    expect(button(root, "对比两个 Agent")).not.toBeNull();
+
+    // 点「对比两个 Agent」后出现勾选框，勾两个可开始对比。
+    await click(button(root, "对比两个 Agent"));
+    const boxes = [...root.querySelectorAll<HTMLInputElement>('.ev-table input[type="checkbox"]')];
+    expect(boxes).toHaveLength(2);
+    expect(button(root, "开始对比").disabled).toBe(true);
+    for (const box of boxes) {
+      act(() => box.click());
+    }
     await settle();
+    expect(button(root, "开始对比").disabled).toBe(false);
+    await click(button(root, "取消"));
+    expect(root.querySelectorAll('.ev-table input[type="checkbox"]')).toHaveLength(0);
+
+    // 点整行进该 Agent 的评测页签并按这套题筛好，返回回到记录。
+    await click(root.querySelector(".ev-table tbody tr td:last-child"));
     expect(api.listAgentBatches).toHaveBeenLastCalledWith(
       expect.objectContaining({ definitionId: "agent_refund", suiteId: "suite_refund" }),
     );
@@ -632,6 +927,197 @@ describe("评测集的评测记录与旧网址", () => {
     act(() => back?.click());
     await settle();
     expect(root.textContent).toContain("跑过");
+  });
+
+  it("/evaluations 面包屑显示「评测集」", async () => {
+    const api = historyApi();
+    const root = await open(api, "/evaluations");
+    expect(root.querySelector(".workspace-breadcrumb-fallback")?.textContent).toBe("评测集");
+  });
+
+  it("发起评测显示供应商名称、底部灰字提示，且选完 Agent 直接选中草稿或线上版", async () => {
+    const api = createRedesignApiFixture({
+      getSuite: vi.fn(async () => ({
+        ...evaluationRedesignFixtures.suiteVisible.data,
+        reviewer: {
+          model: {
+            mode: "pinned" as const,
+            providerKey: "custom-0aa1014a-add",
+            providerRevision: 2,
+            modelId: "hy4-flash",
+          },
+          rubric: "准确回答",
+        },
+      })),
+    });
+    const root = await open(api, "/evaluations/suite_refund/launch", createAgentFixture(), {
+      listModelProviders: vi.fn(async () => [
+        {
+          id: "mp_1",
+          revision: 2,
+          versionToken: 2,
+          status: "active" as const,
+          probeStatus: "healthy" as const,
+          createdBy: "admin",
+          createdAt: "2026-12-01T00:00:00.000Z",
+          updatedAt: "2026-12-01T00:00:00.000Z",
+          configuration: {
+            providerKey: "custom-0aa1014a-add",
+            displayName: "腾讯混元",
+            protocol: "openai-completions" as const,
+            baseUrl: "https://api.example.com/v1",
+            credentialConfigured: true,
+            defaultModelId: "hy4-flash",
+            models: [
+              {
+                id: "hy4-flash",
+                name: "HY4 Flash",
+                enabled: true,
+                reasoning: false,
+                input: ["text" as const],
+                contextWindow: 128000,
+                maxTokens: 4096,
+              },
+            ],
+          },
+        },
+      ]),
+    });
+
+    expect(root.textContent).toContain("腾讯混元");
+    expect(root.textContent).toContain("hy4-flash");
+    expect(root.textContent).not.toContain("custom-0aa1014a-add");
+    expect(root.querySelector(".ev-launch-footnote")?.textContent).toContain(
+      "评测会真的调用模型和工具",
+    );
+    expect(root.querySelector(".ev-launch-summary .ant-alert-warning")).toBeNull();
+
+    // 独立发起页选完 Agent 后自动选中草稿（无需再选版本、再点加入目标）。
+    const agentSelect = root.querySelector<HTMLElement>('[aria-label="目标 Agent"]');
+    if (!agentSelect) throw new Error("未找到目标 Agent 下拉框");
+    act(() => {
+      agentSelect.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    });
+    await settle();
+    const option = [...document.body.querySelectorAll<HTMLElement>(".ant-select-item-option")].find(
+      (item) => item.textContent?.includes("退款助手"),
+    );
+    await click(option);
+    expect(root.querySelector(".eval-target-card")?.textContent).toContain("退款助手");
+    expect(root.querySelector(".eval-target-card")?.textContent).toContain("草稿");
+    expect(api.previewBatch).toHaveBeenCalledWith(
+      "suite_refund",
+      expect.objectContaining({
+        targets: [{ definitionId: "agent_refund", revisionId: "rev_draft" }],
+      }),
+    );
+    expect(button(root, "+ 再加一个对比版本")).not.toBeNull();
+
+    // 没有草稿时，选完 Agent 自动选中线上版本。
+    const baseAgent = createAgentFixture();
+    const allRevs = await baseAgent.listAgentRevisions("agent_refund");
+    const onlineOnlyAgent = {
+      ...baseAgent,
+      listAgentRevisions: vi.fn(async () => ({
+        ...allRevs,
+        items: allRevs.items.filter((item) => item.status === "published"),
+      })),
+    };
+    const onlineApi = createRedesignApiFixture();
+    const onlineRoot = await open(onlineApi, "/evaluations/suite_refund/launch", onlineOnlyAgent);
+    const onlineSelect = onlineRoot.querySelector<HTMLElement>('[aria-label="目标 Agent"]');
+    if (!onlineSelect) throw new Error("未找到目标 Agent 下拉框");
+    act(() => {
+      onlineSelect.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    });
+    await settle();
+    const onlineOption = [
+      ...document.body.querySelectorAll<HTMLElement>(".ant-select-item-option"),
+    ].find((item) => item.textContent?.includes("退款助手"));
+    await click(onlineOption);
+    expect(onlineRoot.querySelector(".eval-target-card")?.textContent).toContain("第 1 版");
+    expect(onlineRoot.querySelector(".eval-target-card")?.textContent).toContain("已发布");
+    expect(onlineApi.previewBatch).toHaveBeenCalledWith(
+      "suite_refund",
+      expect.objectContaining({
+        targets: [{ definitionId: "agent_refund", revisionId: "rev_published" }],
+      }),
+    );
+  });
+
+  it("移除最后一个目标时，未确认的对比 Agent 不留在首次选择框里", async () => {
+    const root = await open(createRedesignApiFixture(), "/evaluations/suite_refund/launch");
+    const pickAgent = async () => {
+      const select = root.querySelector<HTMLElement>('[aria-label="目标 Agent"]');
+      if (!select) throw new Error("未找到目标 Agent 下拉框");
+      act(() => {
+        select.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+      });
+      await settle();
+      await click(
+        [...document.body.querySelectorAll<HTMLElement>(".ant-select-item-option")]
+          .reverse()
+          .find((item) => item.textContent?.includes("退款助手")),
+      );
+    };
+
+    await pickAgent();
+    await click(button(root, "+ 再加一个对比版本"));
+    await pickAgent();
+    await click(button(root, "移除"));
+
+    expect(root.querySelector(".eval-target-card")).toBeNull();
+    expect(root.querySelector(".ev-launch-step .ant-select")?.textContent).not.toContain(
+      "退款助手",
+    );
+  });
+
+  it("供应商目录读不到时评审模型只显示模型 ID，不显示内部供应商编号", async () => {
+    const api = createRedesignApiFixture({
+      getSuite: vi.fn(async () => ({
+        ...evaluationRedesignFixtures.suiteVisible.data,
+        reviewer: {
+          model: {
+            mode: "pinned" as const,
+            providerKey: "custom-0aa1014a-add",
+            providerRevision: 2,
+            modelId: "hy4-flash",
+          },
+          rubric: "准确回答",
+        },
+      })),
+    });
+    const root = await open(api, "/evaluations/suite_refund/launch", createAgentFixture(), {
+      listModelProviders: vi.fn(async () => {
+        throw new Error("目录不可用");
+      }),
+    });
+
+    expect(root.textContent).toContain("hy4-flash");
+    expect(root.textContent).not.toContain("custom-0aa1014a-add");
+  });
+
+  it("只有一个 Agent 有完成结果时不能进入对比", async () => {
+    const api = historyApi({
+      listSuiteAgents: vi.fn(async () => ({
+        items: [
+          {
+            definitionId: "agent_refund",
+            displayName: "退款助手",
+            batchCount: 2,
+            latestCompletedBatch: older,
+          },
+          {
+            definitionId: "agent_other",
+            displayName: "物流助手",
+            batchCount: 1,
+            latestCompletedBatch: null,
+          },
+        ],
+      })),
+    });
+    const root = await open(api, "/evaluations/suite_refund/records");
+    expect(button(root, "对比两个 Agent").disabled).toBe(true);
   });
 
   it.each([
@@ -718,7 +1204,7 @@ describe("返回原处与落点", () => {
   });
 
   it.each([
-    ["别的 Agent 也在内时落到评测集记录", ["agent_refund", "agent_other"], ".ev-toolbar"],
+    ["别的 Agent 也在内时落到评测集记录", ["agent_refund", "agent_other"], ".ev-records-head"],
     ["只跑了别的一个 Agent 时落到它的记录", ["agent_other"], ".ev-history-row"],
   ])("从 Agent 发起：%s", async (_name, definitionIds, landing) => {
     const batch = evaluationRedesignFixtures.batch.data;

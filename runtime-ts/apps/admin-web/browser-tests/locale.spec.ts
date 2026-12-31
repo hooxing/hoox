@@ -739,11 +739,11 @@ const mainPages = [
   ["agent-definitions/agent_locale?tab=tools", "Agents"],
   ["agent-definitions/agent_locale?tab=versions", "Agents"],
   ["agent-definitions/agent_locale?tab=evaluations", "Agents"],
-  ["evaluations", "Evaluations"],
-  ["evaluations/launch", "Evaluations"],
-  ["evaluations/suite_locale", "Evaluations"],
-  ["evaluations/suite_locale/cases", "Evaluations"],
-  ["evaluations/suite_locale/launch", "Evaluations"],
+  ["evaluations", "Evaluation suites"],
+  ["evaluations/launch", "Evaluation suites"],
+  ["evaluations/suite_locale", "Evaluation suites"],
+  ["evaluations/suite_locale/cases", "Evaluation suites"],
+  ["evaluations/suite_locale/launch", "Evaluation suites"],
   ["playground", "Playground"],
   ["agent-definitions/agent_locale?tab=runs", "Agents"],
   ["agent-definitions/agent_locale?tab=runs&trace=run_locale&traceSpace=tenant_locale", "Agents"],
@@ -1379,7 +1379,7 @@ for (const locale of ["zh-CN", "en"] as const) {
         .getByRole("cell")
         .filter({ hasText: zh ? "通过 → 无法判定" : "Passed → inconclusive" });
       await expect(lost).toBeVisible();
-      await expect(lost).not.toContainText(zh ? "变差" : "Worse");
+      await expect(lost).not.toContainText(zh ? "转为未通过" : "Now failing");
       await expect(page.locator(".platform-content")).not.toContainText(
         /eval_(?:batch|case|samples)_|agent_locale|revision_locale/,
       );

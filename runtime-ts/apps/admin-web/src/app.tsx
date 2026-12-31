@@ -1240,7 +1240,7 @@ const pageTitles = (t: AdminTranslate = zh): Readonly<Record<string, string>> =>
   "/web-tools": t("webTools"),
   "/integrations": t("apiAccessTitle"),
   "/playground": "Playground",
-  "/evaluations": t("evaluations"),
+  "/evaluations": t("evaluationSuites"),
   "/agent-definitions": t("agents"),
   "/runs": t("runsTab"),
   "/run-screening": t("screeningSettingsTitle"),
@@ -1465,9 +1465,11 @@ function EvaluationSuiteDetailRoute({
 function EvaluationLaunchRoute({
   api,
   agents,
+  controlApi,
 }: {
   readonly api: EvaluationRedesignApiContract;
   readonly agents: AgentDefinitionApiContract;
+  readonly controlApi: AdminControlApiContract;
 }) {
   const navigate = useNavigate();
   const { suiteId } = useParams();
@@ -1479,6 +1481,7 @@ function EvaluationLaunchRoute({
     <EvaluationLaunchPage
       api={api}
       agents={agents}
+      modelProviderApi={controlApi}
       {...(suiteId === undefined ? {} : { initialSuiteId: suiteId })}
       {...(definitionId === undefined
         ? {}
@@ -1835,6 +1838,7 @@ function AgentDefinitionsRoute({
               : undefined,
           onOpenAgent: (id: string, view: EvaluationView) =>
             navigate(agentEvaluationPath(id, view)),
+          modelProviderApi: controlApi,
         };
   return (
     <AgentDefinitionsPage
@@ -2604,7 +2608,11 @@ function AdminPlatform({
                     <Route
                       path="/evaluations/launch"
                       element={
-                        <EvaluationLaunchRoute api={evaluationRedesignApi} agents={agentApi} />
+                        <EvaluationLaunchRoute
+                          api={evaluationRedesignApi}
+                          agents={agentApi}
+                          controlApi={activeControlApi}
+                        />
                       }
                     />
                     <Route
@@ -2640,7 +2648,11 @@ function AdminPlatform({
                     <Route
                       path="/evaluations/:suiteId/launch"
                       element={
-                        <EvaluationLaunchRoute api={evaluationRedesignApi} agents={agentApi} />
+                        <EvaluationLaunchRoute
+                          api={evaluationRedesignApi}
+                          agents={agentApi}
+                          controlApi={activeControlApi}
+                        />
                       }
                     />
                     <Route

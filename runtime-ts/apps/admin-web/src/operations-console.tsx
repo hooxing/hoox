@@ -482,6 +482,19 @@ interface AgentMetricGroup {
   readonly rows: readonly MetricRow[];
 }
 
+/** 行里只有比率，反推成功率的分母（已结束的运行数），汇总时才能按原口径相除。 */
+function resolvedRunCount(row: MetricRow): number {
+  if (row.successRate === null) return 0;
+  for (const [count, rate] of [
+    [row.succeededCount, row.successRate],
+    [row.failedCount, row.failureRate],
+    [row.resultUnknownCount, row.resultUnknownRate],
+  ] as const)
+    if (count > 0 && rate) return Math.round(count / rate);
+  // 只剩取消的运行：分母无从反推，按本行运行数计。
+  return row.runCount;
+}
+
 function summarizeAgentGroups(
   items: readonly MetricRow[],
   t: AdminTranslate,
@@ -496,8 +509,8 @@ function summarizeAgentGroups(
   const groups: AgentMetricGroup[] = [];
   for (const [key, rows] of byAgent) {
     let runCount = 0;
-    let successWeighted = 0;
-    let successWeight = 0;
+    let succeeded = 0;
+    let resolved = 0;
     let latencyWeighted = 0;
     let latencyWeight = 0;
     let totalCost = 0;
@@ -506,21 +519,19 @@ function summarizeAgentGroups(
     const versions = new Set<string>();
     for (const row of rows) {
       runCount += row.runCount;
+      succeeded += row.succeededCount;
+      resolved += resolvedRunCount(row);
       const weight = Math.max(row.runCount, 1);
-      if (row.successRate !== null) {
-        successWeighted += row.successRate * weight;
-        successWeight += weight;
-      }
       if (row.latencyP50Ms !== null) {
         latencyWeighted += row.latencyP50Ms * weight;
         latencyWeight += weight;
       }
-      if (row.cost === null) {
+      // 没有模型调用的时段不带币种、成本为 0，不参与币种比较。
+      if (row.cost === null || (currency && row.currency && row.currency !== currency))
         costComplete = false;
-      } else if (costComplete) {
-        if (currency === null) currency = row.currency ?? "";
-        else if ((row.currency ?? "") !== currency) costComplete = false;
-        if (costComplete) totalCost += row.cost;
+      else {
+        currency ??= row.currency;
+        totalCost += row.cost;
       }
       versions.add(row.agentRevisionId || metricLabel(row, "agentRevisionId", t));
     }
@@ -530,9 +541,9 @@ function summarizeAgentGroups(
       key,
       agentName: metricLabel(first, "agentDefinitionId", t),
       runCount,
-      successRate: successWeight > 0 ? successWeighted / successWeight : null,
+      successRate: resolved > 0 ? succeeded / resolved : null,
       latencyP50Ms: latencyWeight > 0 ? latencyWeighted / latencyWeight : null,
-      cost: costComplete && rows.length > 0 ? totalCost : null,
+      cost: costComplete ? totalCost : null,
       currency,
       versionCount: versions.size,
       rows,

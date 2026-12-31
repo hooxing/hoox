@@ -25,8 +25,8 @@ const accessToken: AdminAccessTokenDto = {
   revokedAt: null,
 };
 
-describe("后台访问令牌", () => {
-  it("识别访问令牌页顶栏，并给评测集菜单项提供可访问名称", async () => {
+describe("后台凭据", () => {
+  it("识别后台凭据页顶栏，并给评测集菜单项提供可访问名称", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async () => Response.json({ data: { items: [], nextCursor: null } })),
@@ -71,7 +71,7 @@ describe("后台访问令牌", () => {
     await settle();
     expect(root.textContent).toContain("连续 30 天未用自动过期，使用即续期");
     const headers = [...root.querySelectorAll("thead th")].map((th) => th.textContent?.trim());
-    expect(headers).toEqual(["名称", "作用域", "最后使用", "过期时间", "操作"]);
+    expect(headers).toEqual(["名称", "权限范围", "最近使用", "有效期至", "操作"]);
     expect(root.textContent).not.toContain(accessToken.id);
     expect(root.textContent).not.toContain(accessToken.createdBy);
     enter(field<HTMLInputElement>(root, "名称"), "CI 配置同步");
@@ -239,7 +239,7 @@ describe("后台访问令牌", () => {
       button(root, "上一页").click();
       await settle();
     });
-    const statusFilter = root.querySelector('[aria-label="令牌状态筛选"]');
+    const statusFilter = root.querySelector('[aria-label="凭据状态筛选"]');
     expect(statusFilter).not.toBeNull();
     act(() => statusFilter?.dispatchEvent(new MouseEvent("mousedown", { bubbles: true })));
     await settle();

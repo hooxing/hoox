@@ -269,7 +269,7 @@ export function AdminAccessTokensPage({ api }: { readonly api: AdminAccessTokenA
           </Typography.Paragraph>
         </Modal>
       )}
-      <Card title={t("tokensList")}>
+      <Card>
         <Space orientation="vertical" style={{ display: "flex", minWidth: 0 }}>
           <Select<AdminAccessTokenStatus>
             aria-label={t("tokenStatusFilter")}
@@ -297,7 +297,7 @@ export function AdminAccessTokensPage({ api }: { readonly api: AdminAccessTokenA
                 onCell: () => ({ style: { overflowWrap: "anywhere" } }),
               },
               {
-                title: t("scope"),
+                title: t("permissionScope"),
                 render: (_, token) => {
                   const shortItems = [
                     token.scopes.includes("agent-config:write")
@@ -327,12 +327,12 @@ export function AdminAccessTokensPage({ api }: { readonly api: AdminAccessTokenA
                 },
               },
               {
-                title: t("lastUse"),
+                title: t("lastUsedRecently"),
                 width: 175,
                 render: (_, token) => <PlatformDate value={token.lastUsedAt} showTime />,
               },
               {
-                title: t("expirationTime"),
+                title: t("validUntil"),
                 width: 185,
                 render: (_, token) =>
                   token.revokedAt !== null ? (

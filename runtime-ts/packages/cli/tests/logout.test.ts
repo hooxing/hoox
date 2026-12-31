@@ -128,7 +128,7 @@ describe("hoox logout", () => {
     const result = await f.run();
     expect(result.code).toBe(4);
     expect(result.text).toContain("REVOKE_UNCONFIRMED");
-    expect(result.text).toContain("后台访问令牌");
+    expect(result.text).toContain("后台凭据");
     // 网络或入口问题不引导用户提交平台缺陷。
     expect(result.text).not.toContain("guide issues");
     expect([...f.store.keys()]).toEqual([otherOrigin]);
@@ -189,7 +189,7 @@ describe("hoox logout", () => {
   it("英文提示与帮助可用", async () => {
     const f = fixture({ env: { HOOX_LANG: "en" } });
     f.respondWith(() => new Response("", { status: 404 }));
-    expect((await f.run()).text).toContain("Admin access tokens");
+    expect((await f.run()).text).toContain("Admin credentials");
     const help = await f.run("--help");
     expect(help.code).toBe(0);
     expect(help.text).toContain("hoox logout");

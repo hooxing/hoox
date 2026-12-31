@@ -147,6 +147,54 @@ describe("Agent 运营指标明细", () => {
     container.remove();
   });
 
+  it("汇总成功率按已结束运行合计，没有模型调用的时段不影响成本", async () => {
+    const row = {
+      windowStart: "2026-12-17T02:00:00.000Z",
+      agentName: "默认助手",
+      revisionLabel: "第 1 版",
+      agentDefinitionId: "agent_a",
+      agentRevisionId: "rev_a",
+      tenantId: "tenant_a",
+      origin: "normal",
+      failedCount: 0,
+      resultUnknownCount: 0,
+      failureRate: 0,
+      resultUnknownRate: 0,
+      latencyP50Ms: null,
+    };
+    // 第一行 100 次里只结束了 2 次：按运行数加权会得出约 99%，实际是 3 / 4。
+    const rows = [
+      { ...row, runCount: 100, succeededCount: 2, successRate: 1, currency: null, cost: 0 },
+      {
+        ...row,
+        windowStart: "2026-12-17T03:00:00.000Z",
+        runCount: 2,
+        succeededCount: 1,
+        failedCount: 1,
+        successRate: 0.5,
+        failureRate: 0.5,
+        currency: "USD",
+        cost: 1.5,
+      },
+    ] as unknown as AgentMetricsRowDto[];
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    act(() =>
+      root.render(
+        <AgentMetricsDashboard api={{ agentMetrics: vi.fn(async () => rows) } as never} />,
+      ),
+    );
+    await settle();
+    const cells = [...container.querySelectorAll(".metric-group-row td")].map(
+      (cell) => cell.textContent,
+    );
+    expect(cells.slice(1, 3)).toEqual(["102", "75%"]);
+    expect(cells[4]).toBe("USD 1.500000");
+    act(() => root.unmount());
+    container.remove();
+  });
+
   it("按 Agent 汇总支持搜索与翻页，并只保留一处模型单价设置入口", async () => {
     const rows = Array.from({ length: 6 }, (_, index) => ({
       windowStart: "2026-12-17T02:00:00.000Z",

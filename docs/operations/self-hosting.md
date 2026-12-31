@@ -23,8 +23,8 @@ deploy/selfhost/hoox.sh setup-token
 从 v0.1.8 起，版本镜像发布在 `ghcr.io/hooxing/hoox`（amd64、arm64），可以跳过本机构建。以 [Releases](https://github.com/hooxing/hoox/releases) 中列出的版本为准，需要的版本还没列出时按上面的方式从源码构建。代码检出与镜像相同的版本标签，让 Compose 文件与镜像一致。
 
 ```sh
-git clone --branch v0.1.10 https://github.com/hooxing/hoox.git && cd hoox
-printf 'HOOX_IMAGE=ghcr.io/hooxing/hoox:v0.1.10\nHOOX_PULL_POLICY=missing\n' >> deploy/selfhost/.env
+git clone --branch v0.1.11 https://github.com/hooxing/hoox.git && cd hoox
+printf 'HOOX_IMAGE=ghcr.io/hooxing/hoox:v0.1.11\nHOOX_PULL_POLICY=missing\n' >> deploy/selfhost/.env
 docker compose -f deploy/selfhost/docker-compose.yml up -d --no-build --wait
 deploy/selfhost/hoox.sh setup-token
 ```

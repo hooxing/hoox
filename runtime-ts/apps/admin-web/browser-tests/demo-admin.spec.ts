@@ -179,7 +179,7 @@ test("写操作只给出说明，筛选可用，未开放页面不进导航", as
   await page.getByRole("button", { name: "保存品牌设置" }).click();
   await expect(page.locator("#sample-notice")).toHaveText("这是示例后台，改动不会保存。");
 
-  await page.goto(`${base}/user-app?lang=zh-CN`);
+  await page.goto(`${base}/${agent}?tab=delivery&lang=zh-CN`);
   await page.getByRole("link", { name: "打开用户端" }).first().click();
   await expect(page.locator("#sample-notice")).toHaveText("示例后台不包含这个页面。");
 
@@ -335,8 +335,7 @@ const writes: readonly Write[] = [
     path: "agent-definitions",
     prepare: async (page, say) => {
       await page
-        .locator(".agent-card:not(.is-bound)")
-        .first()
+        .locator(".agent-card", { hasText: say("车辆调度助理", "Fleet dispatch assistant") })
         .locator(".agent-card-menu button")
         .click();
       await page

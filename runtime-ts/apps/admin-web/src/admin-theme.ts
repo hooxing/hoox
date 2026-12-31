@@ -42,7 +42,7 @@ export function buildAntdThemeConfig(
   const palette = primaryColor
     ? { ...ADMIN_PALETTES[mode], ...adminBrandColors(primaryColor) }
     : ADMIN_PALETTES[mode];
-  const successColor = mode === "dark" ? palette.colorAccent : palette.colorOnAccent;
+  const successColor = palette.colorGreenInk;
   return {
     algorithm: mode === "dark" ? antdTheme.darkAlgorithm : antdTheme.defaultAlgorithm,
     token: {
@@ -50,13 +50,13 @@ export function buildAntdThemeConfig(
       colorPrimaryHover: palette.colorPrimaryHover,
       colorPrimaryActive: palette.colorPrimaryHover,
       colorTextLightSolid: palette.colorOnPrimary,
-      colorLink: palette.colorPrimary,
+      colorLink: mode === "dark" ? palette.colorGreenInk : palette.colorPrimary,
       // 状态色沿用后台语义色板，显式指定底色与描边以避免从深墨绿推算出低对比背景。
       colorInfo: palette.inkSecondary,
       colorInfoBg: palette.surfaceSubtle,
       colorInfoBorder: palette.borderHairline,
       colorSuccess: successColor,
-      colorSuccessBg: palette.colorAccentSoft,
+      colorSuccessBg: palette.colorGreenSoft,
       colorSuccessBorder: palette.borderControl,
       colorWarning: palette.colorAlertText,
       colorWarningBg: palette.colorAlertSoft,
@@ -153,18 +153,15 @@ export function buildAntdThemeConfig(
         activeBorderColor: palette.inkPrimary,
         hoverBorderColor: palette.inkSecondary,
       },
-      Checkbox:
-        mode === "dark"
-          ? {
-              colorPrimary: palette.colorBrandPine,
-              colorPrimaryHover: palette.colorBrandPine,
-              colorWhite: palette.colorAccent,
-            }
-          : {},
+      Checkbox: {
+        colorPrimary: palette.colorPrimary,
+        colorPrimaryHover: palette.colorPrimaryHover,
+        colorWhite: palette.colorOnPrimary,
+      },
       Switch: {
-        handleBg: palette.surfaceCard,
-        colorPrimary: palette.colorBrandPine,
-        colorPrimaryHover: palette.colorBrandPine,
+        handleBg: palette.colorOnPrimary,
+        colorPrimary: palette.colorPrimary,
+        colorPrimaryHover: palette.colorPrimaryHover,
       },
       Tag: {
         borderRadiusSM: 9999,

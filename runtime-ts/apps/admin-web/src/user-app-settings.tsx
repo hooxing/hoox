@@ -1,9 +1,6 @@
-import { adminNotice, errorNotice, useAdminNotice } from "./i18n/notice.js";
-import { type AdminTranslate, zh, useAdminCopy } from "./i18n/copy.js";
 import {
   CheckOutlined,
   CopyOutlined,
-  ExportOutlined,
   LockOutlined,
   SafetyCertificateOutlined,
 } from "@ant-design/icons";
@@ -12,17 +9,20 @@ import type {
   IdentityAdminConfigurationDto,
   UpdateIdentityAdminConfigurationRequest,
 } from "@hoox/protocol";
-import { PageAction, PageActionTarget, PlatformDate } from "./platform-page.js";
-import { Alert, Button, Card, Input, Spin, Tag } from "antd";
+import { Alert, Button, Input, Spin } from "antd";
 import { type FormEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { AgentCard, AgentStatusTag } from "./agent-ui.js";
+import { AdminApiError } from "./api.js";
 import { BrandingSettings } from "./branding-settings.js";
 import {
   AdminControlApi,
   type AdminControlApiContract,
   type AgentDefinitionApiContract,
 } from "./control-api.js";
-
+import { type AdminTranslate, useAdminCopy, zh } from "./i18n/copy.js";
+import { adminNotice, errorNotice, useAdminNotice } from "./i18n/notice.js";
 import { IdentityConfigurationPanel } from "./identity-configuration-panel.js";
+import { PageAction, PageActionTarget } from "./platform-page.js";
 import {
   buildIdentityUpdateWithCustomOidc,
   type CustomOidcProtocol,
@@ -40,10 +40,13 @@ import {
   type UserAppBoundAgentSummary,
   type UserAppFeatureSettingsDto,
   type UserAppSettingsDto,
-  userAppHref,
 } from "./user-app-api.js";
 import { UserAppFeaturesPanel } from "./user-app-features-panel.js";
-import { DisableUserAppModal, RebindUserAppModal } from "./user-app-modals.js";
+import {
+  DisableUserAppModal,
+  RebindUserAppModal,
+  SelectBoundAgentModal,
+} from "./user-app-modals.js";
 
 const settingsTabs = (t: AdminTranslate = zh) =>
   [
@@ -195,39 +198,41 @@ function CustomOidcSettingsPanel({
 
   return (
     <form id={formId} className="user-app-oidc-form" onSubmit={handleSubmit}>
-      <Card
-        title={
-          <span className="user-app-card-title-row">
-            <span>{t("customOidcSource")}</span>
-            <Tag>{existing?.enabled ? t("enabled") : t("notEnabled")}</Tag>
-          </span>
-        }
-        extra={
-          <PageAction>
-            <Button form={formId} type="primary" htmlType="submit" loading={busy}>
-              {t("saveDeveloperLogin")}
-            </Button>
-          </PageAction>
-        }
-      >
-        <div className="user-app-stack">
-          <div className={`user-app-switch-row${enabled ? " is-enabled" : ""}`}>
-            <div className="user-app-switch-copy">
-              <strong>{t("enableCustomOidc")}</strong>
-              <p>{t("customOidcHint")}</p>
-            </div>
-            <button
-              type="button"
-              className={`identity-toggle${enabled ? " checked" : ""}`}
-              role="switch"
-              aria-checked={enabled}
-              aria-label={enabled ? t("turnOffCustomOidc") : t("turnOnCustomOidc")}
-              onClick={() => setEnabled((current) => !current)}
-            >
-              <span aria-hidden="true" />
-            </button>
+      <PageAction>
+        <Button form={formId} type="primary" htmlType="submit" loading={busy}>
+          {t("saveDeveloperLogin")}
+        </Button>
+      </PageAction>
+      <section className="admin-card user-app-card">
+        <div className="user-app-card-head">
+          <div className="user-app-card-head-title">
+            <h2>{t("customOidcSource")}</h2>
+            {existing?.enabled ? (
+              <AgentStatusTag tone="green" dot>
+                {t("enabled")}
+              </AgentStatusTag>
+            ) : (
+              <AgentStatusTag>{t("notEnabled")}</AgentStatusTag>
+            )}
           </div>
-
+        </div>
+        <div className="user-app-setting-row">
+          <div className="user-app-setting-copy">
+            <strong>{t("enableCustomOidc")}</strong>
+            <p>{t("customOidcHint")}</p>
+          </div>
+          <button
+            type="button"
+            className={`identity-toggle${enabled ? " checked" : ""}`}
+            role="switch"
+            aria-checked={enabled}
+            aria-label={enabled ? t("turnOffCustomOidc") : t("turnOnCustomOidc")}
+            onClick={() => setEnabled((current) => !current)}
+          >
+            <span aria-hidden="true" />
+          </button>
+        </div>
+        <div className="user-app-card-body user-app-stack">
           {!enabled && (
             <button
               type="button"
@@ -396,8 +401,8 @@ function CustomOidcSettingsPanel({
                 </div>
               </label>
 
-              <div className={`user-app-switch-row${disableBuiltinLogin ? " is-enabled" : ""}`}>
-                <div className="user-app-switch-copy">
+              <div className="user-app-setting-row is-inline">
+                <div className="user-app-setting-copy">
                   <strong>{t("developerLoginOnlyRecommended")}</strong>
                   <p>
                     {t("developerLoginOnlyDesc", " ")}
@@ -424,7 +429,7 @@ function CustomOidcSettingsPanel({
           )}
           {validationError && <Alert type="error" showIcon title={validationError} />}
         </div>
-      </Card>
+      </section>
     </form>
   );
 }
@@ -439,7 +444,6 @@ export function UserAppSettingsPage({
   onTabChange,
   onUserAppChanged,
   onOpenAgent,
-  onOpenAgents,
 }: {
   readonly controlApi?: AdminControlApiContract;
   readonly agentApi?: AgentDefinitionApiContract;
@@ -450,7 +454,6 @@ export function UserAppSettingsPage({
   readonly onTabChange?: (tab: UserAppSettingsTab) => void;
   readonly onUserAppChanged?: (next: UserAppSettingsDto) => void;
   readonly onOpenAgent?: (definitionId: string) => void;
-  readonly onOpenAgents?: () => void;
 }) {
   const { t } = useAdminCopy();
   const [actionTarget, setActionTarget] = useState<HTMLDivElement | null>(null);
@@ -459,6 +462,8 @@ export function UserAppSettingsPage({
   const [featureSettings, setFeatureSettings] = useState<UserAppFeatureSettingsDto>();
   const [highlightMailSettings, setHighlightMailSettings] = useState(false);
   const [agentsData, setAgentsData] = useState<AdminAgentDefinitionList>();
+  const [agentsLoading, setAgentsLoading] = useState(true);
+  const [agentsError, setAgentsError] = useAdminNotice();
   const [identity, setIdentity] = useState<IdentityAdminConfigurationDto>();
   const [authMode, setAuthMode] = useState<"builtin" | "external">("builtin");
   const [loading, setLoading] = useState(true);
@@ -468,7 +473,7 @@ export function UserAppSettingsPage({
   const [notice, setNotice] = useAdminNotice();
   const [actionError, setActionError] = useAdminNotice();
   const [disableModalOpen, setDisableModalOpen] = useState(false);
-  const [rebindTargetId, setRebindTargetId] = useState<string>();
+  const [rebindPickerOpen, setRebindPickerOpen] = useState(false);
   const [copiedUrl, setCopiedUrl] = useState(false);
   const pendingUserAppRequestRef = useRef<{
     readonly expectedGeneration: number;
@@ -488,11 +493,29 @@ export function UserAppSettingsPage({
     }
   }, [userAppSettings]);
 
+  const loadAgents = useCallback(async () => {
+    if (typeof agentApi.listAgentDefinitions !== "function") {
+      setAgentsLoading(false);
+      return;
+    }
+    setAgentsLoading(true);
+    setAgentsError(undefined);
+    try {
+      const nextAgents = await agentApi.listAgentDefinitions();
+      setAgentsData(nextAgents);
+    } catch (reason) {
+      setAgentsError(errorNotice(reason, adminNotice("adminServiceUnavailable")));
+    } finally {
+      setAgentsLoading(false);
+    }
+  }, [agentApi, setAgentsError]);
+
   const loadAll = useCallback(async () => {
     setLoading(true);
     setLoadError(undefined);
+    void loadAgents();
     try {
-      const [nextSettings, nextFeatures, nextAgents, nextIdentity] = await Promise.all([
+      const [nextSettings, nextFeatures, nextIdentity] = await Promise.all([
         typeof controlApi.getUserAppSettings === "function"
           ? controlApi.getUserAppSettings()
           : Promise.resolve(userAppSettings ?? createDegradedUserAppSettings()),
@@ -501,16 +524,12 @@ export function UserAppSettingsPage({
               .getUserAppFeatureSettings()
               .catch(() => createDegradedUserAppFeatureSettings())
           : Promise.resolve(createDegradedUserAppFeatureSettings()),
-        typeof agentApi.listAgentDefinitions === "function"
-          ? agentApi.listAgentDefinitions().catch(() => undefined)
-          : Promise.resolve(undefined),
         typeof controlApi.getIdentityConfiguration === "function"
           ? controlApi.getIdentityConfiguration().catch(() => undefined)
           : Promise.resolve(undefined),
       ]);
       setSettings(nextSettings);
       setFeatureSettings(nextFeatures);
-      if (nextAgents !== undefined) setAgentsData(nextAgents);
       if (nextIdentity !== undefined) {
         setIdentity(nextIdentity);
         const customOidc = readCustomOidcConfiguration(nextIdentity);
@@ -523,21 +542,18 @@ export function UserAppSettingsPage({
     } finally {
       setLoading(false);
     }
-  }, [agentApi, controlApi, userAppSettings, setLoadError]);
+  }, [controlApi, loadAgents, setLoadError, userAppSettings]);
 
   useEffect(() => {
     void loadAll();
   }, [loadAll]);
 
   const effectiveSettings = settings ?? createDegradedUserAppSettings();
+  const hasVerifiedSettings = settings !== undefined && settings.degraded !== true;
   const effectiveFeatures = featureSettings ?? createDegradedUserAppFeatureSettings();
   const agentItems = agentsData?.items ?? [];
   const publishedAgents = useMemo(
     () => agentItems.filter((item) => item.definition.status === "published"),
-    [agentItems],
-  );
-  const draftAgents = useMemo(
-    () => agentItems.filter((item) => item.definition.status === "draft"),
     [agentItems],
   );
 
@@ -554,9 +570,6 @@ export function UserAppSettingsPage({
           boundAgentItem.revision?.displayName ??
           boundAgentItem.definition.id,
         status: boundAgentItem.definition.status,
-        ...(boundAgentItem.revision?.revision === undefined
-          ? {}
-          : { currentRevision: boundAgentItem.revision.revision }),
       };
     }
     if (effectiveSettings.agent) return effectiveSettings.agent;
@@ -568,6 +581,12 @@ export function UserAppSettingsPage({
           : effectiveSettings.boundAgentDefinitionId,
     };
   }, [boundAgentItem, effectiveSettings.agent, effectiveSettings.boundAgentDefinitionId, t]);
+  const boundAgentDescription =
+    boundAgentItem?.description?.trim() || effectiveSettings.agent?.description?.trim() || "";
+  const savedCustomOidc = useMemo(() => readCustomOidcConfiguration(identity), [identity]);
+  const externalAuthActive = savedCustomOidc?.enabled === true;
+  const builtinAuthActive =
+    identity !== undefined && !(externalAuthActive && savedCustomOidc.disableBuiltinLogin);
 
   const switchTab = (nextTab: UserAppSettingsTab) => {
     if (nextTab !== "auth") setHighlightMailSettings(false);
@@ -632,6 +651,20 @@ export function UserAppSettingsPage({
       return true;
     } catch (reason) {
       setActionError(errorNotice(reason, adminNotice("userAppSettingsSaveError")));
+      if (
+        reason instanceof AdminApiError &&
+        reason.status === 409 &&
+        typeof controlApi.getUserAppSettings === "function"
+      ) {
+        pendingUserAppRequestRef.current = undefined;
+        void controlApi
+          .getUserAppSettings()
+          .then((fresh) => {
+            setSettings(fresh);
+            onUserAppChanged?.(fresh);
+          })
+          .catch(() => undefined);
+      }
       return false;
     } finally {
       setSavingUserApp(false);
@@ -669,11 +702,6 @@ export function UserAppSettingsPage({
             !!revision?.displayName,
         )
       : undefined;
-  const rebindTargetItem =
-    rebindTargetId === undefined
-      ? proposedAgent
-      : agentItems.find((item) => item.definition.id === rebindTargetId);
-  const confirmationTarget = rebindTargetId ?? proposedAgent?.definition.id;
   const appUrl = publicUserAppUrl();
   const brandingApi = useMemo(() => {
     if (
@@ -718,7 +746,7 @@ export function UserAppSettingsPage({
           />
         )}
         {notice && <Alert type="success" showIcon title={notice} />}
-        {actionError && !disableModalOpen && !rebindTargetId && (
+        {actionError && !disableModalOpen && !rebindPickerOpen && !proposedAgent && (
           <Alert type="error" showIcon title={actionError} />
         )}
 
@@ -756,214 +784,120 @@ export function UserAppSettingsPage({
         </div>
 
         {activeTab === "binding" && (
-          <>
-            <div className="user-app-stack">
-              {effectiveSettings.degraded && (
-                <Alert
-                  type="info"
-                  showIcon
-                  title={t("userAppApiNotEnabled")}
-                  description={t("userAppApiPending")}
-                />
-              )}
-              <Card title={t("userAppEntry")}>
-                <div className="user-app-stack">
-                  <div
-                    className={`user-app-switch-row ${
-                      effectiveSettings.enabled ? "is-enabled" : "is-disabled"
-                    }`}
-                  >
-                    <div className="user-app-switch-copy">
-                      <strong>
-                        {effectiveSettings.enabled ? t("userAppIsOn") : t("userAppIsOffTitle")}
-                      </strong>
-                      {!effectiveSettings.enabled && <p>{t("userAppOffDetail")}</p>}
-                    </div>
-                    <button
-                      type="button"
-                      className={`identity-toggle${effectiveSettings.enabled ? " checked" : ""}`}
-                      role="switch"
-                      aria-checked={effectiveSettings.enabled}
-                      aria-label={
-                        effectiveSettings.enabled ? t("turnOffUserApp") : t("turnOnUserApp")
+          <div className="user-app-stack">
+            {effectiveSettings.degraded && (
+              <Alert
+                type="info"
+                showIcon
+                title={t("userAppApiNotEnabled")}
+                description={t("userAppApiPending")}
+              />
+            )}
+
+            <section className="admin-card user-app-card">
+              <div className="user-app-card-head">
+                <h2>{t("userAppEntry")}</h2>
+              </div>
+              <div className="user-app-setting-row">
+                <div className="user-app-setting-copy">
+                  <strong>
+                    {effectiveSettings.enabled ? t("userAppIsOn") : t("userAppIsOffTitle")}
+                  </strong>
+                  {!effectiveSettings.enabled && <p>{t("userAppOffDetail")}</p>}
+                </div>
+                <button
+                  type="button"
+                  className={`identity-toggle${effectiveSettings.enabled ? " checked" : ""}`}
+                  role="switch"
+                  aria-checked={effectiveSettings.enabled}
+                  aria-label={effectiveSettings.enabled ? t("turnOffUserApp") : t("turnOnUserApp")}
+                  disabled={savingUserApp || effectiveSettings.degraded === true}
+                  onClick={() => {
+                    if (effectiveSettings.enabled) {
+                      setActionError(undefined);
+                      setDisableModalOpen(true);
+                    } else {
+                      void persistUserApp(
+                        {
+                          enabled: true,
+                          boundAgentDefinitionId: effectiveSettings.boundAgentDefinitionId,
+                        },
+                        t("userAppReenabled"),
+                      );
+                    }
+                  }}
+                >
+                  <span aria-hidden="true" />
+                </button>
+              </div>
+              <div className="user-app-setting-row">
+                <div className="user-app-setting-copy">
+                  <div className="user-app-setting-label-sm">{t("userAppEntryUrl")}</div>
+                  <code className="user-app-url-code mono">{appUrl}</code>
+                </div>
+                <Button
+                  size="small"
+                  icon={copiedUrl ? <CheckOutlined /> : <CopyOutlined />}
+                  onClick={() => {
+                    void copyText(appUrl).then((ok) => {
+                      if (ok) {
+                        setCopiedUrl(true);
+                        window.setTimeout(() => setCopiedUrl(false), 2000);
                       }
+                    });
+                  }}
+                >
+                  {copiedUrl ? t("addressCopied") : t("copyAccessUrl")}
+                </Button>
+              </div>
+            </section>
+
+            <section className="admin-card user-app-card user-app-connected-agent">
+              <div className="user-app-card-head">
+                <h2>{t("connectedAgent")}</h2>
+              </div>
+              <AgentCard
+                variant="bound"
+                name={boundAgentSummary.displayName}
+                description={boundAgentDescription}
+                updatedAt={boundAgentItem?.definition.updatedAt}
+                badges={
+                  <>
+                    {hasVerifiedSettings &&
+                      (effectiveSettings.enabled ? (
+                        <AgentStatusTag tone="green" dot>
+                          {t("inUseByUserApp")}
+                        </AgentStatusTag>
+                      ) : (
+                        <AgentStatusTag>{t("boundButOffShort")}</AgentStatusTag>
+                      ))}
+                    {boundAgentSummary.id === USER_APP_FALLBACK_AGENT_ID && (
+                      <AgentStatusTag>{t("builtinDefault")}</AgentStatusTag>
+                    )}
+                  </>
+                }
+                actions={
+                  <>
+                    {onOpenAgent && (
+                      <Button size="small" onClick={() => onOpenAgent(boundAgentSummary.id)}>
+                        {t("viewDetails")}
+                      </Button>
+                    )}
+                    <Button
+                      size="small"
                       disabled={savingUserApp || effectiveSettings.degraded === true}
                       onClick={() => {
-                        if (effectiveSettings.enabled) {
-                          setActionError(undefined);
-                          setDisableModalOpen(true);
-                        } else {
-                          void persistUserApp(
-                            {
-                              enabled: true,
-                              boundAgentDefinitionId: effectiveSettings.boundAgentDefinitionId,
-                            },
-                            t("userAppReenabled"),
-                          );
-                        }
+                        setActionError(undefined);
+                        setRebindPickerOpen(true);
                       }}
                     >
-                      <span aria-hidden="true" />
-                    </button>
-                  </div>
-
-                  <div className="user-app-url-bar">
-                    <div>
-                      <div className="user-app-muted">{t("userAppEntryUrl")}</div>
-                      <code className="user-app-url-code">{appUrl}</code>
-                    </div>
-                    <div className="user-app-btn-row">
-                      {effectiveSettings.enabled ? (
-                        <>
-                          <Button
-                            size="small"
-                            icon={copiedUrl ? <CheckOutlined /> : <CopyOutlined />}
-                            onClick={() => {
-                              void copyText(appUrl).then((ok) => {
-                                if (ok) {
-                                  setCopiedUrl(true);
-                                  window.setTimeout(() => setCopiedUrl(false), 2000);
-                                }
-                              });
-                            }}
-                          >
-                            {copiedUrl ? t("addressCopied") : t("copyAccessUrl")}
-                          </Button>
-                          <PageAction>
-                            <Button type="primary" href={userAppHref()}>
-                              {t("openUserAppTrailing")}
-                              <ExportOutlined />
-                            </Button>
-                          </PageAction>
-                        </>
-                      ) : (
-                        <PageAction>
-                          <Button
-                            type="primary"
-                            loading={savingUserApp}
-                            disabled={effectiveSettings.degraded === true}
-                            onClick={() => {
-                              void persistUserApp(
-                                {
-                                  enabled: true,
-                                  boundAgentDefinitionId: effectiveSettings.boundAgentDefinitionId,
-                                },
-                                t("userAppReenabled"),
-                              );
-                            }}
-                          >
-                            {t("reenableUserApp")}
-                          </Button>
-                        </PageAction>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              </Card>
-
-              <Card
-                className="user-app-connected-agent"
-                title={t("connectedAgent")}
-                extra={
-                  onOpenAgents && (
-                    <Button size="small" onClick={onOpenAgents}>
-                      {t("goToAgentsArrow")}
+                      {t("changeAgent")}
                     </Button>
-                  )
+                  </>
                 }
-              >
-                <div className="user-app-stack">
-                  <p className="user-app-muted" title={t("switchKeepsHistoryLong")}>
-                    {t("switchKeepsHistoryShort")}
-                  </p>
-
-                  {publishedAgents.length === 0 ? (
-                    <div className="user-app-empty-box">{t("noPublishedAgentToConnect")}</div>
-                  ) : (
-                    <div className="user-app-agent-list">
-                      {publishedAgents.map(({ definition, revision }) => {
-                        const isBound = definition.id === effectiveSettings.boundAgentDefinitionId;
-                        const displayName =
-                          revision?.displayName ??
-                          (t === zh ? definition.id : t("agentNameUnavailable"));
-                        const isBuiltin = definition.id === USER_APP_FALLBACK_AGENT_ID;
-                        const avatarChar = Array.from(displayName)[0] ?? "A";
-                        return (
-                          <article
-                            key={definition.id}
-                            className={`user-app-agent-option${isBound && effectiveSettings.enabled ? " is-bound" : ""}`}
-                          >
-                            <div className="user-app-agent-option-main">
-                              <div
-                                className={`agent-avatar-box${isBuiltin ? " is-builtin" : ""}`}
-                                aria-hidden="true"
-                              >
-                                {avatarChar}
-                              </div>
-                              <div className="user-app-agent-option-copy">
-                                <div className="user-app-agent-option-title">
-                                  <strong>{displayName}</strong>
-                                  <Tag>
-                                    {t("published")}
-                                    {revision ? t("versionSuffixN", revision.revision) : ""}
-                                  </Tag>
-                                  {isBuiltin && <Tag>{t("builtIn")}</Tag>}
-                                  {isBound && (
-                                    <Tag
-                                      className={
-                                        effectiveSettings.enabled ? "platform-live-tag" : ""
-                                      }
-                                    >
-                                      {effectiveSettings.enabled
-                                        ? t("inUseByUserApp")
-                                        : t("connectedUserAppOffLabel")}
-                                    </Tag>
-                                  )}
-                                </div>
-                                <div className="user-app-agent-option-meta">
-                                  {revision?.versionNotes?.trim()
-                                    ? `${revision.versionNotes.trim()} · `
-                                    : ""}
-                                  {t("updatedOnPrefix")}
-                                  <PlatformDate value={definition.updatedAt} />
-                                </div>
-                              </div>
-                            </div>
-                            <div className="user-app-btn-row">
-                              {onOpenAgent && (
-                                <Button size="small" onClick={() => onOpenAgent(definition.id)}>
-                                  {t("viewDetails")}
-                                </Button>
-                              )}
-                              {!isBound && (
-                                <Button
-                                  size="small"
-                                  type="link"
-                                  disabled={savingUserApp || effectiveSettings.degraded === true}
-                                  onClick={() => {
-                                    setActionError(undefined);
-                                    setRebindTargetId(definition.id);
-                                  }}
-                                >
-                                  {t("switchToThisAgent")}
-                                </Button>
-                              )}
-                            </div>
-                          </article>
-                        );
-                      })}
-                    </div>
-                  )}
-
-                  {draftAgents.length > 0 && (
-                    <p className="user-app-muted">
-                      {t("unpublishedDraftsPrefix", draftAgents.length)}
-                    </p>
-                  )}
-                </div>
-              </Card>
-            </div>
-          </>
+              />
+            </section>
+          </div>
         )}
 
         {activeTab === "auth" && (
@@ -980,6 +914,11 @@ export function UserAppSettingsPage({
                     <SafetyCertificateOutlined />
                     {t("builtinSignIn")}
                   </strong>
+                  {builtinAuthActive && (
+                    <AgentStatusTag tone="green" dot>
+                      {t("inUseTag")}
+                    </AgentStatusTag>
+                  )}
                 </div>
               </button>
 
@@ -994,7 +933,14 @@ export function UserAppSettingsPage({
                     <LockOutlined />
                     {t("developerSignIn")}
                   </strong>
-                  <Tag>OIDC / OAuth 2.0</Tag>
+                  <div className="user-app-btn-row">
+                    {externalAuthActive && (
+                      <AgentStatusTag tone="green" dot>
+                        {t("inUseTag")}
+                      </AgentStatusTag>
+                    )}
+                    <AgentStatusTag>OIDC / OAuth 2.0</AgentStatusTag>
+                  </div>
                 </div>
               </button>
             </fieldset>
@@ -1057,54 +1003,65 @@ export function UserAppSettingsPage({
           }}
         />
 
+        <SelectBoundAgentModal
+          open={rebindPickerOpen}
+          currentAgentId={effectiveSettings.boundAgentDefinitionId}
+          currentAgentName={boundAgentSummary.displayName}
+          agents={publishedAgents}
+          loading={agentsLoading}
+          loadError={agentsError}
+          onRetryLoad={() => void loadAgents()}
+          confirmLoading={savingUserApp}
+          error={actionError}
+          onClearError={() => setActionError(undefined)}
+          onCancel={() => {
+            setRebindPickerOpen(false);
+            setActionError(undefined);
+          }}
+          onConfirm={(targetAgentId) => {
+            const targetItem = publishedAgents.find((item) => item.definition.id === targetAgentId);
+            const targetName =
+              targetItem?.revision?.displayName ?? targetItem?.definition.id ?? targetAgentId;
+            void persistUserApp(
+              {
+                enabled: effectiveSettings.enabled,
+                boundAgentDefinitionId: targetAgentId,
+              },
+              t("userAppSwitched", targetName),
+            ).then((ok) => {
+              if (ok) setRebindPickerOpen(false);
+            });
+          }}
+        />
+
         {bindingProposal && !loading && !proposedAgent && (
           <Alert type="warning" showIcon title={t("cliUserAppBindingExpired")} />
         )}
         <RebindUserAppModal
-          open={rebindTargetId !== undefined || (proposedAgent !== undefined && !loading)}
+          open={proposedAgent !== undefined && !loading}
           currentAgentName={boundAgentSummary.displayName}
-          currentAgentRevision={boundAgentSummary.currentRevision}
           targetAgentName={
-            rebindTargetItem?.revision?.displayName ??
-            rebindTargetItem?.definition.id ??
-            rebindTargetId ??
-            ""
+            proposedAgent?.revision?.displayName ?? proposedAgent?.definition.id ?? ""
           }
-          targetAgentRevision={rebindTargetItem?.revision?.revision}
-          enabling={
-            rebindTargetId === undefined &&
-            proposedAgent !== undefined &&
-            !effectiveSettings.enabled
-          }
+          enabling={proposedAgent !== undefined && !effectiveSettings.enabled}
           confirmLoading={savingUserApp}
           error={actionError}
           onCancel={() => {
-            setRebindTargetId(undefined);
+            setActionError(undefined);
             if (proposedAgent) onDismissBindingProposal?.();
           }}
           onConfirm={() => {
-            if (!confirmationTarget) return;
-            const targetName =
-              rebindTargetItem?.revision?.displayName ??
-              rebindTargetItem?.definition.id ??
-              confirmationTarget;
+            if (!proposedAgent) return;
+            const targetName = proposedAgent.revision?.displayName ?? proposedAgent.definition.id;
             void persistUserApp(
               {
-                enabled:
-                  proposedAgent !== undefined && rebindTargetId === undefined
-                    ? true
-                    : effectiveSettings.enabled,
-                boundAgentDefinitionId: confirmationTarget,
-                ...(rebindTargetId === undefined && bindingProposal
-                  ? { expectedRevisionId: bindingProposal.revisionId }
-                  : {}),
+                enabled: true,
+                boundAgentDefinitionId: proposedAgent.definition.id,
+                ...(bindingProposal ? { expectedRevisionId: bindingProposal.revisionId } : {}),
               },
               t("userAppSwitched", targetName),
             ).then((ok) => {
-              if (ok) {
-                setRebindTargetId(undefined);
-                if (proposedAgent) onDismissBindingProposal?.();
-              }
+              if (ok) onDismissBindingProposal?.();
             });
           }}
         />

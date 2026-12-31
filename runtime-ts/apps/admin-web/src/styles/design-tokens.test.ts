@@ -145,6 +145,9 @@ describe("管理后台设计规范与颜色守卫", () => {
       ["colorPrimaryHover", "--color-primary-hover"],
       ["colorOnPrimary", "--color-on-primary"],
       ["colorBrandPine", "--color-brand-pine"],
+      ["colorGreenSoft", "--color-green-soft"],
+      ["colorGreenInk", "--color-green-ink"],
+      ["colorGreenDot", "--color-green-dot"],
       ["colorAccent", "--color-accent"],
       ["colorAccentSoft", "--color-accent-soft"],
       ["colorOnAccent", "--color-on-accent"],
@@ -179,6 +182,23 @@ describe("管理后台设计规范与颜色守卫", () => {
     }
   });
 
+  it("所有拆分样式中不将 --color-primary 直接用作文本前景色或焦点轮廓", () => {
+    const root = resolve(adminWebRoot, "src/styles");
+    const files = readdirSync(root, { recursive: true, encoding: "utf8" });
+    for (const file of files.filter((entry) => entry.endsWith(".css"))) {
+      const css = readFileSync(resolve(root, file), "utf8");
+      for (const [, body] of css.matchAll(/\{([^{}]*)\}/gu)) {
+        if (!body) continue;
+        expect(body, `${file}: color: var(--color-primary)`).not.toMatch(
+          /(?:^|[;\s])color\s*:\s*var\(--color-primary\)/u,
+        );
+        expect(body, `${file}: outline with --color-primary`).not.toMatch(
+          /outline\s*:[^;]*var\(--color-primary\)/u,
+        );
+      }
+    }
+  });
+
   it("亮色 Crisp Ivory 与暗色 Neutral Graphite 正文及次级文字对比度全部满足 WCAG AA (≥ 4.5:1)", () => {
     for (const mode of ["light", "dark"] as const) {
       const p = ADMIN_PALETTES[mode];
@@ -193,12 +213,27 @@ describe("管理后台设计规范与颜色守卫", () => {
         ["inkSidebar on surfaceSidebar", p.inkSidebar, p.surfaceSidebar],
         ["inkSidebarMuted on surfaceSidebar", p.inkSidebarMuted, p.surfaceSidebar],
         ["colorOnPrimary on colorPrimary", p.colorOnPrimary, p.colorPrimary],
+        ["colorOnPrimary on colorPrimaryHover", p.colorOnPrimary, p.colorPrimaryHover],
         ["colorOnAccent on colorAccent", p.colorOnAccent, p.colorAccent],
+        ["colorGreenInk on surfaceCard", p.colorGreenInk, p.surfaceCard],
+        [
+          "colorGreenInk on colorGreenSoft",
+          p.colorGreenInk,
+          opaqueBackground(p.colorGreenSoft, p.surfaceCard),
+        ],
         ["colorAlertText on surfaceCard", p.colorAlertText, p.surfaceCard],
       ];
       for (const [label, fg, bg] of checks) {
         expect(contrastRatio(fg, bg), `${mode} ${label} (${fg} on ${bg})`).toBeGreaterThanOrEqual(
           4.5,
+        );
+      }
+      for (const [label, fg, bg] of [
+        ["focusOutline on surfaceCard", p.focusOutline, p.surfaceCard],
+        ["colorGreenDot on surfaceCard", p.colorGreenDot, p.surfaceCard],
+      ] as const) {
+        expect(contrastRatio(fg, bg), `${mode} ${label} (${fg} on ${bg})`).toBeGreaterThanOrEqual(
+          3,
         );
       }
     }

@@ -1752,7 +1752,6 @@ function UserAppSettingsRoute({
       onOpenAgent={(definitionId) =>
         navigate(`/agent-definitions/${encodeURIComponent(definitionId)}`)
       }
-      onOpenAgents={() => navigate("/agent-definitions")}
     />
   );
 }

@@ -330,13 +330,12 @@ describe("Agent 卡片列表、共用顶栏与左配置右试跑", () => {
     // 默认未停用列表不含已停用与已撤销；绑定用户端的排在第一张卡
     const cards = view.querySelectorAll(".agent-card");
     expect(cards).toHaveLength(1);
-    expect(cards[0]?.classList.contains("is-bound")).toBe(true);
     expect(cards[0]?.textContent).toContain("公文写作与政策助手");
     expect(cards[0]?.textContent).toContain("用户端使用中");
     expect(cards[0]?.textContent).toContain("起草通知、函、请示和会议纪要。");
-    expect(cards[0]?.textContent).toContain("第 7 版");
-    expect(cards[0]?.textContent).toContain("第 8 版");
-    // 卡片里不放建议问题
+    // Agent 列表卡片不展示版本标签，也不放建议问题
+    expect(cards[0]?.textContent).not.toContain("第 7 版");
+    expect(cards[0]?.textContent).not.toContain("第 8 版");
     expect(cards[0]?.textContent).not.toContain("起草一份元旦值班通知");
 
     // 筛出已停用
@@ -367,6 +366,90 @@ describe("Agent 卡片列表、共用顶栏与左配置右试跑", () => {
     enter(view.querySelector<HTMLInputElement>('input[type="search"]')!, "请示和会议纪要");
     expect(view.querySelectorAll(".agent-card")).toHaveLength(1);
     expect(view.textContent).toContain("公文写作与政策助手");
+  });
+
+  it("1b. 用户端配置未取得或降级时，Agent 列表不误标默认助手为「用户端使用中」", async () => {
+    const revBase = makeRevision({ id: "rev_7", revision: 7, status: "published" });
+    const revDefault = makeRevision({
+      id: "rev_def_1",
+      definitionId: "agent_default",
+      revision: 1,
+      status: "published",
+      content: { ...revBase.content, displayName: "Hoox 默认助手", description: "默认内置助手" },
+    });
+    const { api } = makeAgentApi({
+      listItems: [
+        {
+          definition: makeDefinition({
+            id: "agent_default",
+            status: "published",
+            currentRevisionId: "rev_def_1",
+          }),
+          revision: toSummary(revDefault),
+          description: "默认内置助手",
+          pendingDraftRevisionId: null,
+          pendingDraftRevision: null,
+        },
+        {
+          definition: makeDefinition({
+            id: "agent_gw",
+            status: "published",
+            currentRevisionId: "rev_7",
+          }),
+          revision: toSummary(revBase),
+          description: "公文写作",
+          pendingDraftRevisionId: null,
+          pendingDraftRevision: null,
+        },
+      ] as unknown as AdminAgentDefinitionList["items"],
+    });
+
+    // 未传入 userAppSettings（加载中或失败）与 degraded=true 时，均不显示「用户端使用中」
+    for (const settings of [
+      undefined,
+      {
+        enabled: true,
+        boundAgentDefinitionId: "agent_default",
+        generation: 0,
+        degraded: true as const,
+      },
+    ]) {
+      const view = render(
+        <AntApp>
+          <AgentDefinitionsPage
+            api={api}
+            evaluationRedesignApi={makeEvalApi()}
+            destination={{ kind: "list" }}
+            userAppSettings={settings}
+            onOpen={vi.fn()}
+            onBack={vi.fn()}
+          />
+        </AntApp>,
+      );
+      await settle();
+      expect(view.textContent).toContain("Hoox 默认助手");
+      expect(view.textContent).not.toContain("用户端使用中");
+    }
+
+    // 真实绑定为非默认 Agent 时，只标真实绑定项且排在首位
+    const verified = render(
+      <AntApp>
+        <AgentDefinitionsPage
+          api={api}
+          evaluationRedesignApi={makeEvalApi()}
+          destination={{ kind: "list" }}
+          userAppSettings={{ enabled: true, boundAgentDefinitionId: "agent_gw", generation: 2 }}
+          onOpen={vi.fn()}
+          onBack={vi.fn()}
+        />
+      </AntApp>,
+    );
+    await settle();
+    const cards = verified.querySelectorAll(".agent-card");
+    expect(cards[0]?.textContent).toContain("公文写作与政策助手");
+    expect(cards[0]?.textContent).toContain("用户端使用中");
+    expect(cards[1]?.textContent).toContain("Hoox 默认助手");
+    expect(cards[1]?.textContent).not.toContain("用户端使用中");
   });
 
   it("2. 中间未评测草稿在版本菜单、版本历史和版本下拉中均折叠，保留已评测草稿与待发布草稿", async () => {

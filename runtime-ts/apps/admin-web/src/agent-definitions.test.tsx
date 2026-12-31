@@ -651,7 +651,8 @@ describe("后台 Agent 管理", () => {
       />,
     );
     await settle();
-    expect(list.textContent).toContain("第 2 版");
+    expect(list.textContent).toContain("新版助手");
+    expect(list.textContent).not.toContain("第 2 版");
     expect(list.textContent).not.toContain("新建 Agent");
     const firstCard = list.querySelector<HTMLElement>(".agent-card");
     if (!firstCard) throw new Error("缺少 Agent 卡片");

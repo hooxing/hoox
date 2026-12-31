@@ -7,6 +7,7 @@ import {
   EyeOutlined,
   GlobalOutlined,
   PlusOutlined,
+  SearchOutlined,
 } from "@ant-design/icons";
 import type {
   AdminAgentDefinitionList,
@@ -90,12 +91,9 @@ import {
 } from "./agent-playground-panel.js";
 import { AgentRestoreModal } from "./agent-restore-modal.js";
 import {
-  AgentAvatar,
-  type AgentListItemWithSummary,
-  formatRelativeAgentTime,
+  AgentCard,
+  AgentStatusTag,
   RevisionSelect,
-  readAgentListDescription,
-  readPendingDraftSummary,
   VersionBadge,
   versionKindFor,
 } from "./agent-ui.js";
@@ -557,7 +555,6 @@ function SessionAgentDefinitionsPage({
     externalToolOptions,
     skillOptions,
   } = query.data;
-  const typedItems = items as readonly AgentListItemWithSummary[];
   const pinnedModelCatalog = pinnedModelCatalogQuery.data;
   const webToolsConfiguration = webToolsQuery.data;
 
@@ -658,35 +655,30 @@ function SessionAgentDefinitionsPage({
     );
   }
 
-  const effectiveUserApp: UserAppSettingsDto = userAppSettings ?? {
-    enabled: true,
-    boundAgentDefinitionId: USER_APP_FALLBACK_AGENT_ID,
-    generation: 0,
-  };
-  const boundAgentItem = typedItems.find(
-    (item) => item.definition.id === effectiveUserApp.boundAgentDefinitionId,
-  );
+  const verifiedUserApp =
+    userAppSettings && !userAppSettings.degraded ? userAppSettings : undefined;
+  const boundAgentItem = verifiedUserApp
+    ? items.find((item) => item.definition.id === verifiedUserApp.boundAgentDefinitionId)
+    : undefined;
   const boundAgentName =
-    effectiveUserApp.agent?.displayName ??
+    verifiedUserApp?.agent?.displayName ??
     boundAgentItem?.revision?.displayName ??
-    (effectiveUserApp.boundAgentDefinitionId === USER_APP_FALLBACK_AGENT_ID
+    (verifiedUserApp?.boundAgentDefinitionId === USER_APP_FALLBACK_AGENT_ID
       ? t("hooxDefaultAssistant")
       : t("agentNameUnavailable"));
-  const boundAgentRevision =
-    effectiveUserApp.agent?.currentRevision ?? boundAgentItem?.revision?.revision;
-  const rebindTargetItem = typedItems.find((item) => item.definition.id === rebindTargetId);
+  const rebindTargetItem = items.find((item) => item.definition.id === rebindTargetId);
 
   const counts = {
-    active: typedItems.filter(
+    active: items.filter(
       (item) => item.definition.status !== "disabled" && item.definition.status !== "revoked",
     ).length,
-    published: typedItems.filter((item) => item.definition.status === "published").length,
-    draft: typedItems.filter((item) => item.definition.status === "draft").length,
-    disabled: typedItems.filter((item) => item.definition.status === "disabled").length,
-    revoked: typedItems.filter((item) => item.definition.status === "revoked").length,
+    published: items.filter((item) => item.definition.status === "published").length,
+    draft: items.filter((item) => item.definition.status === "draft").length,
+    disabled: items.filter((item) => item.definition.status === "disabled").length,
+    revoked: items.filter((item) => item.definition.status === "revoked").length,
   };
   const keyword = search.trim().toLocaleLowerCase();
-  const filteredItems = typedItems
+  const filteredItems = items
     .filter((item) => {
       const { definition, revision } = item;
       if (
@@ -698,7 +690,7 @@ function SessionAgentDefinitionsPage({
       }
       if (keyword) {
         const creatorName = formatAgentCreator(revision, t);
-        const description = readAgentListDescription(item);
+        const description = item.description?.trim() ?? "";
         const haystack =
           `${revision?.displayName ?? ""} ${description} ${revision?.versionNotes ?? ""} ${creatorName} ${definition.id}`.toLocaleLowerCase();
         if (!haystack.includes(keyword)) return false;
@@ -706,11 +698,12 @@ function SessionAgentDefinitionsPage({
       return true;
     })
     .sort((left, right) => {
+      if (!verifiedUserApp) return 0;
       const leftBound =
-        left.definition.id === effectiveUserApp.boundAgentDefinitionId &&
+        left.definition.id === verifiedUserApp.boundAgentDefinitionId &&
         left.definition.status === "published";
       const rightBound =
-        right.definition.id === effectiveUserApp.boundAgentDefinitionId &&
+        right.definition.id === verifiedUserApp.boundAgentDefinitionId &&
         right.definition.status === "published";
       if (leftBound !== rightBound) return leftBound ? -1 : 1;
       return 0;
@@ -739,7 +732,7 @@ function SessionAgentDefinitionsPage({
   });
 
   const showToolbar =
-    typedItems.length > 1 || counts.disabled > 0 || counts.revoked > 0 || Boolean(search);
+    items.length > 1 || counts.disabled > 0 || counts.revoked > 0 || Boolean(search);
 
   return (
     <div className="agent-page agent-page-wide agent-list-page">
@@ -747,20 +740,6 @@ function SessionAgentDefinitionsPage({
       <div className="agent-list-head">
         <Typography.Title level={1}>Agent</Typography.Title>
         <div className="agent-list-head-actions">
-          {effectiveUserApp.enabled && (
-            <a className="admin-btn admin-btn-outline" href={userAppHref()}>
-              {t("openUserApp")}
-            </a>
-          )}
-          {onOpenUserAppSettings && (
-            <button
-              type="button"
-              className="admin-btn admin-btn-outline"
-              onClick={onOpenUserAppSettings}
-            >
-              {t("userAppSettings")}
-            </button>
-          )}
           {canManage && (
             <Dropdown
               trigger={["click"]}
@@ -819,7 +798,7 @@ function SessionAgentDefinitionsPage({
         />
       )}
 
-      {typedItems.length === 0 ? (
+      {items.length === 0 ? (
         modelReady === false ? (
           <p className="admin-card empty-state large">{t("noAgentsBeforeModel")}</p>
         ) : (
@@ -833,6 +812,7 @@ function SessionAgentDefinitionsPage({
                 type="search"
                 aria-label={t("searchAgents")}
                 placeholder={t("searchNameOrDesc")}
+                prefix={<SearchOutlined aria-hidden="true" />}
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
                 className="agent-list-search-pill"
@@ -862,24 +842,23 @@ function SessionAgentDefinitionsPage({
               {filteredItems.map((item) => {
                 const { definition, revision } = item;
                 const name = revision?.displayName || t("agentNameUnavailable");
-                const description = readAgentListDescription(item);
-                const pendingDraft = readPendingDraftSummary(item);
+                const description = item.description?.trim() ?? "";
                 const isBuiltin = definition.id === USER_APP_FALLBACK_AGENT_ID;
-                const isBound = definition.id === effectiveUserApp.boundAgentDefinitionId;
+                const isBound =
+                  verifiedUserApp !== undefined &&
+                  definition.id === verifiedUserApp.boundAgentDefinitionId;
                 const isPublished = definition.status === "published";
                 const isRevoked = definition.status === "revoked";
                 const isDisabled = definition.status === "disabled";
-                const isLiveInUserApp = isBound && effectiveUserApp.enabled && isPublished;
-                const isBoundButOff = isBound && !effectiveUserApp.enabled && isPublished;
-
-                const showPendingDraft =
-                  canManage &&
-                  !isRevoked &&
-                  pendingDraft.revision !== null &&
-                  pendingDraft.revision !== revision?.revision;
+                const isLiveInUserApp = isBound && verifiedUserApp.enabled && isPublished;
+                const isBoundButOff = isBound && !verifiedUserApp.enabled && isPublished;
 
                 const menuItems = [
-                  ...(isPublished && !isBound && canManage && onUpdateUserApp
+                  ...(verifiedUserApp !== undefined &&
+                  isPublished &&
+                  !isBound &&
+                  canManage &&
+                  onUpdateUserApp
                     ? [
                         {
                           key: "bind",
@@ -905,128 +884,65 @@ function SessionAgentDefinitionsPage({
                   },
                 ];
 
-                return (
-                  <article
-                    key={definition.id}
-                    className={`admin-card agent-card${isLiveInUserApp ? " is-bound" : ""}`}
-                    aria-label={name}
-                    onClick={(event) => {
-                      if ((event.target as HTMLElement).closest(".agent-card-menu")) {
-                        return;
-                      }
-                      onOpen(definition.id);
-                    }}
-                    onKeyDown={(event) => {
-                      if (
-                        event.target === event.currentTarget &&
-                        (event.key === "Enter" || event.key === " ")
-                      ) {
-                        event.preventDefault();
-                        onOpen(definition.id);
-                      }
-                    }}
-                  >
-                    <div className="agent-card-hd">
-                      <AgentAvatar name={name} size="lg" />
-                      <div className="agent-card-title-wrap">
-                        <h3 title={name}>
-                          <button
-                            type="button"
-                            className="agent-card-title-btn"
-                            title={name}
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              onOpen(definition.id);
-                            }}
-                          >
-                            <span>{name}</span>
-                          </button>
-                        </h3>
-                        <div className="agent-card-badges">
-                          {isLiveInUserApp && (
-                            <span className="agent-inuse-pill">
-                              <GlobalOutlined aria-hidden="true" />
-                              <span>{t("inUseByUserApp")}</span>
-                            </span>
-                          )}
-                          {isBoundButOff && (
-                            <span className="agent-tag">{t("connectedButOff")}</span>
-                          )}
-                          {isBuiltin && <span className="agent-tag">{t("builtinDefault")}</span>}
-                        </div>
-                      </div>
-                      <div className="agent-card-menu">
-                        <Dropdown
-                          trigger={["click"]}
-                          placement="bottomRight"
-                          menu={{
-                            items: menuItems,
-                            onClick: async ({ key, domEvent }) => {
-                              domEvent.stopPropagation();
-                              if (key === "bind") {
-                                setRebindError(undefined);
-                                setRebindTargetId(definition.id);
-                              } else if (key === "restore") {
-                                onOpen(definition.id, { tab: "delivery", action: "restore" });
-                              } else if (key === "copy") {
-                                try {
-                                  await navigator.clipboard.writeText(definition.id);
-                                  void message.success?.(t("agentIdCopied"));
-                                } catch {
-                                  void message.error?.(t("copyError"));
-                                }
-                              }
-                            },
-                          }}
-                        >
-                          <button
-                            type="button"
-                            className="agent-icon-btn"
-                            aria-label={t("agentRowActions", name)}
-                            onClick={(event) => event.stopPropagation()}
-                          >
-                            <EllipsisOutlined aria-hidden="true" />
-                          </button>
-                        </Dropdown>
-                      </div>
-                    </div>
-
-                    {description && (
-                      <p className="agent-card-desc" title={description}>
-                        {description}
-                      </p>
+                const badges = (
+                  <>
+                    {isLiveInUserApp && (
+                      <AgentStatusTag tone="green" dot>
+                        {t("inUseByUserApp")}
+                      </AgentStatusTag>
                     )}
+                    {isBoundButOff && <AgentStatusTag>{t("connectedButOff")}</AgentStatusTag>}
+                    {definition.status === "draft" && <AgentStatusTag>{t("draft")}</AgentStatusTag>}
+                    {isDisabled && <AgentStatusTag>{t("disabled")}</AgentStatusTag>}
+                    {isRevoked && <AgentStatusTag tone="alert">{t("revoked")}</AgentStatusTag>}
+                    {isBuiltin && <AgentStatusTag>{t("builtinDefault")}</AgentStatusTag>}
+                  </>
+                );
 
-                    <div className="agent-card-ft">
-                      {isPublished && revision && (
-                        <VersionBadge revision={revision.revision} kind="live" />
-                      )}
-                      {definition.status === "draft" && revision && (
-                        <VersionBadge revision={revision.revision} kind="draft" />
-                      )}
-                      {isDisabled && (
-                        <>
-                          <span className="agent-tag">{t("disabled")}</span>
-                          {revision && <VersionBadge revision={revision.revision} kind="plain" />}
-                        </>
-                      )}
-                      {isRevoked &&
-                        (revision ? (
-                          <VersionBadge revision={revision.revision} kind="revoked" />
-                        ) : (
-                          <span className="agent-tag is-warn">{t("revoked")}</span>
-                        ))}
-                      {showPendingDraft && pendingDraft.revision !== null && (
-                        <VersionBadge revision={pendingDraft.revision} kind="draft" />
-                      )}
-                      <time
-                        dateTime={definition.updatedAt}
-                        title={formatTimestamp(definition.updatedAt, localeOf(t))}
+                return (
+                  <AgentCard
+                    key={definition.id}
+                    variant="grid"
+                    name={name}
+                    description={description}
+                    badges={badges}
+                    updatedAt={definition.updatedAt}
+                    onOpen={() => onOpen(definition.id)}
+                    menu={
+                      <Dropdown
+                        trigger={["click"]}
+                        placement="bottomRight"
+                        menu={{
+                          items: menuItems,
+                          onClick: async ({ key, domEvent }) => {
+                            domEvent.stopPropagation();
+                            if (key === "bind") {
+                              setRebindError(undefined);
+                              setRebindTargetId(definition.id);
+                            } else if (key === "restore") {
+                              onOpen(definition.id, { tab: "delivery", action: "restore" });
+                            } else if (key === "copy") {
+                              try {
+                                await navigator.clipboard.writeText(definition.id);
+                                void message.success?.(t("agentIdCopied"));
+                              } catch {
+                                void message.error?.(t("copyError"));
+                              }
+                            }
+                          },
+                        }}
                       >
-                        {formatRelativeAgentTime(definition.updatedAt, t)}
-                      </time>
-                    </div>
-                  </article>
+                        <button
+                          type="button"
+                          className="agent-icon-btn"
+                          aria-label={t("agentRowActions", name)}
+                          onClick={(event) => event.stopPropagation()}
+                        >
+                          <EllipsisOutlined aria-hidden="true" />
+                        </button>
+                      </Dropdown>
+                    }
+                  />
                 );
               })}
             </div>
@@ -1034,13 +950,11 @@ function SessionAgentDefinitionsPage({
         </>
       )}
 
-      {onUpdateUserApp && (
+      {verifiedUserApp !== undefined && onUpdateUserApp && (
         <RebindUserAppModal
           open={rebindTargetId !== undefined}
           currentAgentName={boundAgentName}
-          currentAgentRevision={boundAgentRevision}
           targetAgentName={rebindTargetItem?.revision?.displayName || t("agentNameUnavailable")}
-          targetAgentRevision={rebindTargetItem?.revision?.revision}
           confirmLoading={rebindBusy}
           error={rebindError}
           onCancel={() => {
@@ -1055,9 +969,9 @@ function SessionAgentDefinitionsPage({
             setRebindBusy(true);
             setRebindError(undefined);
             void onUpdateUserApp({
-              expectedGeneration: effectiveUserApp.generation,
+              expectedGeneration: verifiedUserApp.generation,
               requestId: crypto.randomUUID(),
-              enabled: effectiveUserApp.enabled,
+              enabled: verifiedUserApp.enabled,
               boundAgentDefinitionId: rebindTargetId,
             })
               .then(() => {
@@ -2505,8 +2419,6 @@ function AgentHistory({
     (boundAgentId === USER_APP_FALLBACK_AGENT_ID
       ? t("hooxDefaultAssistant")
       : t("agentNameUnavailable"));
-  const currentBoundAgentRevision =
-    deliverySettings?.agent?.currentRevision ?? currentBoundListItem?.revision?.revision;
   const copyAppLink = async () => {
     try {
       await navigator.clipboard.writeText(publicUserAppUrl());
@@ -3081,8 +2993,6 @@ function AgentHistory({
                         <p>
                           {t("userAppCurrentlyUsingPrefix")}
                           <strong>{currentBoundAgentName}</strong>
-                          {currentBoundAgentRevision !== undefined &&
-                            t("versionParen", currentBoundAgentRevision)}
                           {t("userAppCurrentlyUsingSuffix")}
                         </p>
                       )}
@@ -3632,9 +3542,7 @@ function AgentHistory({
         <RebindUserAppModal
           open={rebindOpen}
           currentAgentName={currentBoundAgentName}
-          currentAgentRevision={currentBoundAgentRevision}
           targetAgentName={displayedName}
-          targetAgentRevision={currentPublishedRevision ?? items[0]?.revision}
           confirmLoading={rebindBusy}
           error={rebindError}
           onCancel={() => {

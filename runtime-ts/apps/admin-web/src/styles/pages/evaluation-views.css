@@ -863,7 +863,7 @@
 
 .ev-page button:focus-visible,
 .ev-records-link:focus-visible {
-  outline: 2px solid var(--color-primary);
+  outline: 2px solid var(--focus-outline);
   outline-offset: 2px;
 }
 
@@ -888,7 +888,7 @@
   width: 28px;
   height: 28px;
   font-weight: 700;
-  color: var(--surface-card);
+  color: var(--color-on-primary);
   background: var(--color-primary);
   border-radius: 50%;
 }
@@ -927,8 +927,8 @@
 }
 
 .ev-version-option:has(input:checked) {
-  border-color: var(--color-primary);
-  box-shadow: inset 0 0 0 1px var(--color-primary);
+  border-color: var(--focus-outline);
+  box-shadow: inset 0 0 0 1px var(--focus-outline);
 }
 
 .ev-launch-advanced {

@@ -1,5 +1,4 @@
 import { CheckOutlined, DownOutlined } from "@ant-design/icons";
-import type { AdminAgentDefinitionList } from "@hoox/protocol";
 import {
   type ButtonHTMLAttributes,
   type KeyboardEvent,
@@ -19,47 +18,8 @@ import {
   lookupRevisionLabel,
   type RevisionLabelEntry,
 } from "./evaluation-revision-labels.js";
+import { formatTimestamp } from "./format-time.js";
 import { type AdminTranslate, localeOf, useAdminCopy, zh } from "./i18n/copy.js";
-
-/**
- * 兼容后端接口约定的 Agent 列表项扩展字段（API PR 合并前先按约定读取，合并后无缝衔接）。
- */
-export type AgentListItemWithSummary = AdminAgentDefinitionList["items"][number] & {
-  readonly description?: string | undefined;
-  readonly pendingDraftRevisionId?: string | null | undefined;
-  readonly pendingDraftRevision?: number | null | undefined;
-};
-
-export function readAgentListDescription(item: AgentListItemWithSummary): string {
-  const direct = item.description?.trim();
-  if (direct) return direct;
-  const fromRevision = (
-    item.revision as { readonly description?: string } | undefined
-  )?.description?.trim();
-  if (fromRevision) return fromRevision;
-  return "";
-}
-
-export function readPendingDraftSummary(item: AgentListItemWithSummary): {
-  readonly id: string | null;
-  readonly revision: number | null;
-} {
-  if (item.pendingDraftRevisionId !== undefined && item.pendingDraftRevision !== undefined) {
-    return {
-      id: item.pendingDraftRevisionId ?? null,
-      revision: item.pendingDraftRevision ?? null,
-    };
-  }
-  return { id: null, revision: null };
-}
-
-function avatarHueIndex(name: string): number {
-  let hash = 7;
-  for (const ch of name) {
-    hash = (hash * 31 + (ch.codePointAt(0) ?? 0)) >>> 0;
-  }
-  return hash % 8;
-}
 
 export function AgentAvatar({
   name,
@@ -67,20 +27,218 @@ export function AgentAvatar({
   className,
 }: {
   readonly name: string;
-  readonly size?: "sm" | "md" | "lg" | undefined;
+  readonly size?: "sm" | "md" | "picker" | "lg" | undefined;
   readonly className?: string | undefined;
 }) {
   const trimmed = name.trim();
   const initial = Array.from(trimmed)[0] ?? "A";
-  const hue = avatarHueIndex(trimmed || "A");
-  const sizeClass = size === "lg" ? " is-lg" : size === "sm" ? " is-sm" : "";
+  const sizeClass =
+    size === "lg" ? " is-lg" : size === "picker" ? " is-picker" : size === "sm" ? " is-sm" : "";
   return (
     <span
-      className={`agent-avatar hue-${hue}${sizeClass}${className ? ` ${className}` : ""}`}
+      className={`agent-avatar${sizeClass}${className ? ` ${className}` : ""}`}
       aria-hidden="true"
     >
       {initial}
     </span>
+  );
+}
+
+export type AgentStatusTagTone = "neutral" | "green" | "alert";
+
+export function AgentStatusTag({
+  tone = "neutral",
+  dot = false,
+  className,
+  children,
+}: {
+  readonly tone?: AgentStatusTagTone | undefined;
+  readonly dot?: boolean | undefined;
+  readonly className?: string | undefined;
+  readonly children: ReactNode;
+}) {
+  const toneClass = tone === "neutral" ? "" : ` is-${tone}`;
+  return (
+    <span className={`agent-status-tag${toneClass}${className ? ` ${className}` : ""}`}>
+      {dot && <span className="agent-status-tag-dot" aria-hidden="true" />}
+      <span>{children}</span>
+    </span>
+  );
+}
+
+export type AgentCardProps =
+  | {
+      readonly variant: "grid";
+      readonly name: string;
+      readonly description?: string | undefined;
+      readonly badges?: ReactNode | undefined;
+      readonly updatedAt?: string | undefined;
+      readonly menu?: ReactNode | undefined;
+      readonly onOpen: () => void;
+    }
+  | {
+      readonly variant: "picker";
+      readonly name: string;
+      readonly description?: string | undefined;
+      readonly badges?: ReactNode | undefined;
+      readonly isCurrent?: boolean | undefined;
+      readonly selected?: boolean | undefined;
+      readonly disabled?: boolean | undefined;
+      readonly radioName: string;
+      readonly onSelect: () => void;
+    }
+  | {
+      readonly variant: "bound";
+      readonly name: string;
+      readonly description?: string | undefined;
+      readonly badges?: ReactNode | undefined;
+      readonly updatedAt?: string | undefined;
+      readonly actions?: ReactNode | undefined;
+    };
+
+function AgentCardInlineBody({
+  name,
+  avatarSize,
+  description,
+  badges,
+  meta,
+}: {
+  readonly name: string;
+  readonly avatarSize: "picker" | "lg";
+  readonly description?: string | undefined;
+  readonly badges?: ReactNode | undefined;
+  readonly meta?: ReactNode | undefined;
+}) {
+  return (
+    <div className="agent-card-inline-main">
+      <AgentAvatar name={name} size={avatarSize} />
+      <div className="agent-card-inline-copy">
+        <div className="agent-card-inline-head">
+          <strong>{name}</strong>
+          {badges}
+        </div>
+        {description && (
+          <p className="agent-card-desc" title={description}>
+            {description}
+          </p>
+        )}
+        {meta}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * 共用 Agent 卡片：Agent 列表（grid）、用户端当前绑定卡（bound）与更换弹窗（picker）统一使用。
+ */
+export function AgentCard(props: AgentCardProps) {
+  const { t } = useAdminCopy();
+
+  if (props.variant === "picker") {
+    const isCurrent = props.isCurrent === true;
+    const selected = props.selected === true;
+    const disabled = props.disabled === true;
+    const body = (
+      <AgentCardInlineBody
+        name={props.name}
+        avatarSize="picker"
+        description={props.description}
+        badges={props.badges}
+      />
+    );
+    if (isCurrent) {
+      return <div className="agent-card-picker is-current">{body}</div>;
+    }
+    return (
+      <label
+        className={`agent-card-picker${selected ? " is-selected" : ""}${disabled ? " is-disabled" : ""}`}
+      >
+        {body}
+        <input
+          type="radio"
+          name={props.radioName}
+          checked={selected}
+          disabled={disabled}
+          onChange={props.onSelect}
+        />
+      </label>
+    );
+  }
+
+  if (props.variant === "bound") {
+    return (
+      <article className="agent-card-bound" aria-label={props.name}>
+        <AgentCardInlineBody
+          name={props.name}
+          avatarSize="lg"
+          description={props.description}
+          badges={props.badges}
+          meta={
+            props.updatedAt && (
+              <div className="agent-card-bound-meta">
+                {t("updatedOnPrefix")}
+                <time
+                  dateTime={props.updatedAt}
+                  title={formatTimestamp(props.updatedAt, localeOf(t))}
+                >
+                  {formatRelativeAgentTime(props.updatedAt, t)}
+                </time>
+              </div>
+            )
+          }
+        />
+        {props.actions && <div className="agent-card-bound-actions">{props.actions}</div>}
+      </article>
+    );
+  }
+
+  return (
+    // biome-ignore lint/a11y/useKeyWithClickEvents: 键盘入口由卡片内标题按钮提供
+    <article
+      className="agent-card"
+      aria-label={props.name}
+      onClick={(event) => {
+        if ((event.target as HTMLElement).closest(".agent-card-menu")) {
+          return;
+        }
+        props.onOpen();
+      }}
+    >
+      <div className="agent-card-hd">
+        <AgentAvatar name={props.name} size="lg" />
+        <div className="agent-card-title-wrap">
+          <h3 title={props.name}>
+            <button
+              type="button"
+              className="agent-card-title-btn"
+              title={props.name}
+              onClick={(event) => {
+                event.stopPropagation();
+                props.onOpen();
+              }}
+            >
+              <span>{props.name}</span>
+            </button>
+          </h3>
+        </div>
+        {props.menu && <div className="agent-card-menu">{props.menu}</div>}
+      </div>
+
+      {props.description && (
+        <p className="agent-card-desc" title={props.description}>
+          {props.description}
+        </p>
+      )}
+
+      <div className="agent-card-ft">
+        {props.badges}
+        {props.updatedAt && (
+          <time dateTime={props.updatedAt} title={formatTimestamp(props.updatedAt, localeOf(t))}>
+            {formatRelativeAgentTime(props.updatedAt, t)}
+          </time>
+        )}
+      </div>
+    </article>
   );
 }
 

@@ -106,7 +106,7 @@
 }
 
 .eval-redesign-link-btn:hover {
-  color: var(--color-primary);
+  color: var(--color-green-ink);
 }
 
 .eval-redesign-footer {
@@ -176,7 +176,7 @@
 }
 
 .eval-revision-copy-btn:focus-visible {
-  outline: 2px solid var(--color-primary);
+  outline: 2px solid var(--focus-outline);
   outline-offset: 1px;
 }
 
@@ -378,7 +378,7 @@
 }
 
 .eval-traj-bar.is-run {
-  background: var(--color-primary);
+  background: var(--color-green-dot);
 }
 
 .eval-traj-bar.is-model {

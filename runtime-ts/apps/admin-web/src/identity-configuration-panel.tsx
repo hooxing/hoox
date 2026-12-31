@@ -14,6 +14,7 @@ import type {
   UpdateIdentityAdminConfigurationRequest,
 } from "@hoox/protocol";
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
+import { AgentStatusTag } from "./agent-ui.js";
 
 const providerMetadata = (t: AdminTranslate = zh) =>
   Object.freeze({
@@ -122,7 +123,7 @@ export function IdentityConfigurationPanel({
   readonly onSave: (input: UpdateIdentityAdminConfigurationRequest) => Promise<void>;
 }) {
   const { t } = useAdminCopy();
-  const mailSettingsRef = useRef<HTMLDivElement>(null);
+  const mailSettingsRef = useRef<HTMLDetailsElement>(null);
   const [emailPasswordEnabled, setEmailPasswordEnabled] = useState(true);
   const [emailVerificationEnabled, setEmailVerificationEnabled] = useState(false);
   const [emailFromAddress, setEmailFromAddress] = useState("");
@@ -244,13 +245,14 @@ export function IdentityConfigurationPanel({
           {busy ? t("saving") : t("saveAndApplyNow")}
         </button>
       </PageAction>
-      <section className="identity-section" aria-labelledby="identity-basic-title">
-        <div className="identity-section-heading">
-          <div>
-            <h3 className="admin-section-title" id="identity-basic-title">
-              {t("signInAndSignUp")}
-            </h3>
-          </div>
+      <section
+        className="admin-card user-app-card identity-section"
+        aria-labelledby="identity-basic-title"
+      >
+        <div className="user-app-card-head">
+          <h3 className="admin-section-title" id="identity-basic-title">
+            {t("signInAndSignUp")}
+          </h3>
         </div>
         <div className="identity-method-grid">
           <MethodCard
@@ -280,35 +282,37 @@ export function IdentityConfigurationPanel({
             onChange={setPhoneEnabled}
           />
         </div>
-        <div
+        <details
           id="identity-mail-settings"
           ref={mailSettingsRef}
+          open={highlightMailSettings || undefined}
           className={`identity-mail-settings${emailVerificationEnabled ? " active" : ""}${highlightMailSettings ? " is-highlighted" : ""}`}
         >
-          {highlightMailSettings && onBackToFeatures !== undefined && (
-            <div className="identity-mail-anchor-banner">
-              <span>{t("locatedAtSenderEmail")}</span>
-              <button type="button" className="identity-mail-back-btn" onClick={onBackToFeatures}>
-                {t("backToFeatures")}
-              </button>
-            </div>
-          )}
-          <div className="identity-inline-heading">
-            <span className="identity-inline-icon">
+          <summary className="identity-disclosure-summary">
+            <span className="identity-inline-icon" aria-hidden="true">
               <MailOutlined />
             </span>
-            <span>
-              <strong>{t("senderEmailAndSmtp")}</strong>
-              <small>
-                {emailVerificationEnabled ? t("emailCodeNeedsSmtp") : t("smtpUnlocksFeatures")}
-              </small>
-            </span>
-            <span className={`identity-state${value.emailVerificationEnabled ? " active" : ""}`}>
+            <strong className="identity-disclosure-name">{t("senderEmailAndSmtp")}</strong>
+            <AgentStatusTag
+              tone={value.emailVerificationEnabled ? "green" : "neutral"}
+              dot={value.emailVerificationEnabled}
+              className="identity-state"
+            >
               {value.emailVerificationEnabled ? t("statusOn") : t("statusOff")}
-            </span>
-          </div>
-          <details open={highlightMailSettings || undefined}>
-            <summary>{t("configureSenderEmail")}</summary>
+            </AgentStatusTag>
+          </summary>
+          <div className="identity-disclosure-body">
+            {highlightMailSettings && onBackToFeatures !== undefined && (
+              <div className="identity-mail-anchor-banner">
+                <span>{t("locatedAtSenderEmail")}</span>
+                <button type="button" className="identity-mail-back-btn" onClick={onBackToFeatures}>
+                  {t("backToFeatures")}
+                </button>
+              </div>
+            )}
+            <p className="identity-disclosure-hint">
+              {emailVerificationEnabled ? t("emailCodeNeedsSmtp") : t("smtpUnlocksFeatures")}
+            </p>
             <div className="identity-field-grid identity-mail-field-grid">
               <label>
                 <span>{t("senderName")}</span>
@@ -380,23 +384,24 @@ export function IdentityConfigurationPanel({
                 </span>
               </label>
             </div>
-          </details>
-        </div>
-        <div className={`identity-sms-settings${phoneEnabled ? " active" : ""}`}>
-          <div className="identity-inline-heading">
-            <span className="identity-inline-icon">
+          </div>
+        </details>
+        <details className={`identity-sms-settings${phoneEnabled ? " active" : ""}`}>
+          <summary className="identity-disclosure-summary">
+            <span className="identity-inline-icon" aria-hidden="true">
               <MobileOutlined />
             </span>
-            <span>
-              <strong>{t("smsConnection")}</strong>
-              {phoneEnabled && <small>{t("phoneNeedsWebhook")}</small>}
-            </span>
-            <span className={`identity-state${value.phoneEnabled ? " active" : ""}`}>
+            <strong className="identity-disclosure-name">{t("smsConnection")}</strong>
+            <AgentStatusTag
+              tone={value.phoneEnabled ? "green" : "neutral"}
+              dot={value.phoneEnabled}
+              className="identity-state"
+            >
               {value.phoneEnabled ? t("statusOn") : t("statusOff")}
-            </span>
-          </div>
-          <details>
-            <summary>{t("configureSms")}</summary>
+            </AgentStatusTag>
+          </summary>
+          <div className="identity-disclosure-body">
+            {phoneEnabled && <p className="identity-disclosure-hint">{t("phoneNeedsWebhook")}</p>}
             <div className="identity-field-grid">
               <label>
                 <span>Webhook URL</span>
@@ -425,89 +430,92 @@ export function IdentityConfigurationPanel({
                 </span>
               </label>
             </div>
-          </details>
-        </div>
-      </section>
-
-      <section className="identity-section" aria-labelledby="identity-provider-title">
-        <div className="identity-section-heading">
-          <div>
-            <h3 className="admin-section-title" id="identity-provider-title">
-              {t("thirdPartySignIn")}
-            </h3>
-          </div>
-          <span className="identity-provider-count">{t("enabledOf4", enabledProviders)}</span>
-        </div>
-        <details>
-          <summary>{t("configureProviders")}</summary>
-          <div className="identity-provider-grid">
-            {providers.map((provider) => {
-              const metadata = providerMetadata(t)[provider.key];
-              const ready =
-                provider.clientId.trim() !== "" &&
-                (provider.secretConfigured || provider.clientSecret.trim() !== "");
-              return (
-                <article
-                  key={provider.key}
-                  className={`identity-provider-card${provider.enabled ? " enabled" : ""}`}
-                  data-provider={provider.key}
-                >
-                  <div className="identity-provider-heading">
-                    <span className={`identity-provider-glyph ${metadata.tone}`}>
-                      {metadata.glyph}
-                    </span>
-                    <span>
-                      <strong>{metadata.name}</strong>
-                    </span>
-                    <Toggle
-                      checked={provider.enabled}
-                      label={t(
-                        "providerSignIn",
-                        provider.enabled ? t("close") : t("turnOn"),
-                        metadata.name,
-                      )}
-                      onChange={(enabled) => updateProvider(provider.key, { enabled })}
-                    />
-                  </div>
-                  <div className="identity-provider-fields">
-                    <label>
-                      <span>Client ID</span>
-                      <input
-                        value={provider.clientId}
-                        placeholder={`${metadata.name} Client ID`}
-                        onChange={(event) =>
-                          updateProvider(provider.key, { clientId: event.target.value })
-                        }
-                      />
-                    </label>
-                    <label>
-                      <span>Client Secret</span>
-                      <span className="identity-secret-field">
-                        <KeyOutlined />
-                        <input
-                          type="password"
-                          value={provider.clientSecret}
-                          placeholder={
-                            provider.secretConfigured
-                              ? t("configuredLeaveBlank")
-                              : t("enterClientSecret")
-                          }
-                          onChange={(event) =>
-                            updateProvider(provider.key, { clientSecret: event.target.value })
-                          }
-                        />
-                      </span>
-                    </label>
-                  </div>
-                  <div className={`identity-provider-readiness${ready ? " ready" : ""}`}>
-                    {ready && <CheckCircleFilled />}
-                    {ready ? t("credentialsComplete") : t("needsClientIdSecret")}
-                  </div>
-                </article>
-              );
-            })}
           </div>
         </details>
+      </section>
+
+      <section
+        className="admin-card user-app-card identity-section"
+        aria-labelledby="identity-provider-title"
+      >
+        <div className="user-app-card-head">
+          <h3 className="admin-section-title" id="identity-provider-title">
+            {t("thirdPartySignIn")}
+          </h3>
+          <span className="identity-provider-count">{t("enabledOf4", enabledProviders)}</span>
+        </div>
+        <div className="user-app-card-body">
+          <details>
+            <summary>{t("configureProviders")}</summary>
+            <div className="identity-provider-grid">
+              {providers.map((provider) => {
+                const metadata = providerMetadata(t)[provider.key];
+                const ready =
+                  provider.clientId.trim() !== "" &&
+                  (provider.secretConfigured || provider.clientSecret.trim() !== "");
+                return (
+                  <article
+                    key={provider.key}
+                    className={`identity-provider-card${provider.enabled ? " enabled" : ""}`}
+                    data-provider={provider.key}
+                  >
+                    <div className="identity-provider-heading">
+                      <span className={`identity-provider-glyph ${metadata.tone}`}>
+                        {metadata.glyph}
+                      </span>
+                      <span>
+                        <strong>{metadata.name}</strong>
+                      </span>
+                      <Toggle
+                        checked={provider.enabled}
+                        label={t(
+                          "providerSignIn",
+                          provider.enabled ? t("close") : t("turnOn"),
+                          metadata.name,
+                        )}
+                        onChange={(enabled) => updateProvider(provider.key, { enabled })}
+                      />
+                    </div>
+                    <div className="identity-provider-fields">
+                      <label>
+                        <span>Client ID</span>
+                        <input
+                          value={provider.clientId}
+                          placeholder={`${metadata.name} Client ID`}
+                          onChange={(event) =>
+                            updateProvider(provider.key, { clientId: event.target.value })
+                          }
+                        />
+                      </label>
+                      <label>
+                        <span>Client Secret</span>
+                        <span className="identity-secret-field">
+                          <KeyOutlined />
+                          <input
+                            type="password"
+                            value={provider.clientSecret}
+                            placeholder={
+                              provider.secretConfigured
+                                ? t("configuredLeaveBlank")
+                                : t("enterClientSecret")
+                            }
+                            onChange={(event) =>
+                              updateProvider(provider.key, { clientSecret: event.target.value })
+                            }
+                          />
+                        </span>
+                      </label>
+                    </div>
+                    <div className={`identity-provider-readiness${ready ? " ready" : ""}`}>
+                      {ready && <CheckCircleFilled />}
+                      {ready ? t("credentialsComplete") : t("needsClientIdSecret")}
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          </details>
+        </div>
       </section>
     </form>
   );

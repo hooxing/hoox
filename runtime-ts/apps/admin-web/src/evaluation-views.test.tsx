@@ -1237,6 +1237,35 @@ describe("返回原处与落点", () => {
   });
 });
 
+describe("从 Agent 发起评测时的默认评测集", () => {
+  it("预选这个 Agent 最近测过的那套，没测过则不预选", async () => {
+    const [suite] = (await createRedesignApiFixture().listSuites({})).items;
+    if (!suite) throw new Error("缺少评测集样本");
+    const listSuites = vi.fn(async () => ({
+      canCreate: true,
+      items: [{ ...suite, suiteId: "suite_newest", name: "别人的新评测集" }, suite],
+    }));
+    const path = "/agent-definitions/agent_refund?tab=verify&launch=1";
+
+    const tested = createRedesignApiFixture({
+      listSuites,
+      listAgentBatches: vi.fn(async () => ({ items: [newer] })),
+    });
+    await open(tested, path);
+    expect(tested.getSuite).toHaveBeenCalledWith("suite_refund");
+    expect(tested.getSuite).not.toHaveBeenCalledWith("suite_newest");
+
+    const untested = createRedesignApiFixture({
+      listSuites,
+      listAgentBatches: vi.fn(async () => ({ items: [] })),
+    });
+    const root = await open(untested, path);
+    expect(untested.getSuite).not.toHaveBeenCalled();
+    expect(button(root, "开始运行").disabled).toBe(true);
+    expect(root.querySelector(".ev-launch-summary")?.textContent).toContain("请选择活跃评测集");
+  });
+});
+
 describe("结果与对比", () => {
   it("连跑卡片只把未通过的题画成红色", async () => {
     const samples = [

@@ -215,17 +215,36 @@ function EvaluationLaunchForm({
     gcTime: 0,
   });
 
-  // 默认选中第一个活跃评测集（若未指定）。
-  useEffect(() => {
-    if (suiteId !== "" || !suitesQuery.data) return;
-    const firstActive = suitesQuery.data.items.find((item) => item.status === "active");
-    if (firstActive) setSuiteId(firstActive.suiteId);
-  }, [suiteId, suitesQuery.data]);
-
   const activeSuites = useMemo(
     () => (suitesQuery.data?.items ?? []).filter((item) => item.status === "active"),
     [suitesQuery.data],
   );
+
+  // 按最近一次评测从新到旧，每套题一条。
+  const recentBatchesQuery = useQuery({
+    queryKey: evaluationRedesignKey(session, "launch-recent-batches", ownDefinitionId),
+    queryFn: () =>
+      guard.run(() =>
+        api.listAgentBatches({ definitionId: ownDefinitionId, latestPerSuite: true, limit: 100 }),
+      ),
+    enabled: ownDefinitionId !== "" && !initialSuiteId,
+    staleTime: 0,
+    gcTime: 0,
+    retry: false,
+  });
+
+  // 未指定评测集时的默认项。从某个 Agent 进来只预选它最近测过的那套，没测过或读不到就留给用户选，
+  // 免得直接开始时跑了不相干的题。
+  useEffect(() => {
+    if (suiteId !== "") return;
+    const preferred =
+      ownDefinitionId === ""
+        ? activeSuites[0]?.suiteId
+        : recentBatchesQuery.data?.items.find((batch) =>
+            activeSuites.some((item) => item.suiteId === batch.suiteId),
+          )?.suiteId;
+    if (preferred) setSuiteId(preferred);
+  }, [suiteId, ownDefinitionId, activeSuites, recentBatchesQuery.data]);
 
   const pickerRevisionMap = useMemo(
     () => buildRevisionLabelMap(revisionsQuery.data?.items ?? []),
@@ -965,7 +984,9 @@ function EvaluationLaunchForm({
               </details>
             </>
           ) : (
-            <Typography.Text type="secondary">{t("preflightHintAddTarget")}</Typography.Text>
+            <Typography.Text type="secondary">
+              {t(targets.length > 0 && !suiteId ? "selectActiveSuite" : "preflightHintAddTarget")}
+            </Typography.Text>
           )}
 
           {launchMutation.isError &&

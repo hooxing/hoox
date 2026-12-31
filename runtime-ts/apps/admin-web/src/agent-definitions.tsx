@@ -62,7 +62,6 @@ import {
   AgentPublishModal,
   canPublishAgentRevision,
   findOnlineRevision,
-  useAgentRecentEvaluationBatches,
 } from "./agent-evaluations.js";
 import {
   type AgentDraftWorkspace,
@@ -109,7 +108,11 @@ import {
   defaultEvaluationRedesignApi,
   type EvaluationRedesignApiContract,
 } from "./evaluation-redesign-api.js";
-import { formatPassRate, triggerBlobDownload } from "./evaluation-redesign-session.js";
+import {
+  formatPassRate,
+  isBatchActive,
+  triggerBlobDownload,
+} from "./evaluation-redesign-session.js";
 import {
   type AgentRevisionSummaryItem,
   buildRevisionLabelMap,
@@ -131,6 +134,7 @@ import {
   type UpdateUserAppSettingsInput,
   USER_APP_FALLBACK_AGENT_ID,
   type UserAppSettingsDto,
+  userAppHref,
 } from "./user-app-api.js";
 import { RebindUserAppModal } from "./user-app-modals.js";
 
@@ -2077,12 +2081,23 @@ function AgentHistory({
     return () => window.removeEventListener("beforeunload", handleBeforeUnload);
   }, [isDraftDirty, isReadOnly]);
 
-  const recentEvalBatches = useAgentRecentEvaluationBatches({
-    api: evaluationRedesignApi,
-    session,
-    definitionId: id,
-    read: readEvaluation,
-    enabled: canManage && activeTab === "delivery" && latestDraft !== undefined,
+  const revisionEvaluation = useQuery({
+    queryKey: agentSessionKey(session, "revision-evaluation", id, deliveryRevisionId),
+    queryFn: () =>
+      readEvaluation(() =>
+        evaluationRedesignApi.listAgentBatches({
+          definitionId: id,
+          revisionId: deliveryRevisionId!,
+          limit: 1,
+        }),
+      ),
+    enabled: canManage && activeTab === "delivery" && deliveryRevisionId !== undefined,
+    gcTime: 0,
+    retry: false,
+    refetchInterval: (query) => {
+      const status = query.state.data?.items[0]?.status;
+      return status && isBatchActive(status) ? 2_000 : false;
+    },
   });
 
   const guardedOpenSuite = onOpenSuite
@@ -2429,9 +2444,9 @@ function AgentHistory({
     }
   };
 
-  const activeRevisionBatch = deliveryRevisionId
-    ? recentEvalBatches.batches.find((batch) => batch.target.revisionId === deliveryRevisionId)
-    : undefined;
+  const activeRevisionBatch = revisionEvaluation.data?.items.find(
+    (batch) => batch.target.revisionId === deliveryRevisionId,
+  );
 
   function action(write: () => Promise<unknown>, successMsg: string) {
     void run(write, successMsg).catch(() => undefined);
@@ -2858,11 +2873,7 @@ function AgentHistory({
               className="admin-card agent-delivery-strip agent-delivery-channels"
               aria-label={t("agentDelivery")}
             >
-              <div
-                className={`agent-delivery-col${
-                  isLiveInUserApp ? " is-active" : isBoundButClosed ? " is-warning" : ""
-                }`}
-              >
+              <div className="agent-delivery-col">
                 <div className="agent-delivery-row">
                   <div className="agent-delivery-title">
                     <strong>{t("agentDeliverUserApp")}</strong>
@@ -2931,7 +2942,13 @@ function AgentHistory({
                     ) : deliverySettings?.enabled ? (
                       <span>{t("agentUserAppServingOther", currentBoundAgentName)} · </span>
                     ) : null}
-                    <code className="agent-mono">{publicUserAppUrl()}</code>
+                    {deliverySettings?.enabled ? (
+                      <a href={userAppHref()} target="_blank" rel="noreferrer">
+                        <code className="agent-mono">{publicUserAppUrl()}</code>
+                      </a>
+                    ) : (
+                      <code className="agent-mono">{publicUserAppUrl()}</code>
+                    )}
                   </p>
                 ) : isRevoked ? (
                   <p className="agent-delivery-note">{t("revokedCannotConnect")}</p>

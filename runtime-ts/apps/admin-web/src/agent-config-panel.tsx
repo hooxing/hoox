@@ -932,22 +932,23 @@ export function AgentConfigPanel({
       string,
       { readonly key: string; readonly batchName: string; readonly names: string[] }
     >();
+    // 查不到的工具不进摘要，不露版本编号；可用性已知时另有「N 项不可用」。
     const ordered: (
       | { readonly kind: "group"; readonly groupKey: string }
-      | {
-          readonly kind: "single";
-          readonly key: string;
-          readonly label: string;
-          readonly warn: boolean;
-        }
+      | { readonly kind: "single"; readonly key: string; readonly label: string }
     )[] = [];
+    let unnamed = 0;
 
     for (const tool of configured.externalTools) {
       const opt = externalToolOptions.find(
         (candidate) => candidate.toolVersionId === tool.versionId,
       );
-      const batchName = opt?.batchName.trim();
-      if (opt && batchName) {
+      if (!opt) {
+        unnamed += 1;
+        continue;
+      }
+      const batchName = opt.batchName.trim();
+      if (batchName) {
         const groupKey = `${opt.source}\0${batchName}`;
         const existing = grouped.get(groupKey);
         if (existing) {
@@ -961,18 +962,13 @@ export function AgentConfigPanel({
           ordered.push({ kind: "group", groupKey });
         }
       } else {
-        ordered.push({
-          kind: "single",
-          key: tool.versionId,
-          label: opt?.modelToolName || tool.versionId,
-          warn: availabilityKnown && !opt,
-        });
+        ordered.push({ kind: "single", key: tool.versionId, label: opt.modelToolName });
       }
     }
 
-    return ordered.map((entry) => {
+    const chips = ordered.map((entry) => {
       if (entry.kind === "single") {
-        return { key: entry.key, label: entry.label, warn: entry.warn };
+        return { key: entry.key, label: entry.label };
       }
       const group = grouped.get(entry.groupKey)!;
       return {
@@ -984,6 +980,10 @@ export function AgentConfigPanel({
         title: `${group.batchName}: ${group.names.join(", ")}`,
       };
     });
+    if (!availabilityKnown && unnamed > 0) {
+      chips.push({ key: "unnamed", label: t("itemCount", unnamed) });
+    }
+    return chips;
   }, [availabilityKnown, configured, externalToolOptions, t]);
 
   // Skill summary chips
@@ -1345,7 +1345,7 @@ export function AgentConfigPanel({
                 }}
               />
               <div>
-                <strong>{t("unavailableVersionRevoked", tool.versionId)}</strong>
+                <strong>{t("unavailableVersionRevoked")}</strong>
                 <span className="agent-tag is-warn">{t("unavailable")}</span>
               </div>
             </label>

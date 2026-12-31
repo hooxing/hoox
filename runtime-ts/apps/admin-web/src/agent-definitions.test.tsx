@@ -1160,6 +1160,46 @@ describe("后台 Agent 管理", () => {
     const delivery = container.querySelector(".agent-delivery-strip");
     expect(delivery?.textContent).toContain("已停用");
     expect(delivery?.textContent).not.toContain("对外服务");
+    expect(delivery?.querySelector('a[href="/app"]')).toBeNull();
+  });
+
+  it("版本详情按当前查看的版本读取它最近一次评测", async () => {
+    const evaluation = evaluationFixture();
+    evaluation.listAgentBatches = vi.fn(async (query) => ({
+      items: [
+        {
+          suiteName: query.revisionId === previous.id ? "旧版回归" : "线上回归",
+          status: "completed",
+          passedCases: 3,
+          failedCases: 1,
+          passRate: 0.75,
+          target: { definitionId: query.definitionId, revisionId: query.revisionId },
+        },
+      ],
+    })) as unknown as EvaluationRedesignApiContract["listAgentBatches"];
+    const container = render(
+      <AgentDefinitionsPage
+        api={fixture(true)}
+        evaluationRedesignApi={evaluation}
+        destination={{ kind: "detail", id: definition.id }}
+        onOpen={vi.fn()}
+        onBack={vi.fn()}
+      />,
+    );
+    await settle();
+    clickTab(container, "发布与交付");
+    await settle();
+    // 没有待发布草稿时也能看到线上版的结果。
+    expect(container.textContent).toContain("最近评测：线上回归 通过 3/4");
+    expect(evaluation.listAgentBatches).toHaveBeenLastCalledWith({
+      definitionId: definition.id,
+      revisionId: current.id,
+      limit: 1,
+    });
+    const rows = container.querySelectorAll<HTMLElement>(".agent-rev-item");
+    act(() => button(rows[1] as ParentNode, "查看差异").click());
+    await settle();
+    expect(container.textContent).toContain("最近评测：旧版回归 通过 3/4");
   });
 
   it("紧急撤销必须显式确认并告知在途 Run 的后果", async () => {
@@ -3286,10 +3326,11 @@ describe("后台 Agent 管理", () => {
     // 不应因为存在更早的旧草稿而弹出黄色催发布横幅
     expect(container.textContent).not.toContain("尚未发布，工作台当前仍使用");
     clickTab(container, "发布与交付");
-    // 交付区使用部署配置的公共入口，且不重复放置顶栏已有的「打开用户端」链接。
+    // 交付区使用部署配置的公共入口。
     expect(container.querySelector('a[href*="?agent="]')).toBeNull();
-    expect(container.querySelector(".agent-delivery-address code")?.textContent).toContain("/app");
-    expect(container.querySelector('.agent-delivery-strip a[href="/app"]')).toBeNull();
+    const userAppLink = container.querySelector<HTMLAnchorElement>('a[href="/app"]');
+    expect(userAppLink?.textContent).toContain("/app");
+    expect(userAppLink?.target).toBe("_blank");
     // 维护人展示 createdByDisplayName，绝不泄漏原始 UUID
     expect(container.textContent).toContain("林晓");
     expect(container.textContent).not.toContain("usr_01955555-aaaa");

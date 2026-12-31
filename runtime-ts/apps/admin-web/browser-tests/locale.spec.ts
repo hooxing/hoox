@@ -1878,6 +1878,7 @@ test.describe("Admin trim batch 3", () => {
       const userAppUrl = `${userAppOrigin}/`;
       const address = page.locator(".agent-delivery-address");
       await expect(address.locator("code")).toHaveText(userAppUrl);
+      await expect(address.getByRole("link")).toHaveAttribute("href", userAppUrl);
       const revisionNotes = page.locator(".agent-notes-banner");
       await expect(revisionNotes).not.toContainText("sha256:");
       await expect(revisionNotes).not.toContainText(revision.digest.slice(0, 12));
@@ -1892,6 +1893,14 @@ test.describe("Admin trim batch 3", () => {
       await expect
         .poll(() => page.evaluate(() => navigator.clipboard.readText()))
         .toBe(revision.digest);
+      // 不含空格的长版本说明在版本卡内换行，不横跨到对比列。
+      const note = page.locator(".agent-rev-item-notes").first();
+      await note.evaluate((element) => {
+        element.textContent = "release_summary_".repeat(8);
+      });
+      expect(
+        await note.evaluate((element) => element.scrollWidth - element.clientWidth),
+      ).toBeLessThanOrEqual(0);
     });
   }
   test("publishes the draft, switches the user app, and exports the released YAML", async ({

@@ -1370,4 +1370,63 @@ describe("运行筛查管理后台前端", () => {
     const perAgentBtn = findButton(root, "按 Agent 单独设置");
     expect(perAgentBtn.classList.contains("ant-btn-link")).toBe(false);
   });
+
+  it.each([
+    ["空间目录", (mocks: ReturnType<typeof createMocks>) => mocks.tenantApi.listTenants],
+    ["跨空间批次", (mocks: ReturnType<typeof createMocks>) => mocks.screeningApi.listGroups],
+    ["当前空间批次", (mocks: ReturnType<typeof createMocks>) => mocks.screeningApi.listBatches],
+  ])("%s读取失败时只显示错误，不显示空态", async (_, read) => {
+    const mocks = createMocks();
+    vi.mocked(mocks.screeningApi.listGroups).mockResolvedValue({ items: [] });
+    vi.mocked(mocks.screeningApi.listBatches).mockResolvedValue({ items: [] });
+    vi.mocked(read(mocks) as () => Promise<never>).mockRejectedValue(
+      new AdminApiError("无法连接后台控制服务。", 503, true),
+    );
+    const root = renderApp("tab=runs&screen=1", mocks);
+    await settle();
+    expect(root.querySelector(".ant-alert-error")).not.toBeNull();
+    expect(root.querySelector(".ant-empty")).toBeNull();
+    expect(root.textContent).not.toContain("暂无筛查批次");
+  });
+
+  async function openSettings(mocks: ReturnType<typeof createMocks>) {
+    vi.mocked(mocks.screeningApi.getSettings).mockResolvedValue({
+      credentialConfigured: true,
+      automatic: { enabled: true, agentDefinitionIds: [], allSpaces: true },
+      disclosure: { zh: "", en: "" },
+    });
+    const root = renderApp("tab=runs&screen=1", mocks);
+    await settle();
+    await act(async () => {
+      findButton(root, "设置在平台管理").click();
+    });
+    await settle();
+    return root;
+  }
+
+  it("选定范围一个 Agent 都没选时不预览也不能保存", async () => {
+    const mocks = createMocks();
+    const root = await openSettings(mocks);
+    const previews = vi.mocked(mocks.screeningApi.previewGroup).mock.calls.length;
+    const selected = [...root.querySelectorAll("label")].find(
+      (label) => label.textContent === "仅选定 Agent",
+    );
+    await act(async () => {
+      selected?.click();
+    });
+    await settle();
+    expect(findButton(root, "保存配置").disabled).toBe(true);
+    expect(mocks.screeningApi.previewGroup).toHaveBeenCalledTimes(previews);
+    expect(root.querySelector(".screening-estimate-grid")).toBeNull();
+  });
+
+  it("费用估算失败时不说近 7 天无对话", async () => {
+    const mocks = createMocks();
+    vi.mocked(mocks.screeningApi.previewGroup).mockRejectedValue(
+      new AdminApiError("无法连接后台控制服务。", 503, true),
+    );
+    const root = await openSettings(mocks);
+    expect(mocks.screeningApi.previewGroup).toHaveBeenCalled();
+    expect(root.textContent).not.toContain("近 7 天无已完成对话");
+  });
 });

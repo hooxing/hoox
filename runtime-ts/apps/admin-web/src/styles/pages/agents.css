@@ -1116,6 +1116,7 @@
   border: 1px solid var(--border-hairline);
   border-radius: 14px;
   background: var(--surface-card);
+  overflow-wrap: anywhere;
   transition:
     border-color var(--motion-fast) ease,
     background var(--motion-fast) ease;

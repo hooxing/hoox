@@ -1330,6 +1330,7 @@ describe("Agent 卡片列表、共用顶栏与左配置右试跑", () => {
             { kind: "mcp", versionId: "etv_1" },
             { kind: "mcp", versionId: "etv_2" },
             { kind: "mcp", versionId: "etv_3" },
+            { kind: "mcp", versionId: "etv_revoked" },
           ],
           clientTools: [],
           toolCallingMode: "native",
@@ -1405,6 +1406,7 @@ describe("Agent 卡片列表、共用顶栏与左配置右试跑", () => {
     const extTags = [...(extRow?.querySelectorAll(".agent-tag") ?? [])];
     expect(extTags.map((el) => el.textContent?.trim())).toEqual([
       "电商售后客服 Mock API · 3 个工具",
+      "1 项不可用",
     ]);
 
     const memRow = rows.find((row) => row.textContent?.includes("长期记忆"));
@@ -1413,5 +1415,17 @@ describe("Agent 卡片列表、共用顶栏与左配置右试跑", () => {
     );
     expect(inertTag).toBeDefined();
     expect(inertTag?.classList.contains("is-warn")).toBe(false);
+
+    // 不可用工具在摘要和抽屉里都不露版本编号，仍可逐项移除。
+    expect(extRow?.textContent).not.toContain("etv_revoked");
+    act(() => extRow?.querySelector<HTMLButtonElement>("button")?.click());
+    await settle();
+    const gone = [...document.querySelectorAll<HTMLElement>(".agent-drawer-opt")].find((el) =>
+      el.textContent?.includes("已不可选版本"),
+    );
+    expect(gone?.textContent).not.toContain("etv_revoked");
+    act(() => gone?.querySelector<HTMLInputElement>("input")?.click());
+    await settle();
+    expect(extRow?.textContent).not.toContain("项不可用");
   });
 });

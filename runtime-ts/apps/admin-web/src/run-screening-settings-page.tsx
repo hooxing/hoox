@@ -94,10 +94,18 @@ export function RunScreeningSettingsPage({
     [autoScopeMode, selectedAgentIds],
   );
 
+  // 空数组在服务端表示全部 Agent，选定模式没选任何一项时不能预览或保存。
+  const selectionEmpty = autoScopeMode === "selected" && selectedAgentIds.length === 0;
+
   // 开启或查看全量筛查配置时，用近 7 天真实运行量估算每 7 天和每 30 天费用。
   const readable = settings !== undefined;
   useEffect(() => {
     if (!readable) return;
+    if (selectionEmpty) {
+      setEstimate(undefined);
+      setEstimating(false);
+      return;
+    }
     let active = true;
     setEstimating(true);
     const now = new Date();
@@ -121,7 +129,7 @@ export function RunScreeningSettingsPage({
     return () => {
       active = false;
     };
-  }, [api, effectiveAgentIds, readable]);
+  }, [api, effectiveAgentIds, readable, selectionEmpty]);
 
   const trimmedKey = apiKeyInput.trim();
   const willHaveKey = clearKey ? false : Boolean(settings?.credentialConfigured || trimmedKey);
@@ -193,7 +201,7 @@ export function RunScreeningSettingsPage({
           <Button
             type="primary"
             loading={saving}
-            disabled={!settings || loading}
+            disabled={!settings || loading || (willHaveKey && selectionEmpty)}
             onClick={handleSaveClick}
           >
             {t("screeningSaveSettingsBtn")}
@@ -358,7 +366,7 @@ export function RunScreeningSettingsPage({
                 <div className="screening-form-field">
                   {estimating ? (
                     <p className="screening-form-hint">{t("screeningEstimateLoading")}</p>
-                  ) : estimate && weeklyRuns > 0 ? (
+                  ) : !estimate ? null : weeklyRuns > 0 ? (
                     <>
                       <div className="screening-estimate-grid">
                         <div>

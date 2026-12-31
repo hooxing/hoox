@@ -545,7 +545,7 @@ export const zhCN = {
   ptcNoClientTools: "不支持客户端工具",
   switchToNative: "切回原生调用",
   publishedExternalToolsSelected: "已发布外部工具（已选 {1} 项）",
-  unavailableVersionRevoked: "已不可选版本：{1}（可能已撤销）",
+  unavailableVersionRevoked: "已不可选版本（可能已撤销）",
   unavailable: "已不可选",
   noClientToolsDeclared: "暂未声明客户端工具。",
   unnamedClientTool: "未命名客户端工具",

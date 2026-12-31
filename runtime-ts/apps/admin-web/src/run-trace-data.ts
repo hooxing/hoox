@@ -225,13 +225,12 @@ export function stepsFromTrajectory(
     };
     if (record.kind === "system") {
       const model = object(detail?.model);
-      const providerKey = string(model?.provider).trim();
-      const modelId = string(model?.id).trim();
-      const providerName = providerKey ? (providerNames?.get(providerKey) ?? providerKey) : "";
-      const text =
-        providerName || modelId
-          ? [providerName, modelId].filter(Boolean).join(" / ")
-          : record.summary;
+      // 原摘要带内部 providerKey；有模型信息时只用供应商名称和模型名。
+      const text = model
+        ? [providerNames?.get(string(model.provider).trim()), string(model.id).trim()]
+            .filter(Boolean)
+            .join(" / ")
+        : record.summary;
       return { ...base, kind: "system", text };
     }
     if (record.kind === "user") {

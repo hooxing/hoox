@@ -336,11 +336,8 @@
 .screening-estimate-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
-}
-
-.screening-estimate-grid > div {
-  padding: 12px 16px;
+  gap: var(--space-3);
+  padding: var(--space-4);
   border-radius: 14px;
   background: var(--surface-subtle);
   border: 1px solid var(--border-hairline);
@@ -355,10 +352,29 @@
 .screening-estimate-grid strong {
   display: block;
   margin-top: 2px;
-  font-size: 13.5px;
+  font-size: 15px;
   font-weight: var(--weight-bold);
   color: var(--ink-primary);
   font-variant-numeric: tabular-nums;
+}
+
+/* 设置页每项单独成卡。 */
+.screening-settings .screening-estimate-grid {
+  gap: 10px;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+.screening-settings .screening-estimate-grid > div {
+  padding: 12px 16px;
+  border-radius: 14px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border-hairline);
+}
+
+.screening-settings .screening-estimate-grid strong {
+  font-size: 13.5px;
 }
 
 /* ── 证据抽屉与运行详情归因横幅 ── */

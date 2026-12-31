@@ -441,6 +441,9 @@ export function AgentScreeningList({
   const [loading, setLoading] = useState(true);
   const [spaceLoading, setSpaceLoading] = useState(false);
   const [error, setError] = useState<string>();
+  const [tenantsError, setTenantsError] = useState<string>();
+  const [groupsFailed, setGroupsFailed] = useState(false);
+  const [spaceFailed, setSpaceFailed] = useState(false);
   const [notice, setNotice] = useState<string>();
 
   const [launchOpen, setLaunchOpen] = useState(false);
@@ -450,7 +453,10 @@ export function AgentScreeningList({
   useEffect(() => {
     let active = true;
     void Promise.all([
-      tenantApi.listTenants().catch(() => [] as readonly IntegrationTenantDto[]),
+      tenantApi.listTenants().catch((caught) => {
+        if (active) setTenantsError(adminErrorMessage(caught, t));
+        return [] as readonly IntegrationTenantDto[];
+      }),
       agentApi.listAgentDefinitions().catch(() => ({ items: [] })),
     ])
       .then(([tenantItems, defs]) => {
@@ -483,6 +489,7 @@ export function AgentScreeningList({
   const loadGroups = useCallback(async () => {
     setLoading(true);
     setError(undefined);
+    setGroupsFailed(false);
     try {
       const [loadedSettings, page] = await Promise.all([
         screeningApi.getSettings(),
@@ -492,6 +499,7 @@ export function AgentScreeningList({
       setGroups(page.items);
       setGroupCursor(page.nextCursor);
     } catch (caught) {
+      setGroupsFailed(true);
       setError(adminErrorMessage(caught, t));
     } finally {
       setLoading(false);
@@ -501,6 +509,7 @@ export function AgentScreeningList({
   const loadSpace = useCallback(
     async (target: string) => {
       setSpaceLoading(true);
+      setSpaceFailed(false);
       try {
         const page = await screeningApi.listBatches(target, {
           limit: 50,
@@ -508,6 +517,7 @@ export function AgentScreeningList({
         });
         setBatches(page.items);
       } catch (caught) {
+        setSpaceFailed(true);
         setError(adminErrorMessage(caught, t));
       } finally {
         setSpaceLoading(false);
@@ -644,7 +654,7 @@ export function AgentScreeningList({
           title={notice}
         />
       )}
-      {error && <Alert type="error" showIcon title={error} />}
+      {(error ?? tenantsError) && <Alert type="error" showIcon title={error ?? tenantsError} />}
 
       <div className="runs-card">
         <div className="runs-filters screening-bar">
@@ -729,9 +739,11 @@ export function AgentScreeningList({
                 </div>
               </section>
             )}
-            <div className="eval-redesign-state">
-              <Empty description={t("screeningNoBatches")} />
-            </div>
+            {!tenantsError && !groupsFailed && !spaceFailed && (
+              <div className="eval-redesign-state">
+                <Empty description={t("screeningNoBatches")} />
+              </div>
+            )}
           </>
         ) : (
           <>
@@ -772,9 +784,11 @@ export function AgentScreeningList({
                     <Spin aria-label={t("loadingEllipsis2")} />
                   </div>
                 ) : singleBatches.length === 0 ? (
-                  <p className="screening-form-hint screening-single-empty">
-                    {t("screeningNoSingleBatches")}
-                  </p>
+                  !spaceFailed && (
+                    <p className="screening-form-hint screening-single-empty">
+                      {t("screeningNoSingleBatches")}
+                    </p>
+                  )
                 ) : (
                   <ScreeningBatchTable
                     rows={singleBatches.map((batch) => ({

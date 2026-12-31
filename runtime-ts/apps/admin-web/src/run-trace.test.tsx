@@ -704,4 +704,23 @@ describe("轨迹数据", () => {
     expect(firstRow).toContain("会话开始 · 腾讯混元 / hy4-flash");
     expect(firstRow).not.toContain("custom-0aa1014a-add");
   });
+
+  it("供应商目录读取失败时第一步只显示模型名", async () => {
+    const events = [
+      ev(1, {
+        type: "session_created",
+        model: { provider: "custom-0aa1014a-add", id: "hy4-flash" },
+      }),
+      ...sampleEvents().map((item, idx) => ({ ...item, sequence: idx + 2 })),
+    ];
+    const view = trace(apiFor(detail(true), events), {
+      modelProviderApi: {
+        listModelProviders: vi.fn(async () => Promise.reject(new Error("unavailable"))),
+      },
+    });
+    await settle();
+    const firstRow = rows(view)[0]?.textContent ?? "";
+    expect(firstRow).toContain("会话开始 · hy4-flash");
+    expect(firstRow).not.toContain("custom-0aa1014a-add");
+  });
 });

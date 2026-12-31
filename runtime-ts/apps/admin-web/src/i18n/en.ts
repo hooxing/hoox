@@ -615,7 +615,7 @@ export const en = {
   ptcNoClientTools: "Not supported with client tools",
   switchToNative: "Switch to native calling",
   publishedExternalToolsSelected: "Published external tools ({1} selected)",
-  unavailableVersionRevoked: "Unavailable version: {1} (may have been revoked)",
+  unavailableVersionRevoked: "Unavailable version (may have been revoked)",
   unavailable: "Unavailable",
   noClientToolsDeclared: "No client tools declared yet.",
   unnamedClientTool: "Unnamed client tool",

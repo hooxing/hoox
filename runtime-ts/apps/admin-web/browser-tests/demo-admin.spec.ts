@@ -178,14 +178,9 @@ test("写操作只给出说明，筛选可用，未开放页面不进导航", as
   await page.goto(`${base}/user-app?tab=branding&lang=zh-CN`);
   await page.getByRole("button", { name: "保存品牌设置" }).click();
   await expect(page.locator("#sample-notice")).toHaveText("这是示例后台，改动不会保存。");
-  // 同源但不在示例后台范围内的链接（如 /app）会被拦截，停留在当前页并提示。
-  await page.evaluate(() => {
-    const link = document.createElement("a");
-    link.href = "/app";
-    document.body.append(link);
-    link.click();
-    link.remove();
-  });
+
+  await page.goto(`${base}/${agent}?tab=delivery&lang=zh-CN`);
+  await page.locator(".agent-delivery-address a").click();
   await expect(page.locator("#sample-notice")).toHaveText("示例后台不包含这个页面。");
 
   await page.goto(`${base}/settings?lang=zh-CN`);

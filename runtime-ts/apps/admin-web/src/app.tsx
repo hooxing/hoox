@@ -42,7 +42,6 @@ import {
   createMemoryRouter,
   Navigate,
   NavLink,
-  Outlet,
   Route,
   RouterProvider,
   Routes,
@@ -122,6 +121,7 @@ import { IntegrationApiKeysPage } from "./integration-api-keys.js";
 import { IntegrationWebhooksPage } from "./integration-webhooks.js";
 import { buildPinnedModelCatalog } from "./model-config-helpers.js";
 import { PlatformBuildInfo } from "./platform-build-info.js";
+import { PlatformDate } from "./platform-page.js";
 import { PlaygroundPage } from "./playground.js";
 import { RunExplorerApi, type RunExplorerApiContract } from "./run-explorer-api.js";
 import { defaultRunScreeningApi, type RunScreeningApiContract } from "./run-screening-api.js";
@@ -292,7 +292,7 @@ function SubmissionList({
                 {submission.displayName}
               </span>
               <span className="submission-key">
-                {resolveSkillSubmissionVersionLabel(submission)}
+                {submission.publisher} · <PlatformDate value={submission.updatedAt} />
               </span>
               <span className={`status status-${submission.status}`}>
                 {statusLabels(t)[submission.status]}
@@ -581,93 +581,6 @@ function CreateSubmissionForm({
   );
 }
 
-function StatusActions({
-  submission,
-  busy,
-  onPublish,
-  onRevoke,
-  onReplace,
-}: {
-  readonly submission: SkillSubmissionViewDto;
-  readonly busy: boolean;
-  readonly onPublish: () => void;
-  readonly onRevoke: (publication: NonNullable<SkillSubmissionViewDto["currentPublished"]>) => void;
-  readonly onReplace: () => void;
-}) {
-  const { t } = useAdminCopy();
-  const [confirmingRevoke, setConfirmingRevoke] = useState(false);
-  const published =
-    submission.currentPublished ??
-    (submission.status === "published"
-      ? { submissionId: submission.submissionId, versionToken: submission.versionToken }
-      : undefined);
-  const revokingCurrentUpload = published?.submissionId === submission.submissionId;
-
-  return (
-    <section className="action-panel" aria-label={t("statusActions")}>
-      <div>
-        <h3>{t("availableActions")}</h3>
-      </div>
-      {["draft", "submitted", "approved"].includes(submission.status) && (
-        <div className="publish-actions">
-          <p>
-            {submission.currentPublished === undefined
-              ? t("afterPublishUsersCanInstall")
-              : t("publishedStaysNewInstalls")}
-          </p>
-          <button type="button" className="quiet-button" disabled={busy} onClick={onPublish}>
-            {t("publishSkill")}
-          </button>
-        </div>
-      )}
-      {published !== undefined && (
-        <div className="review-actions">
-          {confirmingRevoke ? (
-            <div role="alert" aria-label={t("unpublishConfirmTitle")}>
-              <p>
-                {t("unpublishConsequence")}
-                {revokingCurrentUpload ? "" : t("uploadStaysUnpublished")}
-              </p>
-              <button
-                type="button"
-                className="danger-button"
-                disabled={busy}
-                onClick={() => onRevoke(published)}
-              >
-                {t("confirmUnpublish")}
-              </button>
-              <button
-                type="button"
-                className="quiet-button"
-                disabled={busy}
-                onClick={() => setConfirmingRevoke(false)}
-              >
-                {t("cancel")}
-              </button>
-            </div>
-          ) : (
-            <button
-              type="button"
-              className="danger-button"
-              disabled={busy}
-              onClick={() => setConfirmingRevoke(true)}
-            >
-              {revokingCurrentUpload ? t("unpublishSkill") : t("unpublishCurrentlyPublished")}
-            </button>
-          )}
-        </div>
-      )}
-      {(submission.status === "rejected" || submission.status === "revoked") && (
-        <p className="terminal-note">{t("packageUnpublishedHint")}</p>
-      )}
-      <button type="button" className="quiet-button" disabled={busy} onClick={onReplace}>
-        {t("uploadUpdate")}
-      </button>
-      {busy && <span className="working-note">{t("saving")}</span>}
-    </section>
-  );
-}
-
 function SubmissionDetail({
   submission,
   busy,
@@ -682,42 +595,107 @@ function SubmissionDetail({
   readonly onReplace: () => void;
 }) {
   const { t } = useAdminCopy();
+  const [confirmingRevoke, setConfirmingRevoke] = useState(false);
   const sourceUrl = safeSourceUrl(submission.sourceUrl);
   const versionDisplay = resolveSkillSubmissionVersionLabel(submission);
+  const published =
+    submission.currentPublished ??
+    (submission.status === "published"
+      ? { submissionId: submission.submissionId, versionToken: submission.versionToken }
+      : undefined);
+  const revokingCurrentUpload = published?.submissionId === submission.submissionId;
+  const canPublish = ["draft", "submitted", "approved"].includes(submission.status);
+  const updatedDate = (() => {
+    const parsed = new Date(submission.updatedAt);
+    return Number.isNaN(parsed.getTime()) ? "—" : parsed.toLocaleDateString(localeOf(t));
+  })();
+
   return (
     <article className="detail-panel">
       <header className="detail-header">
-        <div>
-          <span className="eyebrow">
-            {submission.canonicalKey} · {versionDisplay}
-          </span>
-          <h2 className="admin-section-title">{submission.displayName}</h2>
-          <p>{submission.publisher}</p>
+        <div className="detail-header-main">
+          <div className="detail-title-row">
+            <h2 className="admin-section-title">{submission.displayName}</h2>
+            <span className={`status large status-${submission.status}`}>
+              {statusLabels(t)[submission.status]}
+            </span>
+          </div>
+          <p>
+            {t(
+              "skillMetaLine",
+              submission.publisher,
+              updatedDate,
+              submission.fileCount,
+              formatBytes(submission.totalBytes),
+            )}
+          </p>
         </div>
-        <span className={`status large status-${submission.status}`}>
-          {statusLabels(t)[submission.status]}
-        </span>
+        <div className="detail-header-actions">
+          {canPublish && (
+            <button type="button" className="quiet-button" disabled={busy} onClick={onPublish}>
+              {t("publishSkill")}
+            </button>
+          )}
+          <button type="button" className="quiet-button" disabled={busy} onClick={onReplace}>
+            {t("uploadUpdate")}
+          </button>
+          {published !== undefined && !confirmingRevoke && (
+            <button
+              type="button"
+              className="danger-button"
+              disabled={busy}
+              onClick={() => setConfirmingRevoke(true)}
+            >
+              {revokingCurrentUpload ? t("unpublishSkill") : t("unpublishCurrentlyPublished")}
+            </button>
+          )}
+          {busy && <span className="working-note">{t("saving")}</span>}
+        </div>
       </header>
+
+      {published !== undefined && confirmingRevoke && (
+        <div className="skill-revoke-confirm" role="alert" aria-label={t("unpublishConfirmTitle")}>
+          <p>
+            {t("unpublishConsequence")}
+            {revokingCurrentUpload ? "" : t("uploadStaysUnpublished")}
+          </p>
+          <div className="skill-revoke-confirm-actions">
+            <button
+              type="button"
+              className="danger-button"
+              disabled={busy}
+              onClick={() => onRevoke(published)}
+            >
+              {t("confirmUnpublish")}
+            </button>
+            <button
+              type="button"
+              className="quiet-button"
+              disabled={busy}
+              onClick={() => setConfirmingRevoke(false)}
+            >
+              {t("cancel")}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {canPublish && (
+        <p className="terminal-note">
+          {submission.currentPublished === undefined
+            ? t("afterPublishUsersCanInstall")
+            : t("publishedStaysNewInstalls")}
+        </p>
+      )}
+
+      {(submission.status === "rejected" || submission.status === "revoked") && (
+        <p className="terminal-note">{t("packageUnpublishedHint")}</p>
+      )}
 
       <section className="summary-card" aria-label={t("requestSummary")}>
         <div className="summary-description">
-          <span className="eyebrow">{t("summary")}</span>
           <p>{submission.description}</p>
         </div>
-        <dl className="summary-grid">
-          <div>
-            <dt>{t("files")}</dt>
-            <dd>{submission.fileCount}</dd>
-          </div>
-          <div>
-            <dt>{t("packageSize")}</dt>
-            <dd>{formatBytes(submission.totalBytes)}</dd>
-          </div>
-          <div>
-            <dt>{t("securityStatus")}</dt>
-            <dd>{t("restricted")}</dd>
-          </div>
-        </dl>
       </section>
 
       {submission.rejectionReason !== undefined && (
@@ -727,9 +705,23 @@ function SubmissionDetail({
         </section>
       )}
 
+      <section className="entrypoint-card" aria-label="SKILL.md">
+        <div className="section-heading">
+          <h3>SKILL.md</h3>
+          <span>
+            {formatBytes(new TextEncoder().encode(submission.entrypointMarkdown).byteLength)}
+          </span>
+        </div>
+        <pre>{submission.entrypointMarkdown}</pre>
+      </section>
+
       <details className="metadata-card" aria-label={t("requestMetadata")}>
-        <summary>{t("versionAndSource")}</summary>
+        <summary>{t("skillVersionAndFiles")}</summary>
         <dl className="metadata-grid">
+          <div>
+            <dt>{t("canonicalKey")}</dt>
+            <dd>{submission.canonicalKey}</dd>
+          </div>
           <div>
             <dt>{t("formatCompatibility")}</dt>
             <dd>{submission.compatibility}</dd>
@@ -775,54 +767,33 @@ function SubmissionDetail({
             <dd>{formatDate(submission.updatedAt, t)}</dd>
           </div>
         </dl>
-      </details>
-
-      <section className="entrypoint-card" aria-label="SKILL.md">
-        <div className="section-heading">
-          <h3>SKILL.md</h3>
-          <span>
-            {formatBytes(new TextEncoder().encode(submission.entrypointMarkdown).byteLength)}
-          </span>
-        </div>
-        <pre>{submission.entrypointMarkdown}</pre>
-      </section>
-
-      <section className="files-card" aria-label={t("fileList")}>
-        <div className="section-heading">
-          <h3>{t("fileList")}</h3>
-          <span>{t("itemCount", submission.files.length)}</span>
-        </div>
-        <div className="file-table-wrap">
-          <table className="admin-table">
-            <thead>
-              <tr>
-                <th>{t("path")}</th>
-                <th>{t("mediaType")}</th>
-                <th>{t("size")}</th>
-                <th>{t("summary")}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {submission.files.map((file) => (
-                <tr key={file.path}>
-                  <td>{file.path}</td>
-                  <td>{file.mediaType}</td>
-                  <td>{formatBytes(file.sizeBytes)}</td>
-                  <td title={file.contentDigest}>{displayDigest(file.contentDigest)}</td>
+        <section className="files-card" aria-label={t("fileList")}>
+          <div className="section-heading">
+            <h3>{t("fileList")}</h3>
+            <span>{t("itemCount", submission.files.length)}</span>
+          </div>
+          <div className="file-table-wrap">
+            <table className="admin-table">
+              <thead>
+                <tr>
+                  <th>{t("path")}</th>
+                  <th>{t("mediaType")}</th>
+                  <th>{t("size")}</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </section>
-
-      <StatusActions
-        submission={submission}
-        busy={busy}
-        onPublish={onPublish}
-        onRevoke={onRevoke}
-        onReplace={onReplace}
-      />
+              </thead>
+              <tbody>
+                {submission.files.map((file) => (
+                  <tr key={file.path}>
+                    <td>{file.path}</td>
+                    <td>{file.mediaType}</td>
+                    <td>{formatBytes(file.sizeBytes)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </details>
     </article>
   );
 }
@@ -830,9 +801,11 @@ function SubmissionDetail({
 export function SkillConsole({
   apiClient = defaultApi,
   actor,
+  navigation,
 }: {
   readonly apiClient?: SkillAdminApiContract;
   readonly actor?: AdminControlActor | undefined;
+  readonly navigation?: ReactNode;
 }) {
   const { t } = useAdminCopy();
   const [submissions, setSubmissions] = useState<readonly SkillSubmissionViewDto[]>([]);
@@ -973,6 +946,7 @@ export function SkillConsole({
           </>
         }
       />
+      {navigation}
       {error !== undefined && <ErrorBanner error={error} onDismiss={() => setError(undefined)} />}
 
       <div id="skill-upload-panel" hidden={!uploadOpen}>
@@ -1262,7 +1236,7 @@ function buildAdminNavigation(
 const pageTitles = (t: AdminTranslate = zh): Readonly<Record<string, string>> => ({
   "/user-app": t("navUserApp"),
   "/operations": t("navOperations"),
-  "/external-tools": t("navExternalTools"),
+  "/external-tools": t("navMcp"),
   "/web-tools": t("webTools"),
   "/integrations": t("apiAccessTitle"),
   "/playground": "Playground",
@@ -1343,15 +1317,6 @@ function AdminSectionNav({
         </NavLink>
       ))}
     </nav>
-  );
-}
-
-function AdminSectionLayout(props: Parameters<typeof AdminSectionNav>[0]) {
-  return (
-    <>
-      <AdminSectionNav {...props} />
-      <Outlet />
-    </>
   );
 }
 
@@ -2234,6 +2199,30 @@ function AdminPlatform({
       ]}
     />
   );
+  const toolsNav = (
+    <AdminSectionNav
+      label={t("navToolsAndSkills")}
+      links={[
+        ...(publicationAccess ? [["/skills", t("skills")] as const] : []),
+        ["/web-tools", t("webTools")],
+        ["/external-tools", t("navMcp")],
+        ...(access?.canManageHttpTools ? [["/external-tools/http", t("httpTools")] as const] : []),
+      ]}
+    />
+  );
+  const runtimeNav = (
+    <AdminSectionNav
+      label={t("navRuntimeEnvironment")}
+      links={[
+        ["/settings", t("navExecutionPolicy")],
+        ["/sandboxes", t("navSandboxes")],
+        ["/memory", t("navMemory")],
+        ...(access?.canTransferRuntimeConfig
+          ? [["/runtime-config", t("transferTab")] as const]
+          : []),
+      ]}
+    />
+  );
 
   return (
     <Layout
@@ -2471,59 +2460,56 @@ function AdminPlatform({
                         />
                       }
                     />
+                    {publicationAccess && (
+                      <Route
+                        path="/skills"
+                        element={
+                          <SkillConsole
+                            apiClient={apiClient}
+                            actor={access.actor}
+                            navigation={toolsNav}
+                          />
+                        }
+                      />
+                    )}
                     <Route
+                      path="/web-tools"
+                      element={<WebToolsWorkspace api={activeControlApi} navigation={toolsNav} />}
+                    />
+                    <Route
+                      path="/external-tools"
                       element={
-                        <AdminSectionLayout
-                          label={t("navToolsAndSkills")}
-                          links={[
-                            ...(publicationAccess ? [["/skills", t("skills")] as const] : []),
-                            ["/web-tools", t("webTools")],
-                            ["/external-tools", t("navMcp")],
-                            ...(access.canManageHttpTools
-                              ? [["/external-tools/http", t("httpTools")] as const]
-                              : []),
-                          ]}
-                        />
+                        <ExternalToolsPage api={defaultManagementApi} navigation={toolsNav} />
                       }
-                    >
-                      {publicationAccess && (
-                        <Route
-                          path="/skills"
-                          element={<SkillConsole apiClient={apiClient} actor={access.actor} />}
-                        />
-                      )}
-                      <Route
-                        path="/web-tools"
-                        element={<WebToolsWorkspace api={activeControlApi} />}
-                      />
-                      <Route
-                        path="/external-tools"
-                        element={<ExternalToolsPage api={defaultManagementApi} />}
-                      />
-                      <Route
-                        path="/external-tools/http-preview"
-                        element={
-                          access.canManageHttpTools ? (
-                            <Navigate replace to="/external-tools/http" />
-                          ) : (
-                            <ExternalToolsPage api={defaultManagementApi} httpPreview />
-                          )
-                        }
-                      />
-                      <Route
-                        path="/external-tools/http"
-                        element={
-                          access.canManageHttpTools ? (
-                            <HttpToolsPage
-                              api={defaultManagementApi}
-                              actorId={access.actor?.userId}
-                            />
-                          ) : (
-                            <Alert type="warning" title={t("httpAccess")} />
-                          )
-                        }
-                      />
-                    </Route>
+                    />
+                    <Route
+                      path="/external-tools/http-preview"
+                      element={
+                        access.canManageHttpTools ? (
+                          <Navigate replace to="/external-tools/http" />
+                        ) : (
+                          <ExternalToolsPage
+                            api={defaultManagementApi}
+                            httpPreview
+                            navigation={toolsNav}
+                          />
+                        )
+                      }
+                    />
+                    <Route
+                      path="/external-tools/http"
+                      element={
+                        access.canManageHttpTools ? (
+                          <HttpToolsPage
+                            api={defaultManagementApi}
+                            actorId={access.actor?.userId}
+                            navigation={toolsNav}
+                          />
+                        ) : (
+                          <Alert type="warning" title={t("httpAccess")} />
+                        )
+                      }
+                    />
                     <Route
                       path="/agent-definitions"
                       element={
@@ -2675,36 +2661,37 @@ function AdminPlatform({
                       }
                     />
                     <Route
+                      path="/settings"
                       element={
-                        <AdminSectionLayout
-                          label={t("navRuntimeEnvironment")}
-                          links={[
-                            ["/settings", t("navExecutionPolicy")],
-                            ["/sandboxes", t("navSandboxes")],
-                            ["/memory", t("navMemory")],
-                            ...(access.canTransferRuntimeConfig
-                              ? [["/runtime-config", t("transferTab")] as const]
-                              : []),
-                          ]}
+                        <AdminControlConsole
+                          view="settings"
+                          navigation={runtimeNav}
+                          api={activeControlApi}
                         />
                       }
-                    >
+                    />
+                    {access.canTransferRuntimeConfig && (
                       <Route
-                        path="/settings"
-                        element={<AdminControlConsole view="settings" api={activeControlApi} />}
+                        path="/runtime-config"
+                        element={
+                          <RuntimeConfigTransfer api={activeControlApi} navigation={runtimeNav} />
+                        }
                       />
-                      {access.canTransferRuntimeConfig && (
-                        <Route
-                          path="/runtime-config"
-                          element={<RuntimeConfigTransfer api={activeControlApi} />}
+                    )}
+                    <Route
+                      path="/sandboxes"
+                      element={<SandboxConfigurationPanel navigation={runtimeNav} />}
+                    />
+                    <Route
+                      path="/memory"
+                      element={
+                        <AdminControlConsole
+                          view="memory"
+                          navigation={runtimeNav}
+                          api={activeControlApi}
                         />
-                      )}
-                      <Route path="/sandboxes" element={<SandboxConfigurationPanel />} />
-                      <Route
-                        path="/memory"
-                        element={<AdminControlConsole view="memory" api={activeControlApi} />}
-                      />
-                    </Route>
+                      }
+                    />
                   </>
                 )}
                 {!controlAccess && publicationAccess && (

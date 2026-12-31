@@ -253,7 +253,7 @@ export function HttpToolForm({
   const spec = draft?.httpSpec;
   const locked = !!draft?.credentialConfigured;
   const [method, setMethod] = useState<Spec["method"]>(spec?.method ?? "GET");
-  const [auth, setAuth] = useState<Spec["auth"]["kind"]>(spec?.auth.kind ?? "bearer");
+  const [auth, setAuth] = useState<Spec["auth"]["kind"]>(spec?.auth.kind ?? "none");
   const [url, setUrl] = useState(draft ? draft.endpoint + draft.httpSpec.pathTemplate : "");
   const [lastUrl, setLastUrl] = useState(url);
   const [rows, setRows] = useState(() => spec?.parameters.map(makeRow) ?? []);

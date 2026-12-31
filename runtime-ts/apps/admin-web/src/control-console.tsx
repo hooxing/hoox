@@ -1,8 +1,3 @@
-import { CopyIdButton, UserName } from "./identifier.js";
-import { adminNotice, useAdminNotice, apiErrorNotice } from "./i18n/notice.js";
-import { localeOf, legacy, type AdminTranslate, zh, useAdminCopy } from "./i18n/copy.js";
-import { adminRuntimeTools } from "./runtime-tool-catalog.js";
-import { PageAction, PageActionTarget, PlatformDate } from "./platform-page.js";
 import type {
   AdminControlOverviewDto,
   ControlAuditEventDto,
@@ -11,16 +6,19 @@ import type {
   RuntimeToolName,
 } from "@hoox/protocol";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Switch } from "antd";
 import { type FormEvent, type ReactNode, useState } from "react";
 import { adminErrorMessage } from "./admin-error-message.js";
 import {
   type AdminControlActor,
-  adminControlOverviewQueryKey,
   AdminControlApi,
   type AdminControlApiContract,
+  adminControlOverviewQueryKey,
 } from "./control-api.js";
+import { type AdminTranslate, legacy, localeOf, useAdminCopy, zh } from "./i18n/copy.js";
+import { adminNotice, apiErrorNotice, useAdminNotice } from "./i18n/notice.js";
+import { UserName } from "./identifier.js";
 import { IdentityConfigurationPanel } from "./identity-configuration-panel.js";
-import { isSecretLikeProviderKey } from "./model-config-helpers.js";
 import { ModelConfigWorkspace } from "./model-config-workspace.js";
 import { MODEL_FAILURE_LABELS } from "./model-failure-labels.js";
 import {
@@ -30,6 +28,8 @@ import {
   UserManagementWorkspace,
 } from "./operations-console.js";
 import { listLocalPiModelCatalogProviders } from "./pi-model-catalog.js";
+import { PageAction, PageActionTarget, PlatformDate } from "./platform-page.js";
+import { adminRuntimeTools } from "./runtime-tool-catalog.js";
 
 export type ControlView =
   | "operations"
@@ -67,6 +67,8 @@ const auditActionLabels = (t: AdminTranslate = zh) =>
     rollback: t("restoreConfiguration"),
   }) as const;
 
+const AUDIT_REASON_PREVIEW_LIMIT = 90;
+
 function AuditTrail({
   items,
   onOpenAll,
@@ -79,6 +81,7 @@ function AuditTrail({
   readonly overview?: AdminControlOverviewDto | undefined;
 }) {
   const { t } = useAdminCopy();
+  const [expandedIds, setExpandedIds] = useState<ReadonlySet<string>>(() => new Set());
   const model = overview?.activeModel?.configuration;
   const memory = overview?.activeMemory?.configuration;
 
@@ -93,6 +96,14 @@ function AuditTrail({
     );
     return provider?.displayName ?? t("navModels");
   }
+  const toggleReason = (auditId: string) => {
+    setExpandedIds((current) => {
+      const next = new Set(current);
+      if (next.has(auditId)) next.delete(auditId);
+      else next.add(auditId);
+      return next;
+    });
+  };
   return (
     <section
       className={`admin-card platform-audit${onOpenAll ? " is-preview" : ""}`}
@@ -116,6 +127,13 @@ function AuditTrail({
       ) : (
         <div className="audit-list">
           {items.map((item) => {
+            const reason = item.reason?.trim() ?? "";
+            const isLong = reason.length > AUDIT_REASON_PREVIEW_LIMIT || reason.includes("\n");
+            const expanded = expandedIds.has(item.auditId);
+            const shownReason =
+              isLong && !expanded
+                ? `${reason.replace(/\s+/gu, " ").slice(0, AUDIT_REASON_PREVIEW_LIMIT)}…`
+                : reason;
             return (
               <article key={item.auditId}>
                 <span className="audit-change">
@@ -123,13 +141,29 @@ function AuditTrail({
                     <strong>
                       {auditActionLabels(t)[item.action]} · {configurationName(item)}
                     </strong>
-                    {!onOpenAll && !isSecretLikeProviderKey(item.objectKey) && (
-                      <CopyIdButton value={item.objectKey} label={t("copyConfigurationId")} />
-                    )}
                   </span>
-                  {item.reason && <small>{item.reason}</small>}
+                  {reason && (
+                    <small className="audit-reason">
+                      <span>{shownReason}</span>
+                      {isLong && (
+                        <button
+                          type="button"
+                          className="text-button audit-reason-toggle"
+                          aria-expanded={expanded}
+                          onClick={() => toggleReason(item.auditId)}
+                        >
+                          {t(expanded ? "collapseErrorDetail" : "expandErrorDetail")}
+                        </button>
+                      )}
+                    </small>
+                  )}
                 </span>
-                <UserName userId={item.actorUserId} name={item.actorName} actor={actor} />
+                <UserName
+                  userId={item.actorUserId}
+                  name={item.actorName}
+                  actor={actor}
+                  copyId={false}
+                />
                 <span className={`audit-outcome ${item.outcome}`}>
                   {item.outcome === "succeeded" ? t("succeeded") : t("failed")}
                 </span>
@@ -288,6 +322,10 @@ function MemoryProviderWorkspace({
   const [validationError, setValidationError] = useAdminNotice("");
   const configuration = activeMemory?.configuration;
   const enabled = configuration?.enabled ?? false;
+  const memoryKey = `${activeMemory?.revision ?? "initial"}:${enabled}`;
+  const [draftState, setDraftState] = useState({ key: memoryKey, enabled });
+  const draftEnabled = draftState.key === memoryKey ? draftState.enabled : enabled;
+  const setDraftEnabled = (next: boolean) => setDraftState({ key: memoryKey, enabled: next });
   const ready =
     configuration?.apiSecretRef === "managed:memory-api" ||
     ["MEM0_API_KEY", "MEM0_SCOPE_HMAC_KEY"].every(
@@ -300,9 +338,12 @@ function MemoryProviderWorkspace({
           <h2 className="admin-section-title">{t("longTermMemory")}</h2>
           <p>{t("memoryIntro")}</p>
         </div>
-        <span className={`memory-active-state ${enabled ? "active" : "inactive"}`}>
-          {!available ? t("statusUnknown") : enabled ? t("statusOn") : t("statusOff")}
-        </span>
+        <Switch
+          aria-label={t("turnOnLongTermMemory")}
+          checked={draftEnabled}
+          disabled={busy || !available}
+          onChange={setDraftEnabled}
+        />
       </section>
       <form
         key={activeMemory?.revision ?? "initial"}
@@ -312,6 +353,8 @@ function MemoryProviderWorkspace({
           event.preventDefault();
           if (!available || busy) return;
           const form = new FormData(event.currentTarget);
+          if (draftEnabled) form.set("enabled", "on");
+          else form.delete("enabled");
           if (form.get("enabled") === "on" && !ready && !value(form, "apiKey")) {
             setValidationError(adminNotice("enterMem0KeyFirst"));
             return;
@@ -324,10 +367,6 @@ function MemoryProviderWorkspace({
           className="control-form wide memory-configuration-fields"
           disabled={busy || !available}
         >
-          <label className="checkbox wide">
-            <input name="enabled" type="checkbox" defaultChecked={enabled} />
-            {t("turnOnLongTermMemory")}
-          </label>
           {ready && <p className="wide boundary-note">{t("keyConfiguredKeepHint")}</p>}
           <label className="wide">
             Mem0 API Key
@@ -903,7 +942,11 @@ function AdminControlConsoleView({
         {view !== "models" && (
           <header className="admin-page-head control-topbar">
             <div>
-              <h1>{navigation ? t("navOperations") : controlHeadings(t)[view][0]}</h1>
+              <h1>
+                {navigation && (view === "operations" || view === "users" || view === "audits")
+                  ? t("navOperations")
+                  : controlHeadings(t)[view][0]}
+              </h1>
               {controlHeadings(t)[view][1] && (
                 <p className="admin-head-meta">{controlHeadings(t)[view][1]}</p>
               )}

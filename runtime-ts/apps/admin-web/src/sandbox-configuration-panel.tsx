@@ -1,19 +1,19 @@
 import { AliyunOutlined } from "@ant-design/icons";
 import {
-  ALIYUN_SANDBOX_REGIONS,
   ALIYUN_SANDBOX_MIN_TTL_SECONDS,
+  ALIYUN_SANDBOX_REGIONS,
   aliyunSandboxDomain,
 } from "@hoox/domain/aliyun-sandbox";
-import { adminNotice, apiErrorNotice, useAdminNotice } from "./i18n/notice.js";
-import { type AdminTranslate, zh, useAdminCopy } from "./i18n/copy.js";
 import type {
   PublishSandboxRoutingRequest,
   SandboxControlDto,
   SandboxProfileRevisionDto,
   SaveSandboxProfileRequest,
 } from "@hoox/protocol";
-import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
+import { type FormEvent, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { AdminControlApi } from "./control-api.js";
+import { type AdminTranslate, useAdminCopy, zh } from "./i18n/copy.js";
+import { adminNotice, apiErrorNotice, useAdminNotice } from "./i18n/notice.js";
 
 type SandboxApi = Pick<
   AdminControlApi,
@@ -107,7 +107,13 @@ function renderBrowserStatus(
   );
 }
 
-export function SandboxConfigurationPanel({ api = defaultApi }: { api?: SandboxApi }) {
+export function SandboxConfigurationPanel({
+  api = defaultApi,
+  navigation,
+}: {
+  api?: SandboxApi;
+  navigation?: ReactNode;
+}) {
   const { t } = useAdminCopy();
   const [data, setData] = useState<SandboxControlDto>();
   const [providerKey, setProviderKey] = useState<ProviderKey>("tencent-ags");
@@ -310,6 +316,7 @@ export function SandboxConfigurationPanel({ api = defaultApi }: { api?: SandboxA
           </button>
         </div>
       </header>
+      {navigation}
       {error && <p role="alert">{error}</p>}
       {message && <p role="status">{message}</p>}
       {!data ? (

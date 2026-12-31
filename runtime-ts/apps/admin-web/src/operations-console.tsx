@@ -1,4 +1,4 @@
-import { DownOutlined, UpOutlined } from "@ant-design/icons";
+import { DownOutlined, RightOutlined, UpOutlined } from "@ant-design/icons";
 import type {
   AdminControlOverviewDto,
   AgentMetricsQueryDto,
@@ -368,7 +368,15 @@ function metricOptions(
   return [...choices.values()];
 }
 
-function MetricDetailRow({ item, href }: { item: MetricRow; href: string | undefined }) {
+function MetricDetailRow({
+  item,
+  href,
+  nested = false,
+}: {
+  item: MetricRow;
+  href: string | undefined;
+  nested?: boolean;
+}) {
   const { t } = useAdminCopy();
   const [open, setOpen] = useState(false);
   const agentName = metricLabel(item, "agentDefinitionId", t);
@@ -377,10 +385,10 @@ function MetricDetailRow({ item, href }: { item: MetricRow; href: string | undef
   const source = metricSource(item, t);
   return (
     <>
-      <tr>
+      <tr className={nested ? "metric-version-row" : undefined}>
         <td>
           <div className="metric-row-agent">
-            <strong title={agentName}>{agentName}</strong>
+            {!nested && <strong title={agentName}>{agentName}</strong>}
             <small>
               <span title={version}>{version}</span> ·{" "}
               <time dateTime={item.windowStart}>
@@ -408,19 +416,13 @@ function MetricDetailRow({ item, href }: { item: MetricRow; href: string | undef
             </button>
           </div>
         </td>
-        <td>{item.runCount}</td>
+        <td>{item.runCount.toLocaleString(localeOf(t))}</td>
         <td>{formatRate(item.successRate, t)}</td>
         <td>{formatDuration(item.latencyP50Ms ?? undefined, t)}</td>
-        <td>
-          {item.cost === null ? (
-            <a href={`${adminBasePath}models`}>{t("configureModelPrices")}</a>
-          ) : (
-            `${item.currency ?? ""} ${item.cost.toFixed(6)}`
-          )}
-        </td>
+        <td>{item.cost === null ? "—" : `${item.currency ?? ""} ${item.cost.toFixed(6)}`}</td>
       </tr>
       {open && (
-        <tr>
+        <tr className={nested ? "metric-version-row" : undefined}>
           <td colSpan={5}>
             <dl className="metric-row-details">
               {[
@@ -466,6 +468,82 @@ function MetricDetailRow({ item, href }: { item: MetricRow; href: string | undef
   );
 }
 
+const AGENT_METRICS_PAGE_SIZE = 5;
+
+interface AgentMetricGroup {
+  readonly key: string;
+  readonly agentName: string;
+  readonly runCount: number;
+  readonly successRate: number | null;
+  readonly latencyP50Ms: number | null;
+  readonly cost: number | null;
+  readonly currency: string | null;
+  readonly versionCount: number;
+  readonly rows: readonly MetricRow[];
+}
+
+function summarizeAgentGroups(
+  items: readonly MetricRow[],
+  t: AdminTranslate,
+): readonly AgentMetricGroup[] {
+  const byAgent = new Map<string, MetricRow[]>();
+  for (const item of items) {
+    const key = item.agentDefinitionId || `unknown:${metricLabel(item, "agentDefinitionId", t)}`;
+    const list = byAgent.get(key);
+    if (list) list.push(item);
+    else byAgent.set(key, [item]);
+  }
+  const groups: AgentMetricGroup[] = [];
+  for (const [key, rows] of byAgent) {
+    let runCount = 0;
+    let successWeighted = 0;
+    let successWeight = 0;
+    let latencyWeighted = 0;
+    let latencyWeight = 0;
+    let totalCost = 0;
+    let costComplete = true;
+    let currency: string | null = null;
+    const versions = new Set<string>();
+    for (const row of rows) {
+      runCount += row.runCount;
+      const weight = Math.max(row.runCount, 1);
+      if (row.successRate !== null) {
+        successWeighted += row.successRate * weight;
+        successWeight += weight;
+      }
+      if (row.latencyP50Ms !== null) {
+        latencyWeighted += row.latencyP50Ms * weight;
+        latencyWeight += weight;
+      }
+      if (row.cost === null) {
+        costComplete = false;
+      } else if (costComplete) {
+        if (currency === null) currency = row.currency ?? "";
+        else if ((row.currency ?? "") !== currency) costComplete = false;
+        if (costComplete) totalCost += row.cost;
+      }
+      versions.add(row.agentRevisionId || metricLabel(row, "agentRevisionId", t));
+    }
+    const first = rows[0];
+    if (!first) continue;
+    groups.push({
+      key,
+      agentName: metricLabel(first, "agentDefinitionId", t),
+      runCount,
+      successRate: successWeight > 0 ? successWeighted / successWeight : null,
+      latencyP50Ms: latencyWeight > 0 ? latencyWeighted / latencyWeight : null,
+      cost: costComplete && rows.length > 0 ? totalCost : null,
+      currency,
+      versionCount: versions.size,
+      rows,
+    });
+  }
+  return groups.sort(
+    (left, right) =>
+      right.runCount - left.runCount || left.agentName.localeCompare(right.agentName),
+  );
+}
+
 export function AgentMetricsDashboard({ api }: { readonly api: AdminControlApiContract }) {
   const { t } = useAdminCopy();
   const initialTo = new Date();
@@ -485,6 +563,9 @@ export function AgentMetricsDashboard({ api }: { readonly api: AdminControlApiCo
   const [appliedQuery, setAppliedQuery] = useState<AgentMetricsQueryDto>(initialQuery);
   const [items, setItems] = useState<readonly AgentMetricsRowDto[]>([]);
   const [options, setOptions] = useState<readonly MetricRow[]>([]);
+  const [agentSearch, setAgentSearch] = useState("");
+  const [page, setPage] = useState(0);
+  const [expandedAgents, setExpandedAgents] = useState<ReadonlySet<string>>(() => new Set());
   const [error, setError] = useAdminNotice();
   const [busy, setBusy] = useState(false);
   const requestSequence = useRef(0);
@@ -497,6 +578,7 @@ export function AgentMetricsDashboard({ api }: { readonly api: AdminControlApiCo
         const result = await api.agentMetrics(query);
         if (requestSequence.current === sequence) {
           setItems(result);
+          setPage(0);
           if (!query.agentDefinitionId && !query.agentRevisionId && !query.tenantId)
             setOptions(result);
         }
@@ -511,6 +593,31 @@ export function AgentMetricsDashboard({ api }: { readonly api: AdminControlApiCo
   useEffect(() => {
     void load(appliedQuery);
   }, [appliedQuery, load]);
+  const groups = useMemo(() => summarizeAgentGroups(items, t), [items, t]);
+  const filteredGroups = useMemo(() => {
+    const keyword = agentSearch.trim().toLowerCase();
+    if (!keyword) return groups;
+    return groups.filter((group) => group.agentName.toLowerCase().includes(keyword));
+  }, [agentSearch, groups]);
+  const totalPages = Math.max(1, Math.ceil(filteredGroups.length / AGENT_METRICS_PAGE_SIZE));
+  const safePage = Math.min(page, totalPages - 1);
+  const pageGroups = useMemo(
+    () =>
+      filteredGroups.slice(
+        safePage * AGENT_METRICS_PAGE_SIZE,
+        (safePage + 1) * AGENT_METRICS_PAGE_SIZE,
+      ),
+    [filteredGroups, safePage],
+  );
+  const hasUnpricedCost = useMemo(() => items.some((item) => item.cost === null), [items]);
+  const toggleAgent = (key: string) => {
+    setExpandedAgents((current) => {
+      const next = new Set(current);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  };
   const trend = useMemo(() => {
     const counts = new Map<string, number>();
     for (const item of items)
@@ -561,15 +668,30 @@ export function AgentMetricsDashboard({ api }: { readonly api: AdminControlApiCo
   };
   return (
     <div className="operations-dashboard platform-agent-metrics">
-      <section className="operations-summary">
-        <div>
-          <h2 className="admin-section-title">{t("agentMetrics")}</h2>
-        </div>
-      </section>
       <section className="metric-section">
         <div className="metric-section-heading">
           <div>
-            <h3 className="admin-section-title">{t("versionComparisonDetails")}</h3>
+            <h2 className="admin-section-title">{t("agentMetrics")}</h2>
+          </div>
+          <div className="panel-heading-actions">
+            {groups.length > 0 && (
+              <input
+                type="search"
+                className="admin-input metric-agent-search"
+                aria-label={t("searchAgents")}
+                placeholder={t("searchAgents")}
+                value={agentSearch}
+                onChange={(event) => {
+                  setAgentSearch(event.target.value);
+                  setPage(0);
+                }}
+              />
+            )}
+            {hasUnpricedCost && (
+              <a className="quiet-button" href={`${adminBasePath}models`}>
+                {t("configureModelPrices")}
+              </a>
+            )}
           </div>
         </div>
         <div className="table-scroll">
@@ -584,21 +706,19 @@ export function AgentMetricsDashboard({ api }: { readonly api: AdminControlApiCo
               </tr>
             </thead>
             <tbody>
-              {items.map((item) => (
-                <MetricDetailRow
-                  key={JSON.stringify([
-                    item.windowStart,
-                    item.agentDefinitionId,
-                    item.agentRevisionId,
-                    item.tenantId,
-                    item.origin,
-                    item.currency,
-                  ])}
-                  item={item}
-                  href={runLink(item)}
-                />
-              ))}
-              {!items.length && (
+              {pageGroups.map((group) => {
+                const expanded = expandedAgents.has(group.key);
+                return (
+                  <AgentGroupRows
+                    key={group.key}
+                    group={group}
+                    expanded={expanded}
+                    onToggle={() => toggleAgent(group.key)}
+                    runLink={runLink}
+                  />
+                );
+              })}
+              {!pageGroups.length && (
                 <tr>
                   <td colSpan={5} className="empty-state">
                     {busy
@@ -612,6 +732,39 @@ export function AgentMetricsDashboard({ api }: { readonly api: AdminControlApiCo
             </tbody>
           </table>
         </div>
+        {filteredGroups.length > AGENT_METRICS_PAGE_SIZE && (
+          <nav className="operations-pagination" aria-label={t("agentMetrics")}>
+            <span className="operations-pagination-info">
+              {t(
+                "showingRangeOfTotal",
+                safePage * AGENT_METRICS_PAGE_SIZE + 1,
+                Math.min((safePage + 1) * AGENT_METRICS_PAGE_SIZE, filteredGroups.length),
+                filteredGroups.length,
+              )}
+            </span>
+            <div className="operations-pagination-actions">
+              <button
+                type="button"
+                className="quiet-button"
+                disabled={safePage === 0}
+                onClick={() => setPage((current) => Math.max(0, current - 1))}
+              >
+                {t("previousPage")}
+              </button>
+              <span className="operations-pagination-page">
+                {t("pageOfTotal", safePage + 1, totalPages)}
+              </span>
+              <button
+                type="button"
+                className="quiet-button"
+                disabled={safePage >= totalPages - 1}
+                onClick={() => setPage((current) => Math.min(totalPages - 1, current + 1))}
+              >
+                {t("nextPage")}
+              </button>
+            </div>
+          </nav>
+        )}
       </section>
       <details className="control-panel operations-detail-panel">
         <summary>{t("operationsRunDetails")}</summary>
@@ -815,6 +968,68 @@ function UserRow({
   );
 }
 
+function AgentGroupRows({
+  group,
+  expanded,
+  onToggle,
+  runLink,
+}: {
+  readonly group: AgentMetricGroup;
+  readonly expanded: boolean;
+  readonly onToggle: () => void;
+  readonly runLink: (item: AgentMetricsRowDto) => string | undefined;
+}) {
+  const { t } = useAdminCopy();
+  return (
+    <>
+      <tr className="metric-group-row">
+        <td>
+          <button
+            type="button"
+            className="metric-group-trigger"
+            aria-expanded={expanded}
+            onClick={onToggle}
+          >
+            <span className="metric-group-chevron" aria-hidden="true">
+              {expanded ? <DownOutlined /> : <RightOutlined />}
+            </span>
+            <span className="metric-group-identity">
+              <strong title={group.agentName}>{group.agentName}</strong>
+              <small>
+                {group.versionCount === 1
+                  ? t("agentVersionRecordsCountOne")
+                  : t("agentVersionRecordsCount", group.versionCount)}
+              </small>
+            </span>
+          </button>
+        </td>
+        <td>{group.runCount.toLocaleString(localeOf(t))}</td>
+        <td>{formatRate(group.successRate, t)}</td>
+        <td>{formatDuration(group.latencyP50Ms ?? undefined, t)}</td>
+        <td>{group.cost === null ? "—" : `${group.currency ?? ""} ${group.cost.toFixed(6)}`}</td>
+      </tr>
+      {expanded &&
+        group.rows.map((item) => (
+          <MetricDetailRow
+            key={JSON.stringify([
+              item.windowStart,
+              item.agentDefinitionId,
+              item.agentRevisionId,
+              item.tenantId,
+              item.origin,
+              item.currency,
+            ])}
+            item={item}
+            href={runLink(item)}
+            nested
+          />
+        ))}
+    </>
+  );
+}
+
+const USER_PAGE_SIZE = 20;
+
 export function UserManagementWorkspace({
   value,
   loading,
@@ -833,10 +1048,22 @@ export function UserManagementWorkspace({
   const { t } = useAdminCopy();
   const [draftQuery, setDraftQuery] = useState(query);
   const [selectedUserId, setSelectedUserId] = useState<string>();
+  const items = value?.items ?? [];
+  const pageKey = `${query}:${value?.total ?? 0}:${items[0]?.userId ?? ""}`;
+  const [pageState, setPageState] = useState({ key: pageKey, page: 0 });
+  const page = pageState.key === pageKey ? pageState.page : 0;
+  const setPage = (updater: (current: number) => number) =>
+    setPageState((current) => ({
+      key: pageKey,
+      page: updater(current.key === pageKey ? current.page : 0),
+    }));
   const submitSearch = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     onSearch(draftQuery.trim());
   };
+  const totalPages = Math.max(1, Math.ceil(items.length / USER_PAGE_SIZE));
+  const safePage = Math.min(page, totalPages - 1);
+  const pageItems = items.slice(safePage * USER_PAGE_SIZE, (safePage + 1) * USER_PAGE_SIZE);
   return (
     <section className="control-panel user-management">
       <div className="user-management-heading">
@@ -874,7 +1101,7 @@ export function UserManagementWorkspace({
         <p className="empty-state" role="status">
           {loading ? t("loadingUserDirectory") : t("userDirectoryError")}
         </p>
-      ) : value.items.length === 0 ? (
+      ) : items.length === 0 ? (
         <p className="empty-state">{t("noUsersFound")}</p>
       ) : (
         <div className="user-list admin-table-wrap">
@@ -890,7 +1117,7 @@ export function UserManagementWorkspace({
               </tr>
             </thead>
             <tbody>
-              {value.items.map((user) => (
+              {pageItems.map((user) => (
                 <UserRow
                   key={user.userId}
                   user={user}
@@ -913,6 +1140,39 @@ export function UserManagementWorkspace({
             </tbody>
           </table>
         </div>
+      )}
+      {items.length > USER_PAGE_SIZE && (
+        <nav className="operations-pagination" aria-label={t("userDirectory")}>
+          <span className="operations-pagination-info">
+            {t(
+              "showingRangeOfTotal",
+              safePage * USER_PAGE_SIZE + 1,
+              Math.min((safePage + 1) * USER_PAGE_SIZE, items.length),
+              items.length,
+            )}
+          </span>
+          <div className="operations-pagination-actions">
+            <button
+              type="button"
+              className="quiet-button"
+              disabled={safePage === 0}
+              onClick={() => setPage((current) => Math.max(0, current - 1))}
+            >
+              {t("previousPage")}
+            </button>
+            <span className="operations-pagination-page">
+              {t("pageOfTotal", safePage + 1, totalPages)}
+            </span>
+            <button
+              type="button"
+              className="quiet-button"
+              disabled={safePage >= totalPages - 1}
+              onClick={() => setPage((current) => Math.min(totalPages - 1, current + 1))}
+            >
+              {t("nextPage")}
+            </button>
+          </div>
+        </nav>
       )}
       {value !== undefined && value.total > value.items.length && (
         <p className="boundary-note">{t("showingFirstUsers", value.items.length)}</p>

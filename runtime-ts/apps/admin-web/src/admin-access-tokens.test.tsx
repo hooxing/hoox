@@ -4,8 +4,8 @@ import { act } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 import { AdminAccessTokensPage } from "./admin-access-tokens.js";
-import { App } from "./app.js";
 import type { SkillAdminApiContract } from "./api.js";
+import { App } from "./app.js";
 import type {
   AdminAccessTokenApiContract,
   AdminAccessTokenDto,
@@ -41,7 +41,8 @@ describe("后台访问令牌", () => {
       />,
     );
     await settle();
-    expect(root.querySelector(".platform-page-context strong")?.textContent).toBe("后台访问令牌");
+    expect(root.querySelector(".platform-page-context strong")?.textContent).toBe("后台凭据");
+    expect(root.querySelector("h1")?.textContent).toBe("后台凭据");
     expect(root.querySelector('[role="menuitem"][aria-label="评测集"]')).not.toBeNull();
   });
 
@@ -68,9 +69,9 @@ describe("后台访问令牌", () => {
       </MemoryRouter>,
     );
     await settle();
-    expect(root.textContent).toContain("使用时自动续期");
-    expect(root.textContent).toContain("最后使用");
-    expect(root.textContent).toContain("过期时间");
+    expect(root.textContent).toContain("连续 30 天未用自动过期，使用即续期");
+    const headers = [...root.querySelectorAll("thead th")].map((th) => th.textContent?.trim());
+    expect(headers).toEqual(["名称", "作用域", "最后使用", "过期时间", "操作"]);
     expect(root.textContent).not.toContain(accessToken.id);
     expect(root.textContent).not.toContain(accessToken.createdBy);
     enter(field<HTMLInputElement>(root, "名称"), "CI 配置同步");

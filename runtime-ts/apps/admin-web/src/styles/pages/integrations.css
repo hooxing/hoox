@@ -134,6 +134,16 @@
   justify-content: space-between;
   padding-bottom: 18px;
 }
+.integration-toolbar {
+  flex: 1 1 auto;
+  min-width: 0;
+  align-items: flex-end;
+  justify-content: space-between;
+}
+.integration-reference {
+  margin-left: auto;
+  padding-bottom: 6px;
+}
 .integration-tenant-select {
   width: 520px;
   min-width: 0;
@@ -171,7 +181,9 @@
   color: var(--ink-secondary);
   font-size: 12px;
 }
-.credential-list td time {
+.credential-list td time,
+.credential-list td:nth-child(4),
+.credential-list td:nth-child(5) {
   white-space: nowrap;
   font-family: inherit;
 }
@@ -184,7 +196,9 @@
   font-size: 13px;
 }
 .integration-reference[open] {
+  flex-basis: 100%;
   width: 100%;
+  margin-left: 0;
 }
 .integration-reference[open] summary {
   margin-bottom: 12px;

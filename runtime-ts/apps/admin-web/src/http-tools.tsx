@@ -7,7 +7,7 @@ import type {
 } from "@hoox/protocol";
 import { useQuery } from "@tanstack/react-query";
 import { Alert, Button, Card, Input, Space, Spin, Tag } from "antd";
-import { type FormEvent, useId, useState } from "react";
+import { type FormEvent, type ReactNode, useId, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { AdminApiError, isWriteDiscarded } from "./api.js";
 import type { HttpToolApi } from "./control-api.js";
@@ -20,9 +20,13 @@ import { WorkspacePageHead } from "./workspace-page-head.js";
 const pageClass = "admin-page agent-page-wide workspace-page external-page http-page";
 type Batch = AdminHttpOverview["batches"][number];
 type TrialArgs = AdminHttpTrial["arguments"];
-type HttpPageProps = { api: HttpToolApi; actorId?: string | undefined };
+type HttpPageProps = {
+  api: HttpToolApi;
+  actorId?: string | undefined;
+  navigation?: ReactNode;
+};
 type DraftProps = HttpPageProps & { draft: AdminHttpDraftDto; refresh: () => Promise<void> };
-export function HttpToolsPage({ api, actorId }: HttpPageProps) {
+export function HttpToolsPage({ api, actorId, navigation }: HttpPageProps) {
   const { t } = useAdminCopy();
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
@@ -50,14 +54,25 @@ export function HttpToolsPage({ api, actorId }: HttpPageProps) {
   };
   if (query.isError)
     return (
-      <Alert
-        type="error"
-        showIcon
-        title={t("httpLoad")}
-        action={<Button onClick={() => void refresh()}>{t("retry")}</Button>}
-      />
+      <section className={pageClass}>
+        <WorkspacePageHead title={t("httpTools")} />
+        {navigation}
+        <Alert
+          type="error"
+          showIcon
+          title={t("httpLoad")}
+          action={<Button onClick={() => void refresh()}>{t("retry")}</Button>}
+        />
+      </section>
     );
-  if (!query.data) return <Spin aria-label={t("loadingExternalTools")} />;
+  if (!query.data)
+    return (
+      <section className={pageClass}>
+        <WorkspacePageHead title={t("httpTools")} />
+        {navigation}
+        <Spin aria-label={t("loadingExternalTools")} />
+      </section>
+    );
   const { drafts, batches } = query.data;
   const draft = drafts.find((d) => d.draftId === selected);
   if (creating || editing)
@@ -121,6 +136,7 @@ export function HttpToolsPage({ api, actorId }: HttpPageProps) {
   return (
     <section className={pageClass}>
       <WorkspacePageHead title={t("httpTools")} actions={!empty && create} />
+      {navigation}
       {latest && (
         <Alert
           type="success"

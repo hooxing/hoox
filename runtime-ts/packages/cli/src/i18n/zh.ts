@@ -106,13 +106,13 @@ export const zh = {
       : `已退出 ${origin}：凭据此前已失效，本机凭据已删除。`,
   notLoggedIn: (origin: string) => `本机没有 ${origin} 的登录凭据，无需退出。`,
   externalTokenKept: (sources: readonly string[]) =>
-    `${sources.join("、")} 中的令牌不是 login 保存的，logout 没有撤销它。不再使用时请停止传入，并到后台「后台访问令牌」页面撤销。`,
+    `${sources.join("、")} 中的令牌不是 login 保存的，logout 没有撤销它。不再使用时请停止传入，并到后台「后台凭据」页面撤销。`,
   revokeUnconfirmed: (reason: string) =>
-    `本机凭据已删除，但没能确认服务端授权已撤销（${reason}），它可能仍然有效。请登录后台，在「后台访问令牌」页面撤销。`,
+    `本机凭据已删除，但没能确认服务端授权已撤销（${reason}），它可能仍然有效。请登录后台，在「后台凭据」页面撤销。`,
   credentialDeleteFailed: (revoked: boolean): string =>
     revoked
       ? "服务端授权已失效，但无法删除本机凭据文件，请检查凭据目录权限"
-      : "没能确认服务端授权已撤销，也无法删除本机凭据文件。请到后台「后台访问令牌」页面撤销，并检查凭据目录权限",
+      : "没能确认服务端授权已撤销，也无法删除本机凭据文件。请到后台「后台凭据」页面撤销，并检查凭据目录权限",
   loggedIn: (origin: string) => `已登录 ${origin}`,
   loggedInUntil: (origin: string, expiresAt: string, autoRenew: boolean) =>
     `已登录 ${origin}，凭据到期时间 ${expiresAt}${
@@ -125,14 +125,14 @@ export const zh = {
   originReadFailed: "无法安全读取已选择的后台地址",
   originWriteFailed: "无法保存后台地址，请检查帐号的凭据目录权限",
   missingToken: "请运行 hoox login，或通过 HOOX_TOKEN 或 --token-file 提供有效的后台凭据",
-  enterValidToken: "请输入有效的后台访问令牌",
+  enterValidToken: "请输入有效的后台凭据",
   tokenRejected:
-    "后台访问令牌无效、已过期或已撤销，请在后台创建新令牌后重新运行 hoox login --token-stdin",
+    "后台凭据无效、已过期或已撤销，请在后台创建新凭据后重新运行 hoox login --token-stdin",
   authorizationLink: (url: string, code: string) => `浏览器授权链接 ${url}\n请确认授权码 ${code}`,
   authorizationExpired: "授权链接已过期，请重新运行 hoox login",
   loginUnreachable: "无法连接后台，请检查地址和网络",
   loginVerifyUnreachable: "无法验证后台凭据，请检查地址和网络",
-  loginTokenLimit: "有效令牌已达创建者或平台上限，请在后台撤销不用的令牌后重新运行 hoox login",
+  loginTokenLimit: "有效凭据已达创建者或平台上限，请在后台撤销不用的凭据后重新运行 hoox login",
   loginPendingLimit: "当前待授权请求过多，请稍后重新运行 hoox login",
   loginFailed: "后台无法完成命令行授权",
 

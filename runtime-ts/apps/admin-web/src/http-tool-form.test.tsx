@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { act } from "react";
-import { describe, it, expect, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { HttpToolForm } from "./http-tool-form.js";
-import { render, button, field, enter, select, settle } from "./testing/admin-component.js";
+import { button, enter, field, render, select, settle } from "./testing/admin-component.js";
 
 describe("HTTP 工具表单", () => {
   it("地址拆出路径和查询，切换方法保留固定查询，只提供两种来源", async () => {
@@ -106,5 +106,38 @@ describe("HTTP 工具表单", () => {
     if (!reopened) throw new Error("缺少保存的内层参数");
     expect(field(reopened, "参数名").value).toBe("amount");
     expect(field(reopened, "类型").value).toBe("integer");
+  });
+
+  it("新建 HTTP 工具默认选中无需鉴权，已保存草稿保持原鉴权方式", () => {
+    const fresh = render(<HttpToolForm draft={undefined} onSave={vi.fn()} back={() => {}} />);
+    expect(field<HTMLSelectElement>(fresh, "鉴权").value).toBe("none");
+    const saved = render(
+      <HttpToolForm
+        draft={{
+          draftId: "http_existing",
+          generation: 1,
+          displayName: "查询订单",
+          serverName: "orders",
+          endpoint: "https://api.example.invalid",
+          timeoutMs: 10000,
+          maxResponseBytes: 65536,
+          sideEffect: "read_only",
+          credentialConfigured: true,
+          candidateVersionId: "etv_orders",
+          httpSpec: {
+            format: 1,
+            method: "GET",
+            pathTemplate: "/orders",
+            description: "查询订单",
+            auth: { kind: "bearer" },
+            parameters: [],
+            resultPaths: [],
+          },
+        }}
+        onSave={vi.fn()}
+        back={() => {}}
+      />,
+    );
+    expect(field<HTMLSelectElement>(saved, "鉴权").value).toBe("bearer");
   });
 });

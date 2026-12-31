@@ -863,8 +863,8 @@ describe("统一平台管理导航", () => {
     expect(api.listAudits).toHaveBeenCalledWith(100);
     expect(container.textContent).toContain("未知用户");
     expect(container.textContent).not.toContain("user_operator");
-    expect(container.querySelector('button[aria-label="复制用户标识"]')).not.toBeNull();
-    expect(container.querySelector('button[aria-label="复制配置标识"]')).not.toBeNull();
+    expect(container.querySelector('button[aria-label="复制用户标识"]')).toBeNull();
+    expect(container.querySelector('button[aria-label="复制配置标识"]')).toBeNull();
     expect(container.textContent).toContain("使用配置");
     expect(container.textContent).toContain("成功");
     expect(container.textContent).not.toContain("1234");
@@ -1105,9 +1105,10 @@ describe("统一平台管理导航", () => {
     ).toBe(hasMemory ? "Mem0" : "由部署配置管理");
     await navigateAdmin(container, "记忆服务");
     await settle();
-    expect(container.querySelector(".memory-active-state")?.textContent).toBe(
-      hasMemory ? "已开启" : "已关闭",
+    const memorySwitch = container.querySelector<HTMLButtonElement>(
+      'button[role="switch"][aria-label="开启长期记忆"]',
     );
+    expect(memorySwitch?.getAttribute("aria-checked")).toBe(String(hasMemory));
     expect(container.querySelector(".memory-control-form")?.textContent).not.toContain(
       "请先在模型服务中接入后台模型",
     );
@@ -1146,7 +1147,11 @@ describe("统一平台管理导航", () => {
     await settle();
     await navigateAdmin(container, "记忆服务");
     await settle();
-    expect(container.querySelector(".memory-active-state")?.textContent).toBe("已关闭");
+    expect(
+      container
+        .querySelector<HTMLButtonElement>('button[role="switch"][aria-label="开启长期记忆"]')
+        ?.getAttribute("aria-checked"),
+    ).toBe("false");
     const save = container.querySelector<HTMLButtonElement>('button[form="memory-settings-form"]');
     expect(save?.disabled).toBe(false);
     await act(async () => save?.click());
@@ -1193,9 +1198,10 @@ describe("统一平台管理导航", () => {
     await settle();
     await navigateAdmin(container, "记忆服务");
     await settle();
-    expect(container.querySelector(".memory-active-state")?.textContent).toBe(
-      enabled ? "已开启" : "已关闭",
+    const memorySwitch = container.querySelector<HTMLButtonElement>(
+      'button[role="switch"][aria-label="开启长期记忆"]',
     );
+    expect(memorySwitch?.getAttribute("aria-checked")).toBe(String(enabled));
     expect(container.querySelector<HTMLInputElement>('input[name="displayName"]')?.value).toBe(
       "企业记忆",
     );
@@ -1204,9 +1210,6 @@ describe("统一平台管理导航", () => {
     );
     expect(container.querySelector<HTMLInputElement>('input[name="requestTimeoutMs"]')?.value).toBe(
       "12345",
-    );
-    expect(container.querySelector<HTMLInputElement>('input[name="enabled"]')?.checked).toBe(
-      enabled,
     );
     expect(container.querySelector('input[name="providerKey"]')).toBeNull();
     for (const label of [
@@ -1222,7 +1225,7 @@ describe("统一平台管理导航", () => {
     }
     const save = container.querySelector<HTMLButtonElement>('button[form="memory-settings-form"]');
     if (save === null) throw new Error("记忆保存按钮缺失");
-    act(() => container.querySelector<HTMLInputElement>('input[name="enabled"]')?.click());
+    act(() => memorySwitch?.click());
     await act(async () => save.click());
     await settle();
     expect(api.saveMemoryConfiguration).toHaveBeenCalledExactlyOnceWith({
@@ -1247,7 +1250,10 @@ describe("统一平台管理导航", () => {
     await settle();
     await navigateAdmin(container, "记忆服务");
     await settle();
-    expect(container.querySelector(".memory-active-state")?.textContent).toBe("状态未知");
+    expect(
+      container.querySelector<HTMLButtonElement>('button[role="switch"][aria-label="开启长期记忆"]')
+        ?.disabled,
+    ).toBe(true);
     expect(
       container.querySelector<HTMLButtonElement>('button[form="memory-settings-form"]')?.disabled,
     ).toBe(true);
@@ -1283,7 +1289,9 @@ describe("统一平台管理导航", () => {
     act(() => {
       changeControl(name, "待保存的记忆连接");
       changeControl(url, "https://memory.example.com/");
-      container.querySelector<HTMLInputElement>('input[name="enabled"]')?.click();
+      container
+        .querySelector<HTMLButtonElement>('button[role="switch"][aria-label="开启长期记忆"]')
+        ?.click();
     });
     const reads = vi.mocked(api.overview).mock.calls.length;
     await act(async () =>
@@ -1309,7 +1317,11 @@ describe("统一平台管理导航", () => {
     expect(name.value).toBe("待保存的记忆连接");
     expect(key.value).toBe("unit-unsaved-memory-key");
     expect(url.value).toBe("https://memory.example.com/");
-    expect(container.querySelector<HTMLInputElement>('input[name="enabled"]')?.checked).toBe(true);
+    expect(
+      container
+        .querySelector<HTMLButtonElement>('button[role="switch"][aria-label="开启长期记忆"]')
+        ?.getAttribute("aria-checked"),
+    ).toBe("true");
     expect(container.querySelector('[role="alert"]')?.textContent).toContain("请刷新后重试");
     expect(vi.mocked(api.saveMemoryConfiguration).mock.calls[0]?.[0].expectedGeneration).toBe(3);
     act(() => root.unmount());
@@ -1400,6 +1412,7 @@ describe("统一平台管理导航", () => {
         succeededCount: 1,
         failedCount: 1,
         resultUnknownCount: 0,
+        resolvedCount: 2,
         successRate: 0.5,
         failureRate: 0.5,
         resultUnknownRate: 0,
@@ -1427,7 +1440,6 @@ describe("统一平台管理导航", () => {
     ]);
     act(() => metricForm.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
     await settle();
-    expect(metricForm.closest(".platform-agent-metrics")?.textContent).toContain("6 分 37 秒");
     for (const [label, name] of [
       ["Agent", "出行助手"],
       ["版本", "第 3 版 · 增加预报"],
@@ -1472,6 +1484,16 @@ describe("统一平台管理导航", () => {
         origin: "evaluation",
       }),
     );
+    const groupToggle = container.querySelector<HTMLButtonElement>(".metric-group-trigger");
+    if (!groupToggle) throw new Error("Agent 汇总行入口缺失");
+    expect(groupToggle.textContent).toContain("出行助手");
+    act(() => groupToggle.click());
+    const versionToggle = container.querySelector<HTMLButtonElement>(
+      ".metric-version-row .metric-group-trigger",
+    );
+    if (!versionToggle) throw new Error("版本汇总行入口缺失");
+    act(() => versionToggle.click());
+    expect(container.querySelector(".metric-detail-row")?.textContent).toContain("6 分 37 秒");
     const rowToggle = container.querySelector<HTMLButtonElement>(".metric-row-toggle");
     if (!rowToggle) throw new Error("指标明细入口缺失");
     expect(rowToggle.textContent).toContain("查看明细");
@@ -1479,9 +1501,6 @@ describe("统一平台管理导航", () => {
     act(() => rowToggle.click());
     expect(rowToggle.textContent).toContain("收起明细");
     expect(rowToggle.getAttribute("aria-expanded")).toBe("true");
-    expect(rowToggle.parentElement?.querySelector('[title="出行助手"]')?.textContent).toBe(
-      "出行助手",
-    );
     expect(
       rowToggle.parentElement?.querySelector('[title="第 3 版 · 增加预报"]')?.textContent,
     ).toContain("第 3 版 · 增加预报");
@@ -1490,7 +1509,7 @@ describe("统一平台管理导航", () => {
       '.platform-agent-metrics a[href*="/agent-definitions/"]',
     );
     if (runBrowserLink === null) throw new Error("指标下钻链接缺失");
-    expect(container.querySelectorAll(".metric-row-toggle")).toHaveLength(2);
+    expect(container.querySelectorAll(".metric-group-row")).toHaveLength(2);
     expect(
       container.querySelectorAll('.platform-agent-metrics a[href*="/agent-definitions/"]'),
     ).toHaveLength(1);
@@ -2679,7 +2698,11 @@ describe("统一平台管理导航", () => {
     await act(async () => refreshButton.click());
     await settle();
     expect(container.querySelector(".error-banner")).toBeNull();
-    expect(container.querySelector(".memory-active-state")?.textContent).toBe("已关闭");
+    expect(
+      container
+        .querySelector<HTMLButtonElement>('button[role="switch"][aria-label="开启长期记忆"]')
+        ?.getAttribute("aria-checked"),
+    ).toBe("false");
 
     act(() => root.unmount());
     container.remove();

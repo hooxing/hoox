@@ -5,7 +5,7 @@ import {
 } from "@hoox/domain/http-tool-spec";
 import type { AdminHttpDraftDto, AdminHttpDraftSettings } from "@hoox/protocol";
 import { Alert, Button, Card, Input, Tag } from "antd";
-import { type FormEvent, useId, useState } from "react";
+import { type FormEvent, type ReactNode, useId, useState } from "react";
 import { useToolAction } from "./external-tool-forms.js";
 import { useAdminCopy } from "./i18n/copy.js";
 import { WorkspacePageHead } from "./workspace-page-head.js";
@@ -242,7 +242,9 @@ export function HttpToolForm({
   draft,
   onSave,
   back,
+  navigation,
 }: {
+  navigation?: ReactNode;
   draft: AdminHttpDraftDto | undefined;
   onSave: (settings: AdminHttpDraftSettings) => Promise<void>;
   back: () => void;
@@ -253,7 +255,7 @@ export function HttpToolForm({
   const spec = draft?.httpSpec;
   const locked = !!draft?.credentialConfigured;
   const [method, setMethod] = useState<Spec["method"]>(spec?.method ?? "GET");
-  const [auth, setAuth] = useState<Spec["auth"]["kind"]>(spec?.auth.kind ?? "bearer");
+  const [auth, setAuth] = useState<Spec["auth"]["kind"]>(spec?.auth.kind ?? "none");
   const [url, setUrl] = useState(draft ? draft.endpoint + draft.httpSpec.pathTemplate : "");
   const [lastUrl, setLastUrl] = useState(url);
   const [rows, setRows] = useState(() => spec?.parameters.map(makeRow) ?? []);
@@ -420,6 +422,7 @@ export function HttpToolForm({
           </Button>
         }
       />
+      {navigation}
       <Card title={t("httpSettings")}>
         <form
           id={formId}

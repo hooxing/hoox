@@ -1,5 +1,3 @@
-import { type AdminTranslate, zh, useAdminCopy } from "./i18n/copy.js";
-import { WorkspacePageHead } from "./workspace-page-head.js";
 import {
   type SaveWebToolsConfiguration,
   WEB_DEFAULT_RESULT_COUNT,
@@ -10,7 +8,7 @@ import {
   type WebToolsConfiguration,
 } from "@hoox/protocol";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import { type FormEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { adminErrorMessage, operationDetail } from "./admin-error-message.js";
 import { AdminApiError, isWriteDiscarded } from "./api.js";
 import {
@@ -18,6 +16,7 @@ import {
   type WebToolsApiContract,
   type WebToolsTestErrorCode,
 } from "./control-api.js";
+import { type AdminTranslate, useAdminCopy, zh } from "./i18n/copy.js";
 import {
   formatWebProviderKeyOptionStatus,
   formatWebTestErrorBadge,
@@ -29,6 +28,7 @@ import {
   WEB_RESULT_COUNT_CHIPS,
   webProviderDisplayName,
 } from "./web-tools-helpers.js";
+import { WorkspacePageHead } from "./workspace-page-head.js";
 
 const defaultWebToolsApi = new AdminControlApi();
 export const WEB_TOOLS_QUERY_KEY = ["admin-control", "web-tools"] as const;
@@ -271,8 +271,10 @@ function FieldError({
 
 export function WebToolsWorkspace({
   api = defaultWebToolsApi,
+  navigation,
 }: {
   readonly api?: Partial<WebToolsApiContract>;
+  readonly navigation?: ReactNode;
 }) {
   const { t } = useAdminCopy();
   const queryClient = useQueryClient();
@@ -773,6 +775,7 @@ export function WebToolsWorkspace({
             </>
           }
         />
+        {navigation}
 
         {!hasReadApi || (configQuery.isError && serverConfig === undefined) ? (
           isForbidden ? (
@@ -857,9 +860,6 @@ export function WebToolsWorkspace({
                     </div>
                   </div>
                   <label className="wt-switch-control">
-                    <span className="wt-switch-text">
-                      {draft.enabled ? t("statusOn") : t("statusOff")}
-                    </span>
                     <span className="wt-switch">
                       <input
                         type="checkbox"

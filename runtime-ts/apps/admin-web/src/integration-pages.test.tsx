@@ -130,6 +130,26 @@ describe("后台接入页面", () => {
     },
   );
 
+  it("API Key 列表按有效、已过期、已吊销排序", async () => {
+    const fetcher = vi.fn<typeof fetch>(async (url) =>
+      String(url).endsWith("/integrations/tenants")
+        ? ok({ items: tenantItems })
+        : ok({
+            items: [
+              { ...key, id: "k_revoked", name: "旧门户", revokedAt: "2026-12-27T00:00:00.000Z" },
+              { ...key, id: "k_expired", name: "临时门户", expiresAt: "2026-12-01T00:00:00.000Z" },
+              { ...key, id: "k_active", name: "新门户" },
+            ],
+          }),
+    );
+    const root = render(<IntegrationApiKeysPage api={new IntegrationApi(fetcher)} />);
+    await settle();
+    const names = [...root.querySelectorAll("tbody tr td:first-child strong")].map(
+      (el) => el.textContent,
+    );
+    expect(names).toEqual(["新门户", "临时门户", "旧门户"]);
+  });
+
   it("未标记默认空间时不把唯一的个人空间当作初始化管理员空间", async () => {
     const fetcher = vi.fn<typeof fetch>(async () =>
       ok({ items: tenantItems.map((item) => ({ ...item, isDefault: false })) }),

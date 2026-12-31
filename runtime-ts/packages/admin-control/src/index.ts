@@ -450,6 +450,8 @@ export interface AgentMetricsBucket {
   readonly succeededCount: number;
   readonly failedCount: number;
   readonly resultUnknownCount: number;
+  /** 已结束的运行数（成功、失败、取消或结果未知），即各比率的分母。 */
+  readonly resolvedCount: number;
   readonly successRate: number | null;
   readonly failureRate: number | null;
   readonly resultUnknownRate: number | null;

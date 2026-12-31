@@ -127,13 +127,13 @@ export const en: Messages = {
       : `Signed out of ${origin}: the credential was already invalid and has been deleted locally.`,
   notLoggedIn: (origin) => `No saved credential for ${origin}; nothing to sign out of.`,
   externalTokenKept: (sources) =>
-    `The token from ${sources.join(" and ")} was not saved by login, so logout did not revoke it. When you no longer need it, stop passing it and revoke it on the Admin access tokens page.`,
+    `The token from ${sources.join(" and ")} was not saved by login, so logout did not revoke it. When you no longer need it, stop passing it and revoke it on the Admin credentials page.`,
   revokeUnconfirmed: (reason) =>
-    `The local credential was deleted, but revocation could not be confirmed (${reason}); it may still be valid. Sign in to the console and revoke it on the Admin access tokens page.`,
+    `The local credential was deleted, but revocation could not be confirmed (${reason}); it may still be valid. Sign in to the console and revoke it on the Admin credentials page.`,
   credentialDeleteFailed: (revoked) =>
     revoked
       ? "The authorization is no longer valid, but the local credential file couldn't be deleted. Check the credential directory permissions."
-      : "Revocation could not be confirmed and the local credential file couldn't be deleted. Revoke it on the Admin access tokens page and check the credential directory permissions.",
+      : "Revocation could not be confirmed and the local credential file couldn't be deleted. Revoke it on the Admin credentials page and check the credential directory permissions.",
   loggedIn: (origin) => `Signed in to ${origin}`,
   loggedInUntil: (origin, expiresAt, autoRenew) =>
     `Signed in to ${origin}. The credential expires at ${expiresAt}${
@@ -149,16 +149,16 @@ export const en: Messages = {
     "Couldn't save the console URL. Check the permissions of your credential directory",
   missingToken:
     "Run hoox login, or provide a valid console credential with HOOX_TOKEN or --token-file",
-  enterValidToken: "Enter a valid console access token",
+  enterValidToken: "Enter a valid admin credential",
   tokenRejected:
-    "The access token is invalid, expired or revoked. Create a new one in the console and run hoox login --token-stdin again",
+    "The admin credential is invalid, expired or revoked. Create a new one in the console and run hoox login --token-stdin again",
   authorizationLink: (url, code) =>
     `Open this link to authorize: ${url}\nCheck that the code matches: ${code}`,
   authorizationExpired: "The authorization link expired. Run hoox login again",
   loginUnreachable: "Couldn't reach the console. Check the URL and your network",
   loginVerifyUnreachable: "Couldn't verify the credential. Check the URL and your network",
   loginTokenLimit:
-    "You or the platform reached the active token limit. Revoke an unused token in the console and run hoox login again",
+    "You or the platform reached the active credential limit. Revoke an unused credential in the console and run hoox login again",
   loginPendingLimit: "Too many authorization requests are pending. Run hoox login again later",
   loginFailed: "The console couldn't complete the CLI authorization",
 

@@ -366,7 +366,52 @@
   align-items: flex-start;
   justify-content: space-between;
   gap: 18px;
-  padding-bottom: 20px;
+  padding-bottom: 16px;
+}
+
+.detail-header-main {
+  min-width: 0;
+}
+
+.detail-title-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.detail-header-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  flex: 0 0 auto;
+}
+
+.skill-revoke-confirm {
+  margin: 0 0 14px;
+  border: 1px solid var(--color-alert-border);
+  border-radius: 12px;
+  padding: 14px 16px;
+  background: var(--color-alert-soft);
+  color: var(--color-alert-text);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.skill-revoke-confirm p {
+  margin: 0;
+  color: inherit;
+  font-size: 13px;
+}
+
+.skill-revoke-confirm-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .detail-header h2 {
@@ -375,15 +420,15 @@
 }
 
 .detail-header p {
-  margin: 5px 0 0;
+  margin: 6px 0 0;
   color: var(--ink-secondary);
+  font-size: 13px;
 }
 
 .summary-card,
 .metadata-card,
 .entrypoint-card,
 .files-card,
-.action-panel,
 .reason-card {
   margin-top: 16px;
   border: 1px solid var(--border-hairline);
@@ -392,33 +437,24 @@
 }
 
 .summary-card {
-  display: grid;
-  grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr);
-  gap: 20px;
   background: transparent;
   border: 0;
   padding: 0;
+  margin-top: 0;
 }
 
 .summary-description p,
 .reason-card p {
-  margin: 4px 0 0;
+  margin: 0;
   line-height: 1.65;
   white-space: pre-wrap;
 }
 
-.summary-grid,
 .metadata-grid {
   display: grid;
   margin: 0;
 }
 
-.summary-grid {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 14px;
-}
-
-.summary-grid div,
 .metadata-grid div {
   min-width: 0;
 }
@@ -509,31 +545,9 @@
   min-width: 180px;
 }
 
-.action-panel {
-  display: grid;
-  gap: 14px;
-  border-color: var(--border-hairline);
-  background: transparent;
-}
-
-.action-panel h3 {
-  font-size: 17px;
-}
-
-.review-actions,
-.publish-actions {
-  display: grid;
-  justify-items: start;
-  gap: 11px;
-}
-
-.review-actions label {
-  width: min(100%, 640px);
-}
-
 .working-note,
 .terminal-note {
-  margin: 0;
+  margin: 0 0 12px;
   color: var(--ink-secondary);
   font-size: 13px;
 }
@@ -655,7 +669,7 @@
   grid-row: 1;
   justify-self: end;
 }
-.skill-page :is(.metadata-card, .files-card, .entrypoint-card, .action-panel) {
+.skill-page :is(.metadata-card, .files-card, .entrypoint-card) {
   border: 0;
   border-top: 1px solid var(--border-hairline);
   border-radius: 0;

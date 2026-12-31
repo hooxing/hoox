@@ -1,4 +1,4 @@
-import { DownOutlined, UpOutlined } from "@ant-design/icons";
+import { DownOutlined, RightOutlined, UpOutlined } from "@ant-design/icons";
 import type {
   AdminControlOverviewDto,
   AgentMetricsQueryDto,
@@ -8,7 +8,7 @@ import type {
 } from "@hoox/protocol";
 import { UserAvatar } from "@hoox/ui-theme/user-avatar";
 import { Select } from "antd";
-import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { AdminControlApiContract } from "./control-api.js";
 import { type AdminTranslate, localeOf, useAdminCopy, zh } from "./i18n/copy.js";
 import { adminNotice, useAdminNotice } from "./i18n/notice.js";
@@ -343,8 +343,12 @@ function metricLabel(
 ) {
   if (key === "agentDefinitionId") return row.agentName || t("agentNameUnavailable");
   if (key === "tenantId") return metricWorkspaceName(row, t);
-  if (row.revisionLabel) return row.revisionLabel;
-  return row.revisionNumber != null ? t("versionN", row.revisionNumber) : t("versionUnavailable");
+  if (row.revisionNumber != null) {
+    const version = t("versionN", row.revisionNumber);
+    return row.versionNotes ? `${version} · ${row.versionNotes}` : version;
+  }
+  // 没有版本号时，服务端的说明只有中文。
+  return (t === zh && row.revisionLabel) || t("versionUnavailable");
 }
 
 function metricOptions(
@@ -377,10 +381,9 @@ function MetricDetailRow({ item, href }: { item: MetricRow; href: string | undef
   const source = metricSource(item, t);
   return (
     <>
-      <tr>
+      <tr className="metric-detail-row">
         <td>
           <div className="metric-row-agent">
-            <strong title={agentName}>{agentName}</strong>
             <small>
               <span title={version}>{version}</span> ·{" "}
               <time dateTime={item.windowStart}>
@@ -408,19 +411,13 @@ function MetricDetailRow({ item, href }: { item: MetricRow; href: string | undef
             </button>
           </div>
         </td>
-        <td>{item.runCount}</td>
+        <td>{item.runCount.toLocaleString(localeOf(t))}</td>
         <td>{formatRate(item.successRate, t)}</td>
         <td>{formatDuration(item.latencyP50Ms ?? undefined, t)}</td>
-        <td>
-          {item.cost === null ? (
-            <a href={`${adminBasePath}models`}>{t("configureModelPrices")}</a>
-          ) : (
-            `${item.currency ?? ""} ${item.cost.toFixed(6)}`
-          )}
-        </td>
+        <td>{item.cost === null ? "—" : `${item.currency ?? ""} ${item.cost.toFixed(6)}`}</td>
       </tr>
       {open && (
-        <tr>
+        <tr className="metric-detail-row">
           <td colSpan={5}>
             <dl className="metric-row-details">
               {[
@@ -466,6 +463,96 @@ function MetricDetailRow({ item, href }: { item: MetricRow; href: string | undef
   );
 }
 
+const AGENT_METRICS_PAGE_SIZE = 5;
+
+interface MetricSummary {
+  readonly key: string;
+  readonly runCount: number;
+  readonly successRate: number | null;
+  readonly cost: number | null;
+  readonly currency: string | null;
+  readonly rows: readonly MetricRow[];
+}
+
+interface AgentMetricGroup extends MetricSummary {
+  readonly agentName: string;
+  readonly versions: readonly MetricSummary[];
+}
+
+/** Agent 行和版本行共用的汇总口径：只做能由次数和总量准确算出的值。 */
+function summarizeRows(key: string, rows: readonly MetricRow[]): MetricSummary {
+  let runCount = 0;
+  let succeeded = 0;
+  let resolved = 0;
+  let totalCost = 0;
+  let costComplete = true;
+  let currency: string | null = null;
+  for (const row of rows) {
+    runCount += row.runCount;
+    succeeded += row.succeededCount;
+    resolved += row.resolvedCount;
+    // 没有模型调用的时段不带币种、成本为 0，不参与币种比较。
+    if (row.cost === null || (currency && row.currency && row.currency !== currency))
+      costComplete = false;
+    else {
+      currency ??= row.currency;
+      totalCost += row.cost;
+    }
+  }
+  return {
+    key,
+    runCount,
+    successRate: resolved ? succeeded / resolved : null,
+    cost: costComplete ? totalCost : null,
+    currency,
+    rows,
+  };
+}
+
+function groupRows(
+  rows: readonly MetricRow[],
+  keyOf: (row: MetricRow) => string,
+): ReadonlyMap<string, MetricRow[]> {
+  const groups = new Map<string, MetricRow[]>();
+  for (const row of rows) {
+    const key = keyOf(row);
+    const list = groups.get(key);
+    if (list) list.push(row);
+    else groups.set(key, [row]);
+  }
+  return groups;
+}
+
+function summarizeAgentGroups(
+  items: readonly MetricRow[],
+  t: AdminTranslate,
+): readonly AgentMetricGroup[] {
+  const byAgent = groupRows(
+    items,
+    (row) => row.agentDefinitionId || `unknown:${metricLabel(row, "agentDefinitionId", t)}`,
+  );
+  return [...byAgent]
+    .map(([key, rows]) => {
+      // 新版本在前；Agent 改名后标题和搜索都用最新版本里的名称。
+      const newestFirst = [...rows].sort(
+        (left, right) => (right.revisionNumber ?? -1) - (left.revisionNumber ?? -1),
+      );
+      const versions = groupRows(
+        newestFirst,
+        (row) => row.agentRevisionId || metricLabel(row, "agentRevisionId", t),
+      );
+      return {
+        ...summarizeRows(key, rows),
+        agentName: metricLabel(newestFirst[0] as MetricRow, "agentDefinitionId", t),
+        versions: [...versions].map(([version, list]) => summarizeRows(`${key}/${version}`, list)),
+      };
+    })
+    .sort(
+      (left, right) =>
+        right.runCount - left.runCount || left.agentName.localeCompare(right.agentName),
+    );
+}
+
 export function AgentMetricsDashboard({ api }: { readonly api: AdminControlApiContract }) {
   const { t } = useAdminCopy();
   const initialTo = new Date();
@@ -485,6 +572,9 @@ export function AgentMetricsDashboard({ api }: { readonly api: AdminControlApiCo
   const [appliedQuery, setAppliedQuery] = useState<AgentMetricsQueryDto>(initialQuery);
   const [items, setItems] = useState<readonly AgentMetricsRowDto[]>([]);
   const [options, setOptions] = useState<readonly MetricRow[]>([]);
+  const [agentSearch, setAgentSearch] = useState("");
+  const [page, setPage] = useState(0);
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
   const [error, setError] = useAdminNotice();
   const [busy, setBusy] = useState(false);
   const requestSequence = useRef(0);
@@ -497,6 +587,7 @@ export function AgentMetricsDashboard({ api }: { readonly api: AdminControlApiCo
         const result = await api.agentMetrics(query);
         if (requestSequence.current === sequence) {
           setItems(result);
+          setPage(0);
           if (!query.agentDefinitionId && !query.agentRevisionId && !query.tenantId)
             setOptions(result);
         }
@@ -511,6 +602,31 @@ export function AgentMetricsDashboard({ api }: { readonly api: AdminControlApiCo
   useEffect(() => {
     void load(appliedQuery);
   }, [appliedQuery, load]);
+  const groups = useMemo(() => summarizeAgentGroups(items, t), [items, t]);
+  const filteredGroups = useMemo(() => {
+    const keyword = agentSearch.trim().toLowerCase();
+    if (!keyword) return groups;
+    return groups.filter((group) => group.agentName.toLowerCase().includes(keyword));
+  }, [agentSearch, groups]);
+  const totalPages = Math.max(1, Math.ceil(filteredGroups.length / AGENT_METRICS_PAGE_SIZE));
+  const safePage = Math.min(page, totalPages - 1);
+  const pageGroups = useMemo(
+    () =>
+      filteredGroups.slice(
+        safePage * AGENT_METRICS_PAGE_SIZE,
+        (safePage + 1) * AGENT_METRICS_PAGE_SIZE,
+      ),
+    [filteredGroups, safePage],
+  );
+  const hasUnpricedCost = useMemo(() => items.some((item) => item.cost === null), [items]);
+  const toggle = (key: string) => {
+    setExpanded((current) => {
+      const next = new Set(current);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  };
   const trend = useMemo(() => {
     const counts = new Map<string, number>();
     for (const item of items)
@@ -561,15 +677,30 @@ export function AgentMetricsDashboard({ api }: { readonly api: AdminControlApiCo
   };
   return (
     <div className="operations-dashboard platform-agent-metrics">
-      <section className="operations-summary">
-        <div>
-          <h2 className="admin-section-title">{t("agentMetrics")}</h2>
-        </div>
-      </section>
       <section className="metric-section">
         <div className="metric-section-heading">
           <div>
-            <h3 className="admin-section-title">{t("versionComparisonDetails")}</h3>
+            <h2 className="admin-section-title">{t("agentMetrics")}</h2>
+          </div>
+          <div className="panel-heading-actions">
+            {groups.length > 0 && (
+              <input
+                type="search"
+                className="admin-input metric-agent-search"
+                aria-label={t("searchAgents")}
+                placeholder={t("searchAgents")}
+                value={agentSearch}
+                onChange={(event) => {
+                  setAgentSearch(event.target.value);
+                  setPage(0);
+                }}
+              />
+            )}
+            {hasUnpricedCost && (
+              <a className="quiet-button" href={`${adminBasePath}models`}>
+                {t("configureModelPrices")}
+              </a>
+            )}
           </div>
         </div>
         <div className="table-scroll">
@@ -584,21 +715,16 @@ export function AgentMetricsDashboard({ api }: { readonly api: AdminControlApiCo
               </tr>
             </thead>
             <tbody>
-              {items.map((item) => (
-                <MetricDetailRow
-                  key={JSON.stringify([
-                    item.windowStart,
-                    item.agentDefinitionId,
-                    item.agentRevisionId,
-                    item.tenantId,
-                    item.origin,
-                    item.currency,
-                  ])}
-                  item={item}
-                  href={runLink(item)}
+              {pageGroups.map((group) => (
+                <AgentGroupRows
+                  key={group.key}
+                  group={group}
+                  expanded={expanded}
+                  onToggle={toggle}
+                  runLink={runLink}
                 />
               ))}
-              {!items.length && (
+              {!pageGroups.length && (
                 <tr>
                   <td colSpan={5} className="empty-state">
                     {busy
@@ -612,6 +738,39 @@ export function AgentMetricsDashboard({ api }: { readonly api: AdminControlApiCo
             </tbody>
           </table>
         </div>
+        {filteredGroups.length > AGENT_METRICS_PAGE_SIZE && (
+          <nav className="operations-pagination" aria-label={t("agentMetrics")}>
+            <span className="operations-pagination-info">
+              {t(
+                "showingRangeOfTotal",
+                safePage * AGENT_METRICS_PAGE_SIZE + 1,
+                Math.min((safePage + 1) * AGENT_METRICS_PAGE_SIZE, filteredGroups.length),
+                filteredGroups.length,
+              )}
+            </span>
+            <div className="operations-pagination-actions">
+              <button
+                type="button"
+                className="quiet-button"
+                disabled={safePage === 0}
+                onClick={() => setPage((current) => Math.max(0, current - 1))}
+              >
+                {t("previousPage")}
+              </button>
+              <span className="operations-pagination-page">
+                {t("pageOfTotal", safePage + 1, totalPages)}
+              </span>
+              <button
+                type="button"
+                className="quiet-button"
+                disabled={safePage >= totalPages - 1}
+                onClick={() => setPage((current) => Math.min(totalPages - 1, current + 1))}
+              >
+                {t("nextPage")}
+              </button>
+            </div>
+          </nav>
+        )}
       </section>
       <details className="control-panel operations-detail-panel">
         <summary>{t("operationsRunDetails")}</summary>
@@ -815,6 +974,108 @@ function UserRow({
   );
 }
 
+function SummaryRow({
+  summary,
+  className,
+  title,
+  note,
+  expanded,
+  onToggle,
+}: {
+  readonly summary: MetricSummary;
+  readonly className: string;
+  readonly title: string;
+  readonly note?: string;
+  readonly expanded: boolean;
+  readonly onToggle: (key: string) => void;
+}) {
+  const { t } = useAdminCopy();
+  return (
+    <tr className={className}>
+      <td>
+        <button
+          type="button"
+          className="metric-group-trigger"
+          aria-expanded={expanded}
+          onClick={() => onToggle(summary.key)}
+        >
+          <span className="metric-group-chevron" aria-hidden="true">
+            {expanded ? <DownOutlined /> : <RightOutlined />}
+          </span>
+          <span className="metric-group-identity">
+            <strong title={title}>{title}</strong>
+            {note && <small>{note}</small>}
+          </span>
+        </button>
+      </td>
+      <td>{summary.runCount.toLocaleString(localeOf(t))}</td>
+      <td>{formatRate(summary.successRate, t)}</td>
+      {/* 接口只给分时段的分位数，合并不出全部运行的 P50。 */}
+      <td>—</td>
+      <td>
+        {summary.cost === null ? "—" : `${summary.currency ?? ""} ${summary.cost.toFixed(6)}`}
+      </td>
+    </tr>
+  );
+}
+
+function AgentGroupRows({
+  group,
+  expanded,
+  onToggle,
+  runLink,
+}: {
+  readonly group: AgentMetricGroup;
+  readonly expanded: ReadonlySet<string>;
+  readonly onToggle: (key: string) => void;
+  readonly runLink: (item: AgentMetricsRowDto) => string | undefined;
+}) {
+  const { t } = useAdminCopy();
+  return (
+    <>
+      <SummaryRow
+        summary={group}
+        className="metric-group-row"
+        title={group.agentName}
+        note={
+          group.versions.length === 1
+            ? t("agentVersionRecordsCountOne")
+            : t("agentVersionRecordsCount", group.versions.length)
+        }
+        expanded={expanded.has(group.key)}
+        onToggle={onToggle}
+      />
+      {expanded.has(group.key) &&
+        group.versions.map((version) => (
+          <Fragment key={version.key}>
+            <SummaryRow
+              summary={version}
+              className="metric-version-row"
+              title={metricLabel(version.rows[0] as MetricRow, "agentRevisionId", t)}
+              expanded={expanded.has(version.key)}
+              onToggle={onToggle}
+            />
+            {expanded.has(version.key) &&
+              version.rows.map((item) => (
+                <MetricDetailRow
+                  key={JSON.stringify([
+                    item.windowStart,
+                    item.tenantId,
+                    item.origin,
+                    item.currency,
+                  ])}
+                  item={item}
+                  href={runLink(item)}
+                />
+              ))}
+          </Fragment>
+        ))}
+    </>
+  );
+}
+
+const USER_PAGE_SIZE = 20;
+
 export function UserManagementWorkspace({
   value,
   loading,
@@ -833,10 +1094,22 @@ export function UserManagementWorkspace({
   const { t } = useAdminCopy();
   const [draftQuery, setDraftQuery] = useState(query);
   const [selectedUserId, setSelectedUserId] = useState<string>();
+  const items = value?.items ?? [];
+  const pageKey = `${query}:${value?.total ?? 0}:${items[0]?.userId ?? ""}`;
+  const [pageState, setPageState] = useState({ key: pageKey, page: 0 });
+  const page = pageState.key === pageKey ? pageState.page : 0;
+  const setPage = (updater: (current: number) => number) =>
+    setPageState((current) => ({
+      key: pageKey,
+      page: updater(current.key === pageKey ? current.page : 0),
+    }));
   const submitSearch = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     onSearch(draftQuery.trim());
   };
+  const totalPages = Math.max(1, Math.ceil(items.length / USER_PAGE_SIZE));
+  const safePage = Math.min(page, totalPages - 1);
+  const pageItems = items.slice(safePage * USER_PAGE_SIZE, (safePage + 1) * USER_PAGE_SIZE);
   return (
     <section className="control-panel user-management">
       <div className="user-management-heading">
@@ -874,7 +1147,7 @@ export function UserManagementWorkspace({
         <p className="empty-state" role="status">
           {loading ? t("loadingUserDirectory") : t("userDirectoryError")}
         </p>
-      ) : value.items.length === 0 ? (
+      ) : items.length === 0 ? (
         <p className="empty-state">{t("noUsersFound")}</p>
       ) : (
         <div className="user-list admin-table-wrap">
@@ -890,7 +1163,7 @@ export function UserManagementWorkspace({
               </tr>
             </thead>
             <tbody>
-              {value.items.map((user) => (
+              {pageItems.map((user) => (
                 <UserRow
                   key={user.userId}
                   user={user}
@@ -913,6 +1186,39 @@ export function UserManagementWorkspace({
             </tbody>
           </table>
         </div>
+      )}
+      {items.length > USER_PAGE_SIZE && (
+        <nav className="operations-pagination" aria-label={t("userDirectory")}>
+          <span className="operations-pagination-info">
+            {t(
+              "showingRangeOfTotal",
+              safePage * USER_PAGE_SIZE + 1,
+              Math.min((safePage + 1) * USER_PAGE_SIZE, items.length),
+              items.length,
+            )}
+          </span>
+          <div className="operations-pagination-actions">
+            <button
+              type="button"
+              className="quiet-button"
+              disabled={safePage === 0}
+              onClick={() => setPage((current) => Math.max(0, current - 1))}
+            >
+              {t("previousPage")}
+            </button>
+            <span className="operations-pagination-page">
+              {t("pageOfTotal", safePage + 1, totalPages)}
+            </span>
+            <button
+              type="button"
+              className="quiet-button"
+              disabled={safePage >= totalPages - 1}
+              onClick={() => setPage((current) => Math.min(totalPages - 1, current + 1))}
+            >
+              {t("nextPage")}
+            </button>
+          </div>
+        </nav>
       )}
       {value !== undefined && value.total > value.items.length && (
         <p className="boundary-note">{t("showingFirstUsers", value.items.length)}</p>

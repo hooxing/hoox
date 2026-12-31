@@ -1,6 +1,4 @@
-import { adminNotice, useAdminNotice } from "./i18n/notice.js";
-import { useAdminCopy } from "./i18n/copy.js";
-import { PlatformDate } from "./platform-page.js";
+import type { CliDelegatedScope } from "@hoox/protocol";
 import {
   Alert,
   Button,
@@ -12,17 +10,20 @@ import {
   Space,
   Table,
   Tag,
+  Tooltip,
   Typography,
 } from "antd";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import type { CliDelegatedScope } from "@hoox/protocol";
 import { AdminApiError } from "./api.js";
 import type {
   AdminAccessTokenApiContract,
   AdminAccessTokenDto,
   AdminAccessTokenStatus,
 } from "./control-api.js";
+import { useAdminCopy } from "./i18n/copy.js";
+import { adminNotice, useAdminNotice } from "./i18n/notice.js";
+import { PlatformDate } from "./platform-page.js";
 
 const delegatedScopeLabels = {
   "external-tools:write": "cliLoginPublishMcpTools",
@@ -31,6 +32,15 @@ const delegatedScopeLabels = {
   "user-app-runs:read": "cliLoginReadUserAppRuns",
   "validation-artifacts:read": "cliLoginReadValidationArtifacts",
   "user-app:write": "cliLoginConfigureUserApp",
+} as const satisfies Record<CliDelegatedScope, string>;
+
+const delegatedScopeShortLabels = {
+  "external-tools:write": "scopeShortMcp",
+  "skill:publish": "scopeShortSkills",
+  "model-providers:write": "scopeShortModels",
+  "user-app-runs:read": "scopeShortUserAppRuns",
+  "validation-artifacts:read": "scopeShortArtifacts",
+  "user-app:write": "scopeShortUserApp",
 } as const satisfies Record<CliDelegatedScope, string>;
 
 export function AdminAccessTokensPage({ api }: { readonly api: AdminAccessTokenApiContract }) {
@@ -160,6 +170,7 @@ export function AdminAccessTokensPage({ api }: { readonly api: AdminAccessTokenA
       <header className="admin-page-head">
         <div>
           <h1>{t("adminAccessTokens")}</h1>
+          <p className="admin-head-meta">{t("tokenIdleExpiration")}</p>
         </div>
         <Button
           type={creating ? "default" : "primary"}
@@ -259,7 +270,7 @@ export function AdminAccessTokensPage({ api }: { readonly api: AdminAccessTokenA
           </Typography.Paragraph>
         </Modal>
       )}
-      <Card title={t("tokensList")}>
+      <Card>
         <Space orientation="vertical" style={{ display: "flex", minWidth: 0 }}>
           <Select<AdminAccessTokenStatus>
             aria-label={t("tokenStatusFilter")}
@@ -283,52 +294,73 @@ export function AdminAccessTokensPage({ api }: { readonly api: AdminAccessTokenA
               {
                 title: t("name"),
                 dataIndex: "name",
+                width: 200,
                 onCell: () => ({ style: { overflowWrap: "anywhere" } }),
               },
               {
-                title: t("scope"),
-                render: (_, token) => (
-                  <Space orientation="vertical">
-                    {token.scopes.includes("agent-config:write")
+                title: t("permissionScope"),
+                render: (_, token) => {
+                  const shortItems = [
+                    token.scopes.includes("agent-config:write")
+                      ? t("scopeShortConfigWrite")
+                      : t("scopeShortConfigRead"),
+                    ...(token.delegatedScopes?.map((scope) =>
+                      t(delegatedScopeShortLabels[scope]),
+                    ) ?? []),
+                  ];
+                  const fullItems = [
+                    token.scopes.includes("agent-config:write")
                       ? t("agentConfigurationWriteIncludesReading")
-                      : t("agentConfigurationRead")}
-                    {token.delegatedScopes?.map((scope) => (
-                      <span key={scope}>{t(delegatedScopeLabels[scope])}</span>
-                    ))}
-                  </Space>
-                ),
+                      : t("agentConfigurationRead"),
+                    ...(token.delegatedScopes?.map((scope) => t(delegatedScopeLabels[scope])) ??
+                      []),
+                  ];
+                  const shown = shortItems.slice(0, 2);
+                  const hiddenCount = shortItems.length - shown.length;
+                  return (
+                    <Space wrap size={[4, 4]}>
+                      {shown.map((label) => (
+                        <Tag key={label}>{label}</Tag>
+                      ))}
+                      {hiddenCount > 0 && (
+                        <Tooltip title={fullItems.join(" / ")} trigger={["hover", "focus"]}>
+                          <Tag tabIndex={0}>{t("tokenMoreScopes", hiddenCount)}</Tag>
+                        </Tooltip>
+                      )}
+                    </Space>
+                  );
+                },
               },
               {
-                title: t("createdAt"),
-                render: (_, token) => <PlatformDate value={token.createdAt} />,
-              },
-              {
-                title: t("lastUse"),
+                title: t("lastUsedRecently"),
+                width: 175,
                 render: (_, token) => <PlatformDate value={token.lastUsedAt} showTime />,
               },
               {
-                title: t("expirationTime"),
-                render: (_, token) => <PlatformDate value={token.expiresAt} showTime />,
-              },
-              {
-                title: t("tokenRenewal"),
-                render: (_, token) =>
-                  token.autoRenew ? t("tokenRenewsOnUse") : t("tokenFixedExpiration"),
-              },
-              {
-                title: t("status"),
-                render: (_, token) =>
-                  token.revokedAt !== null ? (
-                    <Tag>{t("revoked")}</Tag>
-                  ) : Date.parse(token.expiresAt) <= now ? (
-                    <Tag color="warning">{t("expired")}</Tag>
-                  ) : (
-                    <Tag>{t("statusActive")}</Tag>
-                  ),
+                title: t("validUntil"),
+                width: 185,
+                render: (_, token) => (
+                  <>
+                    <PlatformDate value={token.expiresAt} showTime />
+                    <div className="credential-expiry-note">
+                      {token.revokedAt !== null ? (
+                        <>
+                          {t("tokenRevokedAt")}
+                          <PlatformDate value={token.revokedAt} showTime />
+                        </>
+                      ) : Date.parse(token.expiresAt) <= now ? (
+                        <Tag color="warning">{t("expired")}</Tag>
+                      ) : (
+                        !token.autoRenew && t("tokenFixedExpiration")
+                      )}
+                    </div>
+                  </>
+                ),
               },
               {
                 title: t("actions"),
                 align: "right",
+                width: 84,
                 render: (_, token) => (
                   <Button
                     type="link"

@@ -137,6 +137,7 @@ export function agentMetrics() {
         succeededCount: runCount - failedCount,
         failedCount,
         resultUnknownCount: 0,
+        resolvedCount: runCount,
         successRate: (runCount - failedCount) / runCount,
         failureRate: failedCount / runCount,
         resultUnknownRate: 0,

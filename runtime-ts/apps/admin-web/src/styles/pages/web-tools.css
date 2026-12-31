@@ -83,13 +83,6 @@
   padding-top: 2px;
 }
 
-.wt-switch-text {
-  font-size: var(--text-xs);
-  font-weight: var(--weight-semibold);
-  color: var(--ink-secondary);
-  white-space: nowrap;
-}
-
 .wt-switch {
   position: relative;
   display: inline-flex;

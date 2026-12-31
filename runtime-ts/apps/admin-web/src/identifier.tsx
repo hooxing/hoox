@@ -16,19 +16,21 @@ export function UserName({
   userId,
   name,
   actor,
+  copyId = true,
 }: {
   readonly userId: string;
   readonly name: string | undefined;
   readonly actor:
     | { readonly userId?: string | undefined; readonly displayName?: string | undefined }
     | undefined;
+  readonly copyId?: boolean;
 }) {
   const { t } = useAdminCopy();
   const shownName = name ?? (actor?.userId === userId ? actor.displayName?.trim() : undefined);
   return (
     <span className="audit-identity">
       <span>{shownName && shownName !== userId ? shownName : t("unknownUser")}</span>
-      <CopyIdButton value={userId} label={t("copyUserId")} />
+      {copyId && <CopyIdButton value={userId} label={t("copyUserId")} />}
     </span>
   );
 }

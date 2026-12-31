@@ -1,4 +1,9 @@
 import { readFile } from "node:fs/promises";
+import {
+  type EvaluationRedesignRequest,
+  EvaluationReviewerModelOptionSchema,
+} from "@hoox/protocol";
+import { Value } from "@sinclair/typebox/value";
 import Fastify from "fastify";
 import { expect, it } from "vitest";
 
@@ -174,9 +179,20 @@ it.each(languages)(
         expect((await readHelp(command.split(" "), language)).help).toContain(versionNotes);
       }
       const preview = await input("eval preview");
-      expect(await input("eval create")).toMatchObject({
-        reviewer: { model: {}, rubric: expect.any(String) },
-      });
+      const create = (await input(
+        "eval create",
+      )) as EvaluationRedesignRequest<"createSuite">["body"];
+      const update = (await input(
+        "eval update",
+      )) as EvaluationRedesignRequest<"updateSuite">["body"];
+      expect(create.reviewer?.rubric).toEqual(expect.any(String));
+      // 评审模型示例必须符合目录返回的完整引用，写入请求的 Schema 允许省略摘要。
+      expect([
+        ...Value.Errors(EvaluationReviewerModelOptionSchema, create.reviewer?.model),
+      ]).toEqual([]);
+      expect([
+        ...Value.Errors(EvaluationReviewerModelOptionSchema, update.changes.reviewer?.model),
+      ]).toEqual([]);
       const addCase = await input("eval add-cases");
       expect((await readHelp(["guide", "eval"], language)).guide).toContain(
         JSON.stringify(addCase),

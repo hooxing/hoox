@@ -223,7 +223,7 @@ export const zh = {
       "validation-artifacts:read":
         "下载本人个人空间里试跑和评测交付的文件（不含真实用户对话里的文件）",
     },
-    workflow: "管理个人空间中的 Agent 版本、试运行、评测、筛查和真实运行原文",
+    workflow: "管理个人空间中的 Agent 版本（含发布与停用）、试运行、评测、筛查和真实运行原文",
     write: "Agent 配置写入（包含读取）",
   },
   missingGrants: (labels: readonly string[], note: string) =>

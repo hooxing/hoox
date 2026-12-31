@@ -206,7 +206,7 @@ const commandDocs: Record<CommandName, CommandDoc> = {
     next: "回执 outcome 为 not_published。用 hoox agent revisions 查看该草稿的 publicationDecision。",
   },
   "agent disable": { summary: "停用已发布的 Agent", fields: generation },
-  "agent restore": { summary: "恢复已停用的 Agent", fields: generation },
+  "agent restore": { summary: "恢复已撤销的 Agent", fields: generation },
   "playground start": {
     summary: "用指定版本发起一次试跑",
     fields:

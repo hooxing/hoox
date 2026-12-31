@@ -252,7 +252,7 @@ export const en = {
     "The user app settings or target revision changed. Generate a new confirmation link.",
   cliUserAppEnableAndBind: "This will enable the user app and bind the selected Agent.",
   cliLoginWorkflowScope:
-    "Manage agent versions, trial runs, evaluations, screening, and real run content in your personal workspace",
+    "Manage Agent versions (including publishing and disabling Agents), trial runs, evaluations, screening, and real run content in your personal workspace",
   cliLoginMatchCode: "Confirm that your terminal is waiting for code {1}.",
   cliLoginRequestExpires: "This authorization request expires at",
   cliLoginCredentialInfo: "Expires after 30 idle days; renews on use.",

@@ -1601,14 +1601,15 @@ test.describe("Admin trim batch 4", () => {
         const details = page.getByRole("button", {
           name: `${zh ? "查看明细" : "View details"} ${name}`,
         });
+        await expect(details).toHaveCount(0);
+        await page.locator(".metric-group-trigger", { hasText: name }).click();
         await expect(details).toHaveAttribute("aria-expanded", "false");
         const recent = page.locator(".platform-audit.is-preview");
         await expect(recent).toContainText(actor.displayName);
         await expect(recent).toContainText("OpenRouter");
         await expect(recent).not.toContainText(actor.userId);
         await shot("4b-operations");
-        await recent.getByRole("button", { name: zh ? "复制用户标识" : "Copy user ID" }).click();
-        expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(actor.userId);
+        await expect(recent.getByRole("button", { name: /复制|Copy/u })).toHaveCount(0);
         await details.click();
         const collapse = page.getByRole("button", {
           name: `${zh ? "收起明细" : "Hide details"} ${name}`,

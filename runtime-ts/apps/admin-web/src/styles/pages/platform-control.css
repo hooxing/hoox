@@ -27,7 +27,6 @@
 }
 .platform-workspace .count,
 .metric-window,
-.memory-active-state,
 .audit-outcome,
 .user-status,
 .sandbox-browser-badge,
@@ -507,9 +506,6 @@
   padding-bottom: 20px;
   border-bottom: 1px solid var(--border-hairline);
 }
-.memory-provider-hero .memory-active-state {
-  margin-inline-start: auto;
-}
 .memory-configuration-fields {
   max-width: 700px;
 }
@@ -900,7 +896,6 @@
 }
 .platform-workspace .count,
 .metric-window,
-.memory-active-state,
 .audit-outcome,
 .user-status,
 .sandbox-browser-badge,

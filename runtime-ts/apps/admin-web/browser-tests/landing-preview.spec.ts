@@ -63,6 +63,9 @@ for (const copy of cases) {
     await expect(tabs.nth(3)).toHaveAttribute("aria-selected", "true");
     await expect(page.getByText(copy.liveDelivery, { exact: true })).toBeVisible();
     await expect(page.getByText("https://app.rideops.example/", { exact: true })).toBeVisible();
+    await page
+      .getByRole("button", { name: copy.locale === "en" ? "API example" : "调用示例", exact: true })
+      .click();
     const apiExample = page.locator(".agent-delivery-example");
     await expect(apiExample).toContainText("POST https://admin.rideops.example/api/v1/threads");
     await expect(apiExample).toContainText(`"title":"${copy.apiTitle}"`);

@@ -1,7 +1,7 @@
 import { errorNotice, adminNotice, useAdminNotice } from "./i18n/notice.js";
 import { useAdminCopy } from "./i18n/copy.js";
 import type { AgentDefinitionDto, EvaluationBatchSummary } from "@hoox/protocol";
-import { useMutation, useQueries, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { Alert, Button, Input, Modal, Space, Spin, Typography } from "antd";
 import { useEffect, useId, useMemo, useState } from "react";
 import { agentSessionKey } from "./agent-harness.js";
@@ -38,128 +38,6 @@ export function canPublishAgentRevision(
 
 export interface AgentRecentBatchItem extends EvaluationBatchSummary {
   readonly suiteName: string;
-}
-
-/**
- * 汇总当前 Agent 在独立评测集上的近期批次。
- * 复用现有 listSuites + listBatches，并与本会话新发起的评测集合流；仅在 enabled 时请求。
- */
-export function useAgentRecentEvaluationBatches({
-  api,
-  session,
-  definitionId,
-  read,
-  enabled,
-  extraSuiteIds = [],
-  key = agentSessionKey,
-}: {
-  readonly api: EvaluationRedesignApiContract;
-  readonly session: string;
-  readonly definitionId: string;
-  readonly read: AgentRequest;
-  readonly enabled: boolean;
-  readonly key?: typeof agentSessionKey;
-  readonly extraSuiteIds?: readonly string[];
-}) {
-  const canListSuites = enabled && typeof api.listSuites === "function";
-  const canListBatches = enabled && typeof api.listBatches === "function";
-
-  const relatedSuitesQuery = useQuery({
-    queryKey: key(session, "recent-eval-suites", definitionId),
-    queryFn: () => read(() => api.listSuites({ definitionId, includeArchived: true, limit: 20 })),
-    enabled: canListSuites,
-    staleTime: 15_000,
-    gcTime: 0,
-    retry: false,
-  });
-
-  const activeSuitesQuery = useQuery({
-    queryKey: key(session, "active-eval-suites", definitionId),
-    queryFn: () => read(() => api.listSuites({ limit: 100 })),
-    enabled: canListSuites,
-    staleTime: 30_000,
-    gcTime: 0,
-    retry: false,
-  });
-
-  const suiteNameById = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const suite of activeSuitesQuery.data?.items ?? []) {
-      map.set(suite.suiteId, suite.name);
-    }
-    for (const suite of relatedSuitesQuery.data?.items ?? []) {
-      map.set(suite.suiteId, suite.name);
-    }
-    return map;
-  }, [activeSuitesQuery.data, relatedSuitesQuery.data]);
-
-  const targetSuiteIds = useMemo(() => {
-    const ids = new Set<string>();
-    for (const suiteId of extraSuiteIds) {
-      if (suiteId) ids.add(suiteId);
-    }
-    for (const suite of relatedSuitesQuery.data?.items ?? []) {
-      ids.add(suite.suiteId);
-    }
-    return [...ids].slice(0, 8);
-  }, [extraSuiteIds, relatedSuitesQuery.data]);
-
-  const batchQueries = useQueries({
-    queries: canListBatches
-      ? targetSuiteIds.map((suiteId) => ({
-          queryKey: key(session, "recent-eval-batches", definitionId, suiteId),
-          queryFn: () => read(() => api.listBatches(suiteId, { definitionId, limit: 10 })),
-          staleTime: 10_000,
-          gcTime: 0,
-          retry: false,
-          refetchInterval: (query: {
-            readonly state: {
-              readonly data: { readonly items: readonly EvaluationBatchSummary[] } | undefined;
-            };
-          }) => {
-            const list = query.state.data?.items ?? [];
-            return list.some(
-              (item) => item.target.definitionId === definitionId && isBatchActive(item.status),
-            )
-              ? 2_000
-              : false;
-          },
-        }))
-      : [],
-  });
-
-  const batches = useMemo<readonly AgentRecentBatchItem[]>(() => {
-    const byId = new Map<string, AgentRecentBatchItem>();
-    for (const query of batchQueries) {
-      for (const batch of query.data?.items ?? []) {
-        if (batch.target.definitionId !== definitionId) continue;
-        byId.set(batch.batchId, {
-          ...batch,
-          suiteName: suiteNameById.get(batch.suiteId) ?? batch.suiteId,
-        });
-      }
-    }
-    return [...byId.values()]
-      .sort((left, right) => Date.parse(right.createdAt) - Date.parse(left.createdAt))
-      .slice(0, 20);
-  }, [batchQueries, definitionId, suiteNameById]);
-
-  const activeSuites = useMemo(
-    () => (activeSuitesQuery.data?.items ?? []).filter((suite) => suite.status === "active"),
-    [activeSuitesQuery.data],
-  );
-
-  const loading = relatedSuitesQuery.isLoading || batchQueries.some((query) => query.isLoading);
-
-  return {
-    batches,
-    activeSuites,
-    activeSuitesLoading: activeSuitesQuery.isLoading,
-    activeSuitesError: activeSuitesQuery.error,
-    relatedSuitesError: relatedSuitesQuery.error,
-    suiteNameById,
-    loading,
-  };
 }
 
 async function findLatestRevisionEvaluation(

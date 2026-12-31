@@ -1207,6 +1207,11 @@ test("发起筛查对话框：0 匹配说明（长空间名 1440/390 中英文�
   await clickSelectOption(page, "公文办公助手");
   await expect(page.locator(".ant-select-dropdown:visible")).toHaveCount(0);
   await dialog.getByText("最近 24 小时", { exact: true }).click();
+  // 抽屉里的估算仍是一整块底色，逐项成卡只用在平台设置页。
+  await expect(dialog.locator(".screening-estimate-grid > div").first()).toHaveCSS(
+    "border-top-width",
+    "0px",
+  );
   await dialog.getByRole("button", { name: "开始筛查" }).click();
 
   await expect.poll(() => launchedScope).toBeDefined();

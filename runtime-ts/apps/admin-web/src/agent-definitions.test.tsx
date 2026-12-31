@@ -1140,6 +1140,68 @@ describe("后台 Agent 管理", () => {
     );
   });
 
+  it("用户端关闭时交付条标明已停用，不声称其他 Agent 正在对外服务", async () => {
+    const container = render(
+      <AgentDefinitionsPage
+        api={fixture(true)}
+        evaluationRedesignApi={evaluationFixture()}
+        destination={{ kind: "detail", id: definition.id }}
+        userAppSettings={{
+          enabled: false,
+          boundAgentDefinitionId: "agent_default",
+          generation: 4,
+        }}
+        onOpen={vi.fn()}
+        onBack={vi.fn()}
+      />,
+    );
+    await settle();
+    clickTab(container, "发布与交付");
+    const delivery = container.querySelector(".agent-delivery-strip");
+    expect(delivery?.textContent).toContain("已停用");
+    expect(delivery?.textContent).not.toContain("对外服务");
+    expect(delivery?.querySelector('a[href="/app"]')).toBeNull();
+  });
+
+  it("版本详情按当前查看的版本读取它最近一次评测", async () => {
+    const evaluation = evaluationFixture();
+    evaluation.listAgentBatches = vi.fn(async (query) => ({
+      items: [
+        {
+          suiteName: query.revisionId === previous.id ? "旧版回归" : "线上回归",
+          status: "completed",
+          passedCases: 3,
+          failedCases: 1,
+          passRate: 0.75,
+          target: { definitionId: query.definitionId, revisionId: query.revisionId },
+        },
+      ],
+    })) as unknown as EvaluationRedesignApiContract["listAgentBatches"];
+    const container = render(
+      <AgentDefinitionsPage
+        api={fixture(true)}
+        evaluationRedesignApi={evaluation}
+        destination={{ kind: "detail", id: definition.id }}
+        onOpen={vi.fn()}
+        onBack={vi.fn()}
+      />,
+    );
+    await settle();
+    clickTab(container, "发布与交付");
+    await settle();
+    // 没有待发布草稿时也能看到线上版的结果。
+    expect(container.textContent).toContain("最近评测：线上回归 通过 3/4");
+    expect(evaluation.listAgentBatches).toHaveBeenLastCalledWith({
+      definitionId: definition.id,
+      revisionId: current.id,
+      limit: 1,
+    });
+    const rows = container.querySelectorAll<HTMLElement>(".agent-rev-item");
+    act(() => button(rows[1] as ParentNode, "查看差异").click());
+    await settle();
+    expect(container.textContent).toContain("最近评测：旧版回归 通过 3/4");
+  });
+
   it("紧急撤销必须显式确认并告知在途 Run 的后果", async () => {
     const api = fixture(true);
     const container = render(
@@ -3267,10 +3329,33 @@ describe("后台 Agent 管理", () => {
     // 交付区使用部署配置的公共入口。
     expect(container.querySelector('a[href*="?agent="]')).toBeNull();
     const userAppLink = container.querySelector<HTMLAnchorElement>('a[href="/app"]');
-    expect(userAppLink).not.toBeNull();
+    expect(userAppLink?.textContent).toContain("/app");
+    expect(userAppLink?.target).toBe("_blank");
     // 维护人展示 createdByDisplayName，绝不泄漏原始 UUID
     expect(container.textContent).toContain("林晓");
     expect(container.textContent).not.toContain("usr_01955555-aaaa");
+
+    // 确认发布与交付页保持单个主按钮、折叠 curl 示例并保留完整 API 文档和版本「查看」入口
+    const deliveryTabPanel = container.querySelector('[role="tabpanel"][aria-label="发布与交付"]');
+    expect(deliveryTabPanel?.querySelector(".agent-draft-banner")).toBeNull();
+    expect(deliveryTabPanel?.querySelector(".agent-delivery-example")).toBeNull();
+    expect(deliveryTabPanel?.querySelector('a[href*="public-api.md"]')).not.toBeNull();
+    const toggleCurlBtn = button(deliveryTabPanel as ParentNode, "调用示例");
+    expect(toggleCurlBtn.getAttribute("aria-expanded")).toBe("false");
+    act(() => toggleCurlBtn.click());
+    expect(deliveryTabPanel?.querySelector(".agent-delivery-example")).not.toBeNull();
+    expect(toggleCurlBtn.getAttribute("aria-expanded")).toBe("true");
+    // 版本历史卡内操作均为次要按钮，不与顶栏发布主按钮竞争
+    expect(
+      deliveryTabPanel?.querySelectorAll(".agent-rev-item-actions .ant-btn-primary"),
+    ).toHaveLength(0);
+    expect(
+      [
+        ...(deliveryTabPanel?.querySelectorAll<HTMLButtonElement>(
+          ".agent-rev-item-actions button",
+        ) ?? []),
+      ].some((btn) => btn.textContent?.replace(/\s+/gu, "") === "查看"),
+    ).toBe(true);
 
     // 切换到「发布与交付」标签页
     const versionsTab = [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(

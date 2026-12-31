@@ -110,6 +110,8 @@ hoox user-app bind <definitionId> --input binding.json --json
 
 绑定用户端后，原 CLI 空间仍可追加草稿、试跑和评测。对已启用用户端的 Agent 执行 `agent publish` 或 `agent rollback` 时，返回 `pending_confirmation` 和 `confirmationUrl`。在 15 分钟内，由发起该 CLI 登录的管理员打开链接并确认。预览后若发布版本、用户端绑定或 CLI 管理归属发生变化，重新发起请求。管理员可在 Agent 页面把后台创建的 Agent 交给自己的 CLI 空间管理，也可收回管理权限。
 
+`hoox agent disable <definitionId> --input disable.json --json` 可停用由本人个人空间管理、且未绑定已启用用户端的已发布 Agent。`disable.json` 的 `expectedGeneration` 取自 `hoox agent revisions <definitionId>` 返回的 `definition.generation`。成功回执的 `data.status` 为 `disabled`。
+
 ### 用户端真实对话与筛查
 
 重新运行 `hoox login`，在后台单独勾选查看和筛查终端用户真实对话。CLI 只返回该凭据可管理的 Agent 通过用户端产生的 Run。每次读取记录审计。

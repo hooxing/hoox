@@ -131,6 +131,14 @@ type Schema_c908dcbf4085d6e8 = {
   reason: string;
   recordedAt: string;
 };
+type AgentDefinitionDto = {
+  id: string;
+  status: "draft" | "published" | "disabled" | "revoked";
+  generation: number;
+  currentRevisionId?: string;
+  createdAt: string;
+  updatedAt: string;
+};
 type Schema_c28623d7ba2f7871 = {
   id: string;
   status: "published";
@@ -678,14 +686,6 @@ type Schema_a94ff9078b076c4e = {
   description: string;
   pendingDraftRevisionId: string | null;
   pendingDraftRevision: number | null;
-};
-type AgentDefinitionDto = {
-  id: string;
-  status: "draft" | "published" | "disabled" | "revoked";
-  generation: number;
-  currentRevisionId?: string;
-  createdAt: string;
-  updatedAt: string;
 };
 type AgentRevisionContent = {
   displayName: string;
@@ -2014,6 +2014,13 @@ export interface Operations {
     query: Record<string, never>;
     response: { version: "v1"; requestId: string; data: Schema_c908dcbf4085d6e8 };
   };
+  deactivateAgent: {
+    path: { definitionId: string };
+    headers: { "idempotency-key": string };
+    body: { expectedGeneration: number };
+    query: Record<string, never>;
+    response: { version: "v1"; requestId: string; data: AgentDefinitionDto };
+  };
   restoreAgent: {
     path: { definitionId: string };
     headers: { "idempotency-key": string };
@@ -2612,6 +2619,13 @@ export const routes = {
   declineAgentRevision: {
     method: "POST",
     path: "/v1/admin/control/agent-definitions/{definitionId}/revisions/{revisionId}/decline",
+    accept: "application/json",
+    owner: "admin",
+    queryFields: [],
+  },
+  deactivateAgent: {
+    method: "POST",
+    path: "/v1/admin/control/agent-definitions/{definitionId}/deactivate",
     accept: "application/json",
     owner: "admin",
     queryFields: [],

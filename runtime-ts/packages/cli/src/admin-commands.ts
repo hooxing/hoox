@@ -158,6 +158,12 @@ const table = {
     body: true,
     keyed: true,
   },
+  "agent disable": {
+    operation: "deactivateAgent",
+    paths: ["definitionId"],
+    body: true,
+    keyed: true,
+  },
   "agent restore": { operation: "restoreAgent", paths: ["definitionId"], body: true, keyed: true },
   "playground start": { operation: "startPlaygroundRun", body: true, keyed: true },
   "playground status": {

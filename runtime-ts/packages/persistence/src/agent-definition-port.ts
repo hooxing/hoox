@@ -51,6 +51,9 @@ export interface AgentDefinitionCommandInput {
   readonly idempotencyKey: string;
   readonly expectedGeneration: number;
 }
+export interface DeactivateAgentDefinitionInput extends AgentDefinitionCommandInput {
+  readonly cliWorkspaceId?: string;
+}
 export interface PublishAgentRevisionInput extends AgentDefinitionCommandInput {
   readonly revisionId: string;
   readonly cliWorkspaceId?: string;
@@ -80,7 +83,7 @@ export interface AgentDefinitionRepositoryPort {
     input: CreateAgentRevisionDraftInput,
   ): Promise<StoredAgentRevision & { readonly definitionGeneration?: number }>;
   publish(input: PublishAgentRevisionInput): Promise<StoredAgentDefinition>;
-  deactivate(input: AgentDefinitionCommandInput): Promise<StoredAgentDefinition>;
+  deactivate(input: DeactivateAgentDefinitionInput): Promise<StoredAgentDefinition>;
   revoke(input: RevokeAgentRevisionInput): Promise<StoredAgentDefinition>;
   readVisibleCurrent(
     tenantId: string,

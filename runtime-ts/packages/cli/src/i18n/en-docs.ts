@@ -24,7 +24,7 @@ const assertionFields = [
   "  tool_called_args: toolName, expectedArgs (object)",
   "  artifact_exists: optional name, type",
   "  model_score: minimumScore (0–1); optional rubric, a grading rubric for this assertion only. Without it, the suite's reviewer.rubric is used",
-  "    For tool calls, the grader sees only the tool names and whether they succeeded. With a fixed return, state the fact in rubric. For example, the loan is pending approval. Give 1 if the reply says it's still under review, and 0 if it gets the status wrong. Use local_grader for returns that can change.",
+  "    For tool calls, the grading model sees only names and outcomes. With a fixed return, put the fact in rubric. For example, the loan is pending approval. Give 1 if the reply says it's still under review and 0 otherwise. Use local_grader for returns that can change.",
   "  local_grader: no additional fields, at most one per case; run the script with hoox eval run",
   `negate: true inverts the result. ${reviewerConfig}`,
 ].join("\n");
@@ -284,7 +284,7 @@ const commandDocs: (typeof zhDocs)["commandDocs"] = {
   "eval run": {
     summary: "Run an evaluation and grade it with a local script, or regrade an existing batch",
     fields: `The current published revision is used by default. Use --idempotency-key <key> to retry the same launch. --batch only runs the grader. Put the command and its arguments after --. Exits 7 if any case does not receive a valid script verdict; failed cases with valid verdicts do not affect the exit code. Evaluations call your tools for real. Connect them to a test system.
-In a POSIX shell, save each case's grading input from an existing batch. This prints the file paths, keeps prior verdicts and exits 7.
+In a POSIX shell, save available grading inputs from an existing batch and print their paths. With no verdict from the script, the CLI keeps prior verdicts and exits 7.
   hoox eval run SUITE --batch BATCH -- sh -c 'sample=$(mktemp /tmp/hoox-grader.XXXXXX) && cat > "$sample" && printf "%s\\n" "$sample" >&2'
 Copy a sample and change only finalReply and finalReply in the last entry of turns. Run node ./evals/check-progress.mjs < /tmp/hoox-grader.XXXXXX offline with your own script and sample path.
 Try one correct reply and one incorrect reply. Accept different ways to state the same facts. Samples contain real data. Keep them out of the repository.`,

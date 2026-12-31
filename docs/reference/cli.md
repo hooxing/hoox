@@ -224,7 +224,7 @@ hoox user-screening results <tenantId> <batchId> --json
 
 每个断言都填写 `kind`，其余字段按类型填写。`model_score` 可用 `rubric` 写只属于这条断言的评分标准，省略时使用套件的 `reviewer.rubric`。套件和用例的完整 JSON 示例分别见 `eval create --help` 和 `eval add-cases --help`。
 
-模型评分只能看到工具名和成败，看不到返回内容。贷款进度查询固定返回「待审批」时，把这个事实写进该题的评分标准。返回会变时，用[本地脚本评分](#用本地脚本评分)核对。
+对于工具调用，评审模型只看到工具名和成败，看不到返回内容。贷款进度查询固定返回「待审批」时，把这个事实写进该题的评分标准。返回会变时，用[本地脚本评分](#用本地脚本评分)核对。
 
 ```json
 {"kind":"model_score","minimumScore":1,"rubric":"本题贷款待审批。答复表达仍在审批中给 1 分，其他给 0 分。"}

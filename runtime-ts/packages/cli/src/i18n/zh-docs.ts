@@ -84,7 +84,7 @@ const assertionFields = [
   "  tool_called_args：toolName、expectedArgs（对象）",
   "  artifact_exists：可选 name、type",
   "  model_score：minimumScore（0–1）；可选 rubric，只用于这条断言的评分标准，省略时用评测集的 reviewer.rubric",
-  "    模型评分只能看到工具名和成败，看不到返回内容。固定返回的题在 rubric 写明事实，例如本题贷款待审批，答出仍在审批中给 1 分，说错给 0 分。返回会变的题用 local_grader。",
+  "    对于工具调用，评审模型只看到工具名和成败，看不到返回内容。固定返回的题在 rubric 写明事实，例如本题贷款待审批，答出仍在审批中给 1 分，其他给 0 分。返回会变的题用 local_grader。",
   "  local_grader：无额外字段，每题最多一条；用 hoox eval run 执行脚本",
   `negate: true 取反。${reviewerConfig}`,
 ].join("\n");
@@ -280,7 +280,7 @@ const commandDocs: Record<CommandName, CommandDoc> = {
   "eval run": {
     summary: "运行评测并用本地脚本判定，或重评已有批次",
     fields: `默认评测当前发布版本。可用 --idempotency-key <key> 重试同一次发起。--batch 只执行评分脚本。-- 后依次给出命令和参数。只要有题未得到有效脚本判定就以退出码 7 结束，题目未通过不影响退出码。评测会真的调用工具，请接测试系统。
-在 POSIX shell 保存已有批次的评分材料（每题一份，打印路径，退出 7，保留原判定）：
+在 POSIX shell 保存已有批次的评分材料（有材料的题各写一份并打印路径，未给出判定时退出 7 并保留原判定）：
   hoox eval run SUITE --batch BATCH -- sh -c 'sample=$(mktemp /tmp/hoox-grader.XXXXXX) && cat > "$sample" && printf "%s\\n" "$sample" >&2'
 复制样本，只改 finalReply 和 turns 最后一项的 finalReply。用 node ./evals/check-progress.mjs < /tmp/hoox-grader.XXXXXX 离线试分，换成自己的脚本和样本路径。
 用一句对的和一句错的各试一次，允许表达相同事实的不同答法。样本含真实数据，别提交到仓库。`,

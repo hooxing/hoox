@@ -1477,7 +1477,6 @@ describe("统一平台管理导航", () => {
     ]);
     act(() => metricForm.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
     await settle();
-    expect(metricForm.closest(".platform-agent-metrics")?.textContent).toContain("6 分 37 秒");
     for (const [label, name] of [
       ["Agent", "出行助手"],
       ["版本", "第 3 版 · 增加预报"],
@@ -1526,6 +1525,7 @@ describe("统一平台管理导航", () => {
     if (!groupToggle) throw new Error("Agent 汇总行入口缺失");
     expect(groupToggle.textContent).toContain("出行助手");
     act(() => groupToggle.click());
+    expect(container.querySelector(".metric-version-row")?.textContent).toContain("6 分 37 秒");
     const rowToggle = container.querySelector<HTMLButtonElement>(".metric-row-toggle");
     if (!rowToggle) throw new Error("指标明细入口缺失");
     expect(rowToggle.textContent).toContain("查看明细");

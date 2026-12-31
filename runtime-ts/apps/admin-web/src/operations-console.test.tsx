@@ -160,7 +160,7 @@ describe("Agent 运营指标明细", () => {
       resultUnknownCount: 0,
       failureRate: 0,
       resultUnknownRate: 0,
-      latencyP50Ms: null,
+      latencyP50Ms: 1000,
     };
     // 第一行 100 次里只结束了 2 次：按运行数加权会得出约 99%，实际是 3 / 4。
     const rows = [
@@ -189,8 +189,43 @@ describe("Agent 运营指标明细", () => {
     const cells = [...container.querySelectorAll(".metric-group-row td")].map(
       (cell) => cell.textContent,
     );
-    expect(cells.slice(1, 3)).toEqual(["102", "75%"]);
-    expect(cells[4]).toBe("USD 1.500000");
+    // 分时段的 P50 合并不出汇总值。
+    expect(cells.slice(1)).toEqual(["102", "75%", "—", "USD 1.500000"]);
+    act(() => root.unmount());
+    container.remove();
+  });
+
+  it("某时段只剩取消的运行时，汇总行不显示成功率", async () => {
+    const row = {
+      windowStart: "2026-12-17T02:00:00.000Z",
+      agentName: "默认助手",
+      agentDefinitionId: "agent_a",
+      agentRevisionId: "rev_a",
+      tenantId: "tenant_a",
+      origin: "normal",
+      runCount: 2,
+      failedCount: 0,
+      resultUnknownCount: 0,
+      failureRate: 0,
+      resultUnknownRate: 0,
+      latencyP50Ms: null,
+      currency: null,
+      cost: 0,
+    };
+    const rows = [
+      { ...row, succeededCount: 2, successRate: 1 },
+      { ...row, windowStart: "2026-12-17T03:00:00.000Z", succeededCount: 0, successRate: 0 },
+    ] as unknown as AgentMetricsRowDto[];
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    act(() =>
+      root.render(
+        <AgentMetricsDashboard api={{ agentMetrics: vi.fn(async () => rows) } as never} />,
+      ),
+    );
+    await settle();
+    expect(container.querySelectorAll(".metric-group-row td")[2]?.textContent).toBe("—");
     act(() => root.unmount());
     container.remove();
   });

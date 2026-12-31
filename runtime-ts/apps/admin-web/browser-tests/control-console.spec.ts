@@ -433,8 +433,8 @@ test("控制面各标签页切换、用户搜索不触发概览请求及操作�
 
   await page.getByLabel("开启长期记忆").check();
   await page.getByRole("button", { name: "保存并生效" }).click();
-  await expect(page.locator(".memory-active-state")).toHaveText("已开启");
-  expect(counts.overview).toBe(4);
+  await expect.poll(() => counts.overview).toBe(4);
+  await expect(page.getByRole("switch", { name: "开启长期记忆" })).toBeChecked();
 
   // 5. 运行设置（复用 fresh overview 与 modelProviders 缓存）
   await openPlatformMenu(page, "执行策略");

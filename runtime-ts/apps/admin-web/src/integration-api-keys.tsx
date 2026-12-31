@@ -1,16 +1,16 @@
-import { type AdminTranslate, zh, useAdminCopy } from "./i18n/copy.js";
-import { PageAction, PlatformDate } from "./platform-page.js";
-import type { ReactNode } from "react";
 import type { CreateApiKeyRequest } from "@hoox/protocol";
-import { Alert, Button, Dropdown, Checkbox, Input, Tag } from "antd";
+import { Alert, Button, Checkbox, Dropdown, Input, Tag } from "antd";
+import type { ReactNode } from "react";
 import { useCallback, useId, useState } from "react";
-import { integrationApi, type IntegrationApi } from "./integration-api.js";
+import { type AdminTranslate, useAdminCopy, zh } from "./i18n/copy.js";
+import { type IntegrationApi, integrationApi } from "./integration-api.js";
 import {
   IntegrationConfirmModal,
   IntegrationSecret,
   IntegrationTenant,
   useIntegrationItems,
 } from "./integration-shared.js";
+import { PageAction, PlatformDate } from "./platform-page.js";
 
 const scopeOptions = (
   t: AdminTranslate = zh,
@@ -40,6 +40,12 @@ export function IntegrationApiKeysPage({
       )}
     </IntegrationTenant>
   );
+}
+
+/** 有效在前，其次已过期，已吊销最后；组内沿用接口顺序。 */
+function keyRank(key: { readonly revokedAt?: string; readonly expiresAt?: string }) {
+  if (key.revokedAt) return 2;
+  return key.expiresAt && Date.parse(key.expiresAt) <= Date.now() ? 1 : 0;
 }
 
 function KeyEditor({
@@ -202,64 +208,66 @@ function KeyEditor({
               </tr>
             </thead>
             <tbody>
-              {state.items.map((key) => (
-                <tr key={key.id}>
-                  <td>
-                    <strong>{key.name}</strong>
-                    {key.note && <small>{key.note}</small>}
-                    <small>
-                      {t("createdOnPrefix")}
-                      <PlatformDate value={key.createdAt} />
-                    </small>
-                  </td>
-                  <td>
-                    <code>{key.prefix}…</code>
-                  </td>
-                  <td>{key.scopes.join(t === zh ? "、" : ", ")}</td>
-                  <td>
-                    <PlatformDate value={key.lastUsedAt} empty={t("neverUsed")} />
-                  </td>
-                  <td>
-                    <PlatformDate value={key.expiresAt} empty={t("neverExpires")} />
-                  </td>
-                  <td>
-                    {key.revokedAt ? (
-                      <Tag>
-                        {t("revokedPrefix")}
-                        <PlatformDate value={key.revokedAt} />
-                      </Tag>
-                    ) : (
-                      <Dropdown
-                        trigger={["click"]}
-                        menu={{
-                          items: [
-                            {
-                              key: "rotate",
-                              label: t("rotate"),
-                              disabled:
-                                state.busy ||
-                                (key.expiresAt !== undefined &&
-                                  Date.parse(key.expiresAt) <= Date.now()),
-                              onClick: () => openConfirm("rotate", key.id, key.name),
-                            },
-                            {
-                              key: "revoke",
-                              label: t("revokeKey"),
-                              danger: true,
-                              disabled: state.busy,
-                              onClick: () => openConfirm("revoke", key.id, key.name),
-                            },
-                          ],
-                        }}
-                      >
-                        <Button size="small" aria-label={key.name + t("moreActionsOf")}>
-                          ⋯
-                        </Button>
-                      </Dropdown>
-                    )}
-                  </td>
-                </tr>
-              ))}
+              {[...state.items]
+                .sort((left, right) => keyRank(left) - keyRank(right))
+                .map((key) => (
+                  <tr key={key.id}>
+                    <td>
+                      <strong>{key.name}</strong>
+                      {key.note && <small>{key.note}</small>}
+                      <small>
+                        {t("createdOnPrefix")}
+                        <PlatformDate value={key.createdAt} />
+                      </small>
+                    </td>
+                    <td>
+                      <code>{key.prefix}…</code>
+                    </td>
+                    <td>{key.scopes.join(t === zh ? "、" : ", ")}</td>
+                    <td>
+                      <PlatformDate value={key.lastUsedAt} empty={t("neverUsed")} />
+                    </td>
+                    <td>
+                      <PlatformDate value={key.expiresAt} empty={t("neverExpires")} />
+                    </td>
+                    <td>
+                      {key.revokedAt ? (
+                        <Tag>
+                          {t("revokedPrefix")}
+                          <PlatformDate value={key.revokedAt} />
+                        </Tag>
+                      ) : (
+                        <Dropdown
+                          trigger={["click"]}
+                          menu={{
+                            items: [
+                              {
+                                key: "rotate",
+                                label: t("rotate"),
+                                disabled:
+                                  state.busy ||
+                                  (key.expiresAt !== undefined &&
+                                    Date.parse(key.expiresAt) <= Date.now()),
+                                onClick: () => openConfirm("rotate", key.id, key.name),
+                              },
+                              {
+                                key: "revoke",
+                                label: t("revokeKey"),
+                                danger: true,
+                                disabled: state.busy,
+                                onClick: () => openConfirm("revoke", key.id, key.name),
+                              },
+                            ],
+                          }}
+                        >
+                          <Button size="small" aria-label={key.name + t("moreActionsOf")}>
+                            ⋯
+                          </Button>
+                        </Dropdown>
+                      )}
+                    </td>
+                  </tr>
+                ))}
             </tbody>
           </table>
         </div>

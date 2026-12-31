@@ -5,7 +5,7 @@ import type {
 } from "@hoox/protocol";
 import { useQuery } from "@tanstack/react-query";
 import { Alert, Button, Card, Input, Space, Spin, Tag, Typography } from "antd";
-import { useId, useState } from "react";
+import { type ReactNode, useId, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { displayError, operationDetail } from "./admin-error-message.js";
 import type { ExternalToolApiContract } from "./control-api.js";
@@ -16,9 +16,11 @@ import { WorkspacePageHead } from "./workspace-page-head.js";
 export function ExternalToolsPage({
   api,
   httpPreview = false,
+  navigation,
 }: {
   api: ExternalToolApiContract;
   httpPreview?: boolean;
+  navigation?: ReactNode;
 }) {
   const { t } = useAdminCopy();
   const query = useQuery({
@@ -40,15 +42,26 @@ export function ExternalToolsPage({
   const [creating, setCreating] = useState<string>();
   if (query.isError)
     return (
-      <Alert
-        type="error"
-        showIcon
-        title={displayError(query.error, t)}
-        action={<Button onClick={() => void query.refetch()}>{t("retry")}</Button>}
-      />
+      <div className="admin-page agent-page-wide workspace-page external-page">
+        <WorkspacePageHead title={t("navMcp")} />
+        {navigation}
+        <Alert
+          type="error"
+          showIcon
+          title={displayError(query.error, t)}
+          action={<Button onClick={() => void query.refetch()}>{t("retry")}</Button>}
+        />
+      </div>
     );
-  if (!query.data) return <Spin aria-label={t("loadingExternalTools")} />;
-  if (httpPreview) return <HttpPreviewMovedPage />;
+  if (!query.data)
+    return (
+      <div className="admin-page agent-page-wide workspace-page external-page">
+        <WorkspacePageHead title={t("navMcp")} />
+        {navigation}
+        <Spin aria-label={t("loadingExternalTools")} />
+      </div>
+    );
+  if (httpPreview) return <HttpPreviewMovedPage navigation={navigation} />;
   const refresh = async () => {
     await query.refetch();
   };
@@ -56,6 +69,7 @@ export function ExternalToolsPage({
   if (creating)
     return (
       <McpSettingsForm
+        navigation={navigation}
         onCancel={() => setCreating(undefined)}
         onSave={async (settings) => {
           const saved = await api.createMcpDraft({
@@ -78,6 +92,7 @@ export function ExternalToolsPage({
         draft={draft}
         refresh={refresh}
         back={() => setSelected(undefined)}
+        navigation={navigation}
       />
     );
   const empty = query.data.drafts.length === 0 && query.data.batches.length === 0;
@@ -88,7 +103,8 @@ export function ExternalToolsPage({
   );
   return (
     <div className="admin-page agent-page-wide workspace-page external-page">
-      <WorkspacePageHead title={t("navExternalTools")} actions={empty ? undefined : createDraft} />
+      <WorkspacePageHead title={t("navMcp")} actions={empty ? undefined : createDraft} />
+      {navigation}
       {empty ? (
         <Card title={t("noMcpServers")}>{createDraft}</Card>
       ) : (
@@ -133,11 +149,13 @@ function DraftPanel({
   draft,
   refresh,
   back,
+  navigation,
 }: {
   api: ExternalToolApiContract;
   draft: AdminMcpDraftDto;
   refresh: () => Promise<void>;
   back: () => void;
+  navigation?: ReactNode;
 }) {
   const { t } = useAdminCopy();
   const [editing, setEditing] = useState(false);
@@ -149,6 +167,7 @@ function DraftPanel({
   if (editing)
     return (
       <McpSettingsForm
+        navigation={navigation}
         draft={draft}
         onCancel={() => setEditing(false)}
         onSave={async (settings) => {
@@ -176,7 +195,7 @@ function DraftPanel({
             {draft.credentialConfigured && <div>{t("httpMcpContent")}</div>}
           </>
         }
-        parent={{ label: t("navExternalTools"), onBack: back, disabled: action.pending }}
+        parent={{ label: t("navMcp"), onBack: back, disabled: action.pending }}
         actions={
           <Button
             type="primary"
@@ -199,6 +218,7 @@ function DraftPanel({
           </Button>
         }
       />
+      {navigation}
       <Card
         title={t("connectionSettings")}
         extra={

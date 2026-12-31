@@ -1,6 +1,6 @@
 import type { AdminMcpDraftDto, AdminMcpDraftSettings } from "@hoox/protocol";
 import { Alert, Button, Card, Input, Space, Typography } from "antd";
-import { type FormEvent, useId, useRef, useState } from "react";
+import { type FormEvent, type ReactNode, useId, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { adminErrorMessage } from "./admin-error-message.js";
 import { AdminApiError } from "./api.js";
@@ -42,7 +42,9 @@ export function McpSettingsForm({
   draft,
   onSave,
   onCancel,
+  navigation,
 }: {
+  navigation?: ReactNode;
   draft?: AdminMcpDraftDto;
   onSave: (settings: AdminMcpDraftSettings) => Promise<void>;
   onCancel: () => void;
@@ -71,7 +73,7 @@ export function McpSettingsForm({
       <WorkspacePageHead
         title={draft ? t("editMcpDraft") : t("newMcpDraft")}
         parent={{
-          label: draft?.displayName ?? t("navExternalTools"),
+          label: draft?.displayName ?? t("navMcp"),
           onBack: onCancel,
           disabled: action.pending,
         }}
@@ -80,7 +82,8 @@ export function McpSettingsForm({
             {t("saveDraft")}
           </Button>
         }
-      />{" "}
+      />
+      {navigation}
       <Card title={t("connectionSettings")}>
         <form id={formId} onSubmit={submit}>
           <fieldset className="tool-form-fields" disabled={action.pending}>
@@ -172,7 +175,7 @@ export function McpSettingsForm({
   );
 }
 
-export function HttpPreviewMovedPage() {
+export function HttpPreviewMovedPage({ navigation }: { navigation?: ReactNode }) {
   const { t } = useAdminCopy();
   const navigate = useNavigate();
   return (
@@ -180,11 +183,12 @@ export function HttpPreviewMovedPage() {
       <WorkspacePageHead
         title={t("httpToolPreview")}
         description={t("httpToolPreviewMoved")}
-        parent={{ label: t("navExternalTools"), onBack: () => navigate("/external-tools") }}
+        parent={{ label: t("navMcp"), onBack: () => navigate("/external-tools") }}
         actions={
           <Button onClick={() => navigate("/external-tools")}>{t("manageExternalTools")}</Button>
         }
       />
+      {navigation}
     </div>
   );
 }

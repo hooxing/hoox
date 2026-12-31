@@ -1,13 +1,19 @@
 import { RUNTIME_CONFIG_MAX_BYTES, type RuntimeConfigPreview } from "@hoox/protocol";
 import { useQueryClient } from "@tanstack/react-query";
-import { useRef, useState } from "react";
-import type { AdminControlApiContract } from "./control-api.js";
+import { type ReactNode, useRef, useState } from "react";
 import { AdminApiError } from "./api.js";
-import { useAdminCopy, type AdminMessageKey } from "./i18n/copy.js";
+import type { AdminControlApiContract } from "./control-api.js";
+import { type AdminMessageKey, useAdminCopy } from "./i18n/copy.js";
+import { formatWebToolsActiveSummary, webProviderDisplayName } from "./web-tools-helpers.js";
 import { WorkspacePageHead } from "./workspace-page-head.js";
-import { webProviderDisplayName, formatWebToolsActiveSummary } from "./web-tools-helpers.js";
 
-export function RuntimeConfigTransfer({ api }: { api: AdminControlApiContract }) {
+export function RuntimeConfigTransfer({
+  api,
+  navigation,
+}: {
+  api: AdminControlApiContract;
+  navigation?: ReactNode;
+}) {
   const { t } = useAdminCopy();
   const cache = useQueryClient();
   const input = useRef<HTMLInputElement>(null);
@@ -125,6 +131,7 @@ export function RuntimeConfigTransfer({ api }: { api: AdminControlApiContract })
           </button>
         }
       />
+      {navigation}
       <section className="admin-card">
         <div className="admin-card-head">
           <h2>{t("transferPreview")}</h2>

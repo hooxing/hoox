@@ -1200,6 +1200,11 @@ export class PgAdminControlRepository
           `WITH buckets AS MATERIALIZED (
              SELECT window_start,agent_definition_id,agent_revision_id,tenant_id,origin,currency,
                   run_count,succeeded_count,failed_count,result_unknown_count,
+                  -- 视图只在内部用已结束次数做分母：从计数和比率还原；三类都为零时只剩取消。
+                  CASE WHEN succeeded_count>0 THEN round(succeeded_count/success_rate)
+                       WHEN failed_count>0 THEN round(failed_count/failure_rate)
+                       WHEN result_unknown_count>0 THEN round(result_unknown_count/result_unknown_rate)
+                       ELSE cancelled_count END AS resolved_count,
                   success_rate,failure_rate,result_unknown_rate,tool_failure_rate,
                   latency_p50_ms,latency_p90_ms,latency_p99_ms,average_model_rounds,
                   tool_calls,failed_tool_calls,input_tokens,output_tokens,cache_read_tokens,cost,
@@ -1281,6 +1286,7 @@ export class PgAdminControlRepository
               succeededCount: num(row.succeeded_count),
               failedCount: num(row.failed_count),
               resultUnknownCount: num(row.result_unknown_count),
+              resolvedCount: num(row.resolved_count),
               successRate: nullableNum(row.success_rate),
               failureRate: nullableNum(row.failure_rate),
               resultUnknownRate: nullableNum(row.result_unknown_rate),

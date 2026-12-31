@@ -1551,6 +1551,7 @@ describe("真实 Admin Control 角色的 Run 浏览器边界", () => {
       failedToolCalls: 1,
       toolFailureRate: 1,
       failureRate: 1,
+      resolvedCount: 1,
       latencyP50Ms: 20_000,
     });
     expect(
@@ -1558,6 +1559,27 @@ describe("真实 Admin Control 角色的 Run 浏览器边界", () => {
         (row) => row.tenantId === "tenant_a" && row.origin === "normal" && row.currency === null,
       ),
     ).toMatchObject({ runCount: 1, averageModelRounds: 1, cost: null });
+    // 只有取消的时段：比率都为零，分母仍是取消数。
+    await administrator.query(
+      `INSERT INTO "${schema}".runs(tenant_id,id,thread_id,status,created_at,updated_at,origin)
+       VALUES('tenant_a','run_cancelled_metrics','thread_1','cancelled',
+         '2026-11-19T08:00:00Z','2026-11-19T08:00:20Z','normal')`,
+    );
+    const cancelledOnly = await new PgAdminControlRepository(
+      control,
+      {} as never,
+      "unused",
+    ).readAgentMetrics({
+      actorUserId: "user_admin",
+      from: "2026-11-19T08:00:00.000Z",
+      to: "2026-11-19T09:00:00.000Z",
+    });
+    expect(cancelledOnly).toMatchObject([
+      { runCount: 1, succeededCount: 0, resolvedCount: 1, successRate: 0 },
+    ]);
+    await administrator.query(
+      `DELETE FROM "${schema}".runs WHERE tenant_id='tenant_a' AND id='run_cancelled_metrics'`,
+    );
     await administrator.query(
       `UPDATE "${schema}".user_accounts SET status='disabled' WHERE user_id='user_owner_a'`,
     );

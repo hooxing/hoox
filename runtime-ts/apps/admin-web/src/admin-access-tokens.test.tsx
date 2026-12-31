@@ -4,8 +4,8 @@ import { act } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 import { AdminAccessTokensPage } from "./admin-access-tokens.js";
-import { App } from "./app.js";
 import type { SkillAdminApiContract } from "./api.js";
+import { App } from "./app.js";
 import type {
   AdminAccessTokenApiContract,
   AdminAccessTokenDto,
@@ -25,8 +25,8 @@ const accessToken: AdminAccessTokenDto = {
   revokedAt: null,
 };
 
-describe("后台访问令牌", () => {
-  it("识别访问令牌页顶栏，并给评测集菜单项提供可访问名称", async () => {
+describe("后台凭据", () => {
+  it("识别后台凭据页顶栏，并给评测集菜单项提供可访问名称", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async () => Response.json({ data: { items: [], nextCursor: null } })),
@@ -41,7 +41,8 @@ describe("后台访问令牌", () => {
       />,
     );
     await settle();
-    expect(root.querySelector(".platform-page-context strong")?.textContent).toBe("后台访问令牌");
+    expect(root.querySelector(".platform-page-context strong")?.textContent).toBe("后台凭据");
+    expect(root.querySelector("h1")?.textContent).toBe("后台凭据");
     expect(root.querySelector('[role="menuitem"][aria-label="评测集"]')).not.toBeNull();
   });
 
@@ -68,9 +69,9 @@ describe("后台访问令牌", () => {
       </MemoryRouter>,
     );
     await settle();
-    expect(root.textContent).toContain("使用时自动续期");
-    expect(root.textContent).toContain("最后使用");
-    expect(root.textContent).toContain("过期时间");
+    expect(root.textContent).toContain("连续 30 天未用自动过期，使用即续期");
+    const headers = [...root.querySelectorAll("thead th")].map((th) => th.textContent?.trim());
+    expect(headers).toEqual(["名称", "权限范围", "最近使用", "有效期至", "操作"]);
     expect(root.textContent).not.toContain(accessToken.id);
     expect(root.textContent).not.toContain(accessToken.createdBy);
     enter(field<HTMLInputElement>(root, "名称"), "CI 配置同步");
@@ -94,7 +95,46 @@ describe("后台访问令牌", () => {
       await settle();
     });
     expect(api.revokeAccessToken).toHaveBeenCalledWith(accessToken.id);
-    expect(root.textContent).toContain("已撤销");
+    expect(root.textContent).toContain("撤销时间：");
+  });
+
+  it.each([
+    ["expired", { expiresAt: "2026-11-30T12:00:00.000Z" }, "已过期"],
+    [
+      "revoked",
+      { expiresAt: "2026-11-30T12:00:00.000Z", revokedAt: "2026-11-22T12:00:00.000Z" },
+      "撤销时间：2026/11/22",
+    ],
+  ] as const)("%s 凭据的有效期列仍显示有效期", async (status, patch, note) => {
+    const api = {
+      listAccessTokens: vi.fn(async () => ({
+        items: [
+          {
+            ...accessToken,
+            ...patch,
+            delegatedScopes: ["skill:publish", "user-app:write"] as const,
+          },
+        ],
+        nextCursor: null,
+      })),
+    } as unknown as AdminAccessTokenApiContract;
+    const root = render(
+      <MemoryRouter initialEntries={[`/access-tokens?status=${status}`]}>
+        <AdminAccessTokensPage api={api} />
+      </MemoryRouter>,
+    );
+    await settle();
+    const cell = root.querySelector("tbody tr.ant-table-row td:nth-child(4)");
+    expect(cell?.textContent).toContain("2026/11/30");
+    expect(cell?.textContent).toContain(note);
+    // 折叠的权限能用键盘聚焦查看。
+    const more = root.querySelector<HTMLElement>('tbody [tabindex="0"]');
+    expect(more?.textContent).toBe("+1 项");
+    await act(async () => {
+      more?.focus();
+      await settle();
+    });
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toContain("修改用户端设置");
   });
 
   it("明确确认后才授权 CLI，并提示真实对话内容及到期时间", async () => {
@@ -238,7 +278,7 @@ describe("后台访问令牌", () => {
       button(root, "上一页").click();
       await settle();
     });
-    const statusFilter = root.querySelector('[aria-label="令牌状态筛选"]');
+    const statusFilter = root.querySelector('[aria-label="凭据状态筛选"]');
     expect(statusFilter).not.toBeNull();
     act(() => statusFilter?.dispatchEvent(new MouseEvent("mousedown", { bubbles: true })));
     await settle();

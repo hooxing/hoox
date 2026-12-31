@@ -174,6 +174,20 @@ describe("HTTP 工具管理页面", () => {
     expect(admin.root.textContent).toContain("还没有 HTTP 工具");
   });
 
+  it("新建和管理 HTTP 草稿时保留二级页签", async () => {
+    const { root, click } = await mount(ok({ drafts: [readDraft], batches: [] }));
+    const tabs = () => root.querySelector('.admin-section-nav [aria-current="page"]')?.textContent;
+    await click("新建 HTTP 工具");
+    expect(tabs()).toBe("HTTP 工具");
+    const manage = await mount(ok({ drafts: [readDraft], batches: [] }), {
+      path: `/external-tools/http?draft=${readDraft.draftId}`,
+    });
+    expect(manage.root.querySelector("h1")?.textContent).toBe(readDraft.displayName);
+    expect(manage.root.querySelector('.admin-section-nav [aria-current="page"]')?.textContent).toBe(
+      "HTTP 工具",
+    );
+  });
+
   it("完整走通新建、保存、填密钥、试一次、发布与撤销，密钥不回显", async () => {
     const { root, click, fill, fetcher } = await mount(ok({ drafts: [], batches: [] }));
     await click("新建 HTTP 工具");

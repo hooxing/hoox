@@ -79,8 +79,9 @@ export function computeComparisonChange(
     return { kind: "none" };
   }
   if (online.status !== "completed" || draft.status !== "completed") return { kind: "none" };
-  if (online.unknownCases > 0 || draft.unknownCases > 0) return { kind: "incomparable" };
+  // 重复组的代表批次是同组里任意一次，不能用它的单次计数决定结论。
   if (repeatSamples(online) || repeatSamples(draft)) return { kind: "repeats" };
+  if (online.unknownCases > 0 || draft.unknownCases > 0) return { kind: "incomparable" };
   if (
     online.totalCases === 0 ||
     draft.totalCases === 0 ||
@@ -855,7 +856,24 @@ function BatchResultSummary({
   let main: React.ReactNode;
   let bar: React.ReactNode = null;
 
-  if (batch.status === "running") {
+  // 重复组先按整组判断：`batch` 只是同组里任意一次，它的状态和计数不代表整组。
+  if (samples && isGroupActive(batch) && samples.some((sample) => sample.status !== "queued")) {
+    main = (
+      <span className="ev-result-main">
+        <span className="ev-running-dot" aria-hidden="true" />
+        {t("evrEvaluating")}
+      </span>
+    );
+  } else if (!isGroupActive(batch) && samples?.some((sample) => sample.status === "completed")) {
+    const scores = samples.map((sample) =>
+      sample.status === "completed" ? sample.passedCases : batchStatusLabels(t)[sample.status],
+    );
+    main = (
+      <span className="ev-repeat-scores">
+        {t("evrRepeatScores", scores.join(" · "), samples[0]?.totalCases ?? batch.totalCases)}
+      </span>
+    );
+  } else if (batch.status === "running") {
     main = (
       <span className="ev-result-main">
         <span className="ev-running-dot" aria-hidden="true" />
@@ -863,13 +881,6 @@ function BatchResultSummary({
       </span>
     );
     bar = <ScoreBar passed={done} failed={0} total={batch.totalCases} className="ev-mini-bar" />;
-  } else if (samples && isGroupActive(batch)) {
-    main = (
-      <span className="ev-result-main">
-        <span className="ev-running-dot" aria-hidden="true" />
-        {t("evrEvaluating")}
-      </span>
-    );
   } else if (
     batch.status === "queued" ||
     batch.status === "cancelled" ||
@@ -904,13 +915,6 @@ function BatchResultSummary({
         />
       );
     }
-  } else if (samples?.every((sample) => sample.status === "completed")) {
-    const total = samples[0]?.totalCases ?? batch.totalCases;
-    main = (
-      <span className="ev-repeat-scores">
-        {t("evrRepeatScores", samples.map((sample) => sample.passedCases).join(" · "), total)}
-      </span>
-    );
   } else {
     main = (
       <span className="ev-result-main">

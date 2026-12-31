@@ -620,6 +620,18 @@ describe("变化判定规则（computeComparisonChange）", () => {
         baseBatch({ totalCases: 10, passedCases: 8, failedCases: 2 }),
       ),
     ).toEqual({ kind: "repeats" });
+    // 代表批次带无法判定题时仍按重复组处理，不随取到哪一次而变。
+    expect(
+      computeComparisonChange(
+        online,
+        baseBatch({
+          sampleGroupId: "grp_unknown",
+          samples: doneSamples,
+          unknownCases: 1,
+          failedCases: 0,
+        }),
+      ),
+    ).toEqual({ kind: "repeats" });
     // 同组中若有任一次仍在运行，按评测中处理，不提前给看各次。
     expect(
       computeComparisonChange(
@@ -814,6 +826,27 @@ describe("变化列点击、重复跑展示与对比页文案", () => {
     expect(api.listAgentBatches).toHaveBeenLastCalledWith(
       expect.objectContaining({ definitionId: "agent_refund", suiteId: "suite_refund" }),
     );
+  });
+
+  it("重复组里有一次已取消时，仍逐次列出，不只显示取到的那一次", async () => {
+    const samples = [
+      { batchId: "batch_mix_1", passedCases: 7, totalCases: 10, status: "completed" as const },
+      { batchId: "batch_mix_2", passedCases: 2, totalCases: 10, status: "cancelled" as const },
+      { batchId: "batch_mix_3", passedCases: 9, totalCases: 10, status: "completed" as const },
+    ];
+    const representative = run("batch_mix_1", "2026-11-29T10:00:00.000Z", 2, {
+      totalCases: 10,
+      passedCases: 7,
+      failedCases: 3,
+      sampleGroupId: "grp_mix",
+      samples,
+    });
+    const api = createRedesignApiFixture({
+      listAgentBatches: vi.fn(async () => ({ items: [representative] })),
+    });
+
+    const root = await open(api, "/agent-definitions/agent_refund?tab=verify");
+    expect(compareRows(root)[0]?.textContent).toContain("各次通过 7 · 已取消 · 9（共 10 题）");
   });
 });
 

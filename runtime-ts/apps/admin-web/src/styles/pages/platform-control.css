@@ -100,7 +100,12 @@
   grid-template-columns: minmax(0, 1fr);
   align-items: start;
   gap: 20px;
-  margin-bottom: 20px;
+  margin-block: 20px;
+}
+
+/* 与下方「近期变更」之间只留栅格间距。 */
+.operations-metrics-grid .operations-detail-panel {
+  margin-bottom: 0;
 }
 
 .metric-agent-search {

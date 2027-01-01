@@ -1841,6 +1841,7 @@ describe("批量把真实运行加入评测集", () => {
     "blocked",
     "max_turns",
     "simulation_error",
+    "simulation_truncated",
     "run_failed",
     "cancelled",
     "cancel_queued",
@@ -1937,6 +1938,8 @@ describe("批量把真实运行加入评测集", () => {
           if (stop === "cancel_simulating")
             await repo.cancelIndependentBatch(adminUser, suiteId, batchId);
           if (stop === "simulation_error") return { ...usage, reasonCode: "review_format_invalid" };
+          if (stop === "simulation_truncated" || (stop === "completed" && simulations === 1))
+            return { ...usage, reasonCode: "review_truncated" };
           if (req.simulation.turns.length === 1)
             return { ...usage, action: "reply", reason: "订单 42" };
           return {
@@ -1968,19 +1971,25 @@ describe("批量把真实运行加入评测集", () => {
     await finishTurn(first.plannedRunId, "订单号？", configured.toolName);
     await driver.process(first);
     const cli = { workspaceId: adminTenant, tokenId: await createToken(["evaluations:read"]) };
-    if (stop === "simulation_error") {
+    if (stop === "simulation_error" || stop === "simulation_truncated") {
       expect(simulations).toBe(2);
       expect(await repo.getBatchCase(adminUser, path)).toMatchObject({
         outcome: "unknown",
-        stopReason: stop,
-        content: { finalReply: "订单号？", stopExplanation: expect.stringContaining("未按要求") },
+        stopReason: "simulation_error",
+        content: {
+          finalReply: "订单号？",
+          stopExplanation: expect.stringContaining(
+            stop === "simulation_truncated" ? "被截断" : "未按要求",
+          ),
+        },
       });
       await expect(repo.getLocalGraderEvidence(adminUser, path, cli)).rejects.toMatchObject({
         code: "CONFLICT",
       });
       return;
     }
-    expect(simulations).toBe(1);
+    const firstTurnAttempts = stop === "completed" ? 2 : 1;
+    expect(simulations).toBe(firstTurnAttempts);
     const resumed = createDriver();
     if (stop === "cancelled") {
       await repo.cancelIndependentBatch(adminUser, suiteId, batchId);
@@ -2077,7 +2086,11 @@ describe("批量把真实运行加入评测集", () => {
       },
     ]);
     expect(detail).toMatchObject({
-      metrics: { reviewUsage: { tokens: { input: stop === "max_turns" ? 20 : 30 } } },
+      metrics: {
+        reviewUsage: {
+          tokens: { input: (firstTurnAttempts + (stop === "max_turns" ? 1 : 2)) * 10 },
+        },
+      },
       content: {
         goal,
         maxTurns: limit,

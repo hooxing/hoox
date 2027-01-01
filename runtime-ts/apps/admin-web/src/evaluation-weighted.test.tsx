@@ -339,7 +339,7 @@ describe("整批统计与版本对比", () => {
   const rowDeltas = (root: HTMLElement) =>
     [...root.querySelectorAll(".ev-delta")].map((cell) => cell.textContent);
 
-  it("对比页汇总差值取后端值，逐题差按原始分相减，显示为 0 的不算升降", async () => {
+  it("对比页汇总只列升降题数，逐题差按原始分相减，显示为 0 的不算升降", async () => {
     const root = await renderCompare({ passRateDelta: 0.25, averageScoreDelta: -0.1 }, [
       [0.94, 0.77],
       [0.504, 0.496],
@@ -347,8 +347,8 @@ describe("整批统计与版本对比", () => {
     ]);
 
     const summary = root.querySelector(".ev-compare")?.textContent;
-    expect(summary).toContain("相差 +25%");
-    expect(summary).toContain("相差 −0.10");
+    expect(summary).not.toContain("相差");
+    expect(summary).toContain("转为通过");
     expect(summary).toContain("升高 0 题降低 2 题");
     expect(rowDeltas(root)).toEqual(["−0.17", "−0.01", "0"]);
     const filter = [...root.querySelectorAll<HTMLElement>(".ant-segmented-item-label")].find(

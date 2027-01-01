@@ -35,13 +35,6 @@ export interface EvaluationComparePageProps {
   readonly onOpenCase: (next: { batchId: string; caseId: string } | undefined) => void;
 }
 
-/** 带符号的差值；四舍五入后是 0 的不带符号。 */
-function signed(value: number, digits: number, unit = "") {
-  const text = Math.abs(value).toFixed(digits);
-  const sign = Number(text) === 0 ? "" : value > 0 ? "+" : "−";
-  return `${sign}${text}${unit}`;
-}
-
 export function EvaluationComparePage(props: EvaluationComparePageProps) {
   const { session } = useEvaluationSessionIdentity(props.api);
   // 换了登录会话就整页重建，不沿用上一会话读到的内容和失权结论。
@@ -122,7 +115,7 @@ function SessionEvaluationComparePage({
     cells: batchIds.map((id) => row.cells.find((cell) => cell.batchId === id)),
   }));
   const change = (item: (typeof rows)[number]) => item.cells[1]?.change ?? "unchanged";
-  // 汇总差值以后端为准；后端不给（不可比）时，升降题数和逐题差也不算。
+  // 后端给不出汇总差值（不可比）时，升降题数和逐题差也不算。
   const passComparable = typeof other.passRateDelta === "number";
   const scoreComparable = typeof other.averageScoreDelta === "number";
   /** 原始分相减后取两位，筛选、计数和显示共用这一个值。 */
@@ -246,9 +239,6 @@ function SessionEvaluationComparePage({
             {passRate(other, t("evrCompare"))}
             {passComparable && (
               <p>
-                <span>
-                  {t("evalScoreDelta")} {signed((other.passRateDelta as number) * 100, 0, "%")}
-                </span>
                 <span>{t("evrImproved", improved.length)}</span>
                 <span>{t("evrRegressed", regressed.length)}</span>
               </p>
@@ -264,9 +254,6 @@ function SessionEvaluationComparePage({
               {averageScore(other)}
               {scoreComparable && (
                 <p>
-                  <span>
-                    {t("evalScoreDelta")} {signed(other.averageScoreDelta as number, 2)}
-                  </span>
                   <span>{t("evalScoreRaised", raised)}</span>
                   <span>{t("evalScoreLowered", lowered)}</span>
                 </p>
@@ -351,7 +338,7 @@ function SessionEvaluationComparePage({
                       ) : delta === 0 ? (
                         <span>0</span>
                       ) : (
-                        <strong>{signed(delta, 2)}</strong>
+                        <strong>{`${delta > 0 ? "+" : "−"}${Math.abs(delta).toFixed(2)}`}</strong>
                       )}
                     </td>
                   </tr>

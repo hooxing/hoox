@@ -1023,6 +1023,10 @@
   min-height: 40px;
 }
 
+.eval-check-row > .ant-btn {
+  height: 40px;
+}
+
 .eval-check-inline {
   display: flex;
   flex-wrap: wrap;

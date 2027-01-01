@@ -183,6 +183,8 @@ export async function evaluateAssertion(
     case "model_score":
       passed = evidence.modelScore !== undefined && evidence.modelScore >= assertion.minimumScore;
       break;
+    case "model_check":
+      return { passed: false, outcome: "unknown", reason: "未取得裁判判断" };
   }
   return { passed, reason: passed ? "断言通过" : "断言未通过" };
 }

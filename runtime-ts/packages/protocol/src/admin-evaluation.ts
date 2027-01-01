@@ -34,9 +34,15 @@ export const EvaluationReviewerModelOptionsSchema = Type.Object(
 );
 export type EvaluationReviewerModelOptions = Static<typeof EvaluationReviewerModelOptionsSchema>;
 
+export const evaluationAssertionScoring = {
+  weight: Type.Optional(Type.Number({ minimum: 0, maximum: 100, description: "省略时为 1。" })),
+  required: Type.Optional(Type.Boolean({ description: "省略时为 true。" })),
+};
+
 export const EvaluationAssertionSchema = Type.Union([
   Type.Object(
     {
+      ...evaluationAssertionScoring,
       kind: Type.Literal("text_contains"),
       value: Type.String({ minLength: 1, maxLength: 2048 }),
       negate: Type.Optional(Type.Boolean()),
@@ -45,6 +51,7 @@ export const EvaluationAssertionSchema = Type.Union([
   ),
   Type.Object(
     {
+      ...evaluationAssertionScoring,
       kind: Type.Literal("text_regex"),
       pattern: Type.String({ minLength: 1, maxLength: 256 }),
       negate: Type.Optional(Type.Boolean()),
@@ -53,6 +60,7 @@ export const EvaluationAssertionSchema = Type.Union([
   ),
   Type.Object(
     {
+      ...evaluationAssertionScoring,
       kind: Type.Literal("tool_called"),
       toolName: Type.String({ minLength: 1, maxLength: 128 }),
       negate: Type.Optional(Type.Boolean()),
@@ -62,6 +70,7 @@ export const EvaluationAssertionSchema = Type.Union([
   ),
   Type.Object(
     {
+      ...evaluationAssertionScoring,
       kind: Type.Literal("artifact_exists"),
       name: Type.Optional(Type.String({ maxLength: 200 })),
       type: Type.Optional(Type.String({ maxLength: 128 })),
@@ -70,6 +79,7 @@ export const EvaluationAssertionSchema = Type.Union([
   ),
   Type.Object(
     {
+      ...evaluationAssertionScoring,
       kind: Type.Literal("model_score"),
       minimumScore: Type.Number({ minimum: 0, maximum: 1 }),
       rubric: Type.Optional(
@@ -79,6 +89,14 @@ export const EvaluationAssertionSchema = Type.Union([
           description: "只用于本条断言的评分标准；省略时使用评测集的评分标准。",
         }),
       ),
+    },
+    strict,
+  ),
+  Type.Object(
+    {
+      ...evaluationAssertionScoring,
+      kind: Type.Literal("model_check"),
+      statement: Type.String({ minLength: 1, maxLength: 8000, pattern: "\\S" }),
     },
     strict,
   ),

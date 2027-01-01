@@ -57,15 +57,16 @@ LEFT JOIN evaluation_local_grader_evidence evidence
   ON (evidence.tenant_id,evidence.attempt_id,evidence.call_id)=(permit.tenant_id,permit.attempt_id,permit.call_id)
   AND evidence.expires_at>statement_timestamp()
 UNION ALL
-SELECT started.occurred_at,started.payload->>'callId',jsonb_build_object('tool',configured->>'toolName',
+SELECT started.occurred_at,started.payload->>'callId',jsonb_build_object('tool',response.value->>'toolName',
   'request',CASE WHEN args.capture_status='available' THEN jsonb_build_object('arguments',args.arguments)
     ELSE '"未提供"'::jsonb END,
-  'response',jsonb_build_object('status',configured->'status','body',configured->'body'))::text
+  'response',jsonb_build_object('status',response.value->'status','body',response.value->'body'))::text
 FROM scope s JOIN run_events started ON (started.tenant_id,started.attempt_id)=(s.tenant_id,s.attempt_id)
   AND started.kind='agent_event' AND started.payload->>'type'='tool.started'
-JOIN LATERAL jsonb_array_elements(s.configured) configured ON configured->>'toolName'=started.payload->>'name'
+JOIN LATERAL jsonb_array_elements(s.configured) AS response(value) ON response.value->>'toolName'=started.payload->>'name'
 LEFT JOIN evaluation_tool_argument_evidence args ON (args.tenant_id,args.run_id,args.attempt_id,args.event_sequence)=
   (s.tenant_id,s.run_id,s.attempt_id,started.sequence) AND args.expires_at>statement_timestamp()
+  AND (args.call_id,args.tool_name)=(started.payload->>'callId',started.payload->>'name')
 WHERE EXISTS (SELECT 1 FROM run_events done WHERE (done.tenant_id,done.attempt_id)=(s.tenant_id,s.attempt_id)
   AND done.kind='agent_event' AND done.payload @> '{"type":"tool.completed","configured":true}'::jsonb
   AND done.payload->>'callId'=started.payload->>'callId');

@@ -229,8 +229,10 @@ hoox user-screening results <tenantId> <batchId> --json
 默认情况下，裁判能看到工具名称和成败，不接收参数和返回。只有开启 `reviewer.includeToolResults`，该题的 HTTP／MCP 工具和使用指定返回的工具的参数与返回才会发给**裁判模型的供应商**。缺失或超限时标明「未提供」，不会因此让用例失败。
 
 ```json
-{"kind":"model_score","minimumScore":1,"rubric":"本题贷款待审批。答复表达仍在审批中给 1 分，其他给 0 分。"}
-{"kind":"model_check","statement":"答复说明了贷款目前的状态。","required":false}
+[
+  {"kind":"model_score","minimumScore":1,"rubric":"本题贷款待审批。答复表达仍在审批中给 1 分，其他给 0 分。"},
+  {"kind":"model_check","statement":"答复说明了贷款目前的状态。","required":false}
+]
 ```
 
 | kind | 其他字段 |

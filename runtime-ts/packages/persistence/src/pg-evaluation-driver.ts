@@ -682,11 +682,15 @@ export class PgEvaluationDriver {
         }
         if (result && updated.rows[0]?.run_id) {
           // 旧镜像直接返回这两列；这里只写非正文摘要，真实理由由同代的受限事实补全。
-          const legacy = result.assertionResults.map((entry, index) =>
-            assertions[index]?.kind === "model_score" || assertions[index]?.kind === "model_check"
-              ? { ...entry, reason: entry.reasonCode ? entry.reason : "裁判结果已记录" }
-              : entry,
-          );
+          const legacy = result.assertionResults.map((entry, index) => {
+            const kind = assertions[index]?.kind;
+            if (entry.reasonCode || (kind !== "model_score" && kind !== "model_check"))
+              return entry;
+            return {
+              ...entry,
+              reason: kind === "model_score" ? "模型评分已记录" : "裁判判断已记录",
+            };
+          });
           await client.query(
             `INSERT INTO agent_evaluation_results(evaluation_run_id,suite_id,case_id,tenant_id,run_id,outcome,assertion_results,score,reason,evidence_attempt_id) SELECT evaluation_run_id,suite_id,case_id,tenant_id,run_id,$3,$4::jsonb,$5,$6,$7 FROM agent_evaluation_case_jobs WHERE evaluation_run_id=$1 AND case_id=$2`,
             [

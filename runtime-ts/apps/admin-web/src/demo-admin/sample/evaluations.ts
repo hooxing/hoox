@@ -1,7 +1,6 @@
-import { docxName, docxType, input } from "@hoox/landing-demo/story";
-import { evaluationApi } from "../../landing-preview/admin-data.js";
+import { input } from "@hoox/landing-demo/story";
+import { evaluationApi, exampleCases } from "../../landing-preview/admin-data.js";
 import { sourceId } from "./ids.js";
-import { tr } from "../text.js";
 
 const suites = (await evaluationApi.listSuites({})).items;
 const primary = suites[0]!;
@@ -24,7 +23,19 @@ const repeats = [2, 3].map((run, index) => ({
 }));
 // 第三次运行三题全过，其余两次的结果与原批次一致。
 const allPassed = repeats[1]!.batchId;
-Object.assign(repeats[1]!, { passRate: 1, passedCases: 3, failedCases: 0 });
+Object.assign(repeats[1]!, {
+  passRate: 1,
+  averageScore: latest!.averageScore,
+  passedCases: 3,
+  failedCases: 0,
+});
+const sampleGroup = {
+  repeatCount: 3,
+  requiredCases: 3,
+  passedAtLeastOnceCases: 3,
+  passedEveryTimeCases: 2,
+};
+for (const batch of [sampled, ...repeats]) Object.assign(batch, { sampleGroup });
 export const batches = [latest!, ...[...repeats].reverse(), sampled];
 const samples = [sampled, ...repeats].map(({ batchId, passedCases, totalCases, status }) => ({
   batchId,
@@ -40,12 +51,13 @@ const [suiteAgent] = (await evaluationApi.listSuiteAgents(suiteId)).items;
 export const suiteAgents = [
   { ...suiteAgent!, batchCount: batches.length, latestCompletedBatch: agentBatches[0]! },
 ];
-suite.recentBatch = (({ batchId, target, createdAt, status, passRate }) => ({
+suite.recentBatch = (({ batchId, target, createdAt, status, passRate, averageScore }) => ({
   batchId,
   target,
   createdAt,
   status,
   passRate,
+  averageScore,
 }))(batches[0]!);
 
 const matrix = await evaluationApi.getMatrix(suiteId, {});
@@ -75,6 +87,11 @@ export function matrixFor(query: URLSearchParams) {
     passRateDelta:
       baseline && batch !== baseline
         ? (batch.passedCases - baseline.passedCases) / matrix.rows.length
+        : null,
+    // 演示批次题目相同，分差直接用两边平均分。
+    averageScoreDelta:
+      baseline && batch !== baseline
+        ? (batch.averageScore ?? 0) - (baseline.averageScore ?? 0)
         : null,
     passedToUnknownCases: 0,
     suiteVersionDiffers: false,
@@ -117,20 +134,17 @@ export function matrixFor(query: URLSearchParams) {
   });
   return { ...matrix, baselineBatchId: baseline?.batchId ?? null, columns, rows };
 }
-const assertions = [
-  [{ kind: "text_contains", value: "64.9%" }],
-  [{ kind: "text_contains", value: tr("84 次来自注册用户", "84 out of every 100") }],
-  [{ kind: "artifact_exists", name: docxName, type: docxType }],
-];
-export const cases = matrix.rows.map((row, index) => ({
-  caseId: row.caseId,
-  name: row.name,
-  imported: false,
-  content: { inputText: input, assertions: assertions[index], attachments: [] },
+export const cases = exampleCases.map((item) => ({
+  ...item,
+  content: { ...item.content, inputText: input },
 }));
 
 const { permissions: _permissions, ...listed } = suite;
 export const listSummary = listed;
 
-export const reviewerModels = { contentAccess: true, models: [] };
+const detail = await evaluationApi.getSuite(suiteId);
+export const reviewerModels = {
+  contentAccess: true,
+  models: detail.contentAccess && detail.reviewer ? [detail.reviewer.model] : [],
+};
 export { evaluationApi };

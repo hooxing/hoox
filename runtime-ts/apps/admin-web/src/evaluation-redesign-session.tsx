@@ -600,7 +600,7 @@ export function isBatchActive(status: EvaluationBatchSummary["status"]): boolean
 }
 
 /**
- * 规范化评审模型标识键，避免 PostgreSQL jsonb 重排对象键序后与客户端 JSON.stringify 不一致。
+ * 规范化裁判模型标识键，避免 PostgreSQL jsonb 重排对象键序后与客户端 JSON.stringify 不一致。
  */
 export function reviewerModelKey(model: {
   readonly providerKey: string;

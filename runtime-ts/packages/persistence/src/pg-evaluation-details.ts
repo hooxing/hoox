@@ -612,6 +612,13 @@ export class PgEvaluationDetails {
               ? "passed"
               : "failed"
             : "unknown");
+        // 结算过的只给当时记下的权重和必须项，不拿题目定义补；没结算时才取定义。
+        const grading =
+          entry ??
+          (definition && {
+            weight: definition.weight ?? 1,
+            required: definition.required ?? true,
+          });
         const reasonCode =
           entry?.reasonCode ??
           (outcome === "unknown" && entry?.outcome !== "unknown"
@@ -623,12 +630,8 @@ export class PgEvaluationDetails {
           assertionIndex,
           outcome,
           ...(entry?.score === undefined ? {} : { score: entry.score }),
-          ...(entry?.weight !== undefined || definition
-            ? { weight: entry?.weight ?? definition?.weight ?? 1 }
-            : {}),
-          ...(entry?.required !== undefined || definition
-            ? { required: entry?.required ?? definition?.required ?? true }
-            : {}),
+          ...(grading?.weight === undefined ? {} : { weight: grading.weight }),
+          ...(grading?.required === undefined ? {} : { required: grading.required }),
           ...(reasonCode ? { reasonCode } : {}),
         };
       });

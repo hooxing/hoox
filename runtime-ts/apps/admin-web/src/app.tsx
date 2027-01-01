@@ -1448,6 +1448,7 @@ function EvaluationSuiteDetailRoute({
       agents={agents}
       suiteId={suiteId}
       tab={tab}
+      openCaseId={searchParams.get("case") ?? undefined}
       onBack={() => navigate("/evaluations")}
       onOpenLaunch={(id) => navigate(suitePath(id, "/launch"))}
       onOpenAgent={(id) => openAgent(id, { suiteId })}
@@ -1928,7 +1929,9 @@ function AgentDefinitionsRoute({
       }}
       playgroundRunApi={playgroundRunApi}
       onOpenApiKeys={() => navigate("/integrations")}
-      onOpenSuite={(suiteId) => navigate(suitePath(suiteId))}
+      onOpenSuite={(suiteId, caseId) =>
+        navigate(suitePath(suiteId, caseId ? `?case=${encodeURIComponent(caseId)}` : ""))
+      }
       onOpenSuiteRecords={(suiteId) => navigate(suitePath(suiteId, "/records"), { replace: true })}
       onOpenRun={(tenantId, runId) => {
         const runBack = t(

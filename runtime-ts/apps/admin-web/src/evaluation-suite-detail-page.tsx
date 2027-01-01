@@ -1,6 +1,6 @@
 import type { EvaluationReviewerModelOption, EvaluationSuiteDetail } from "@hoox/protocol";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Alert, Button, Input, Modal, Select, Space, Spin, Tabs, Tooltip } from "antd";
+import { Alert, Button, Input, Modal, Select, Space, Spin, Switch, Tabs, Tooltip } from "antd";
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { displayError } from "./admin-error-message.js";
 import { EvaluationCasesPanel } from "./evaluation-cases-panel.js";
@@ -27,6 +27,8 @@ export interface EvaluationSuiteDetailPageProps {
   readonly agents: EvaluationRedesignAgentApiContract;
   readonly suiteId: string;
   readonly tab?: "cases" | "records";
+  /** 直接打开这道题的编辑抽屉。 */
+  readonly openCaseId?: string | undefined;
   readonly contentAccess?: boolean;
   readonly onBack: () => void;
   readonly onOpenLaunch: (suiteId: string) => void;
@@ -53,6 +55,7 @@ function SessionSuiteDetail({
   agents,
   suiteId,
   tab = "cases",
+  openCaseId,
   contentAccess: forcedContentAccess,
   session,
   sessionToken,
@@ -192,12 +195,12 @@ function SessionSuiteDetail({
         parent={{ label: t("evaluationSuites"), onBack }}
         description={
           <span className="ev-meta">
-            <span className="ev-pill">{t("evrCaseCount", suite.caseCount)}</span>
+            <strong>{t("evrCaseCount", suite.caseCount)}</strong>
             {suite.status === "archived" && <span className="ev-pill">{t("archived")}</span>}
             {suite.contentAccess && suite.reviewer && (
-              <span className="ev-pill" title={t("gradingCriteria", suite.reviewer.rubric)}>
+              <strong title={suite.reviewer.rubric}>
                 {t("evrReviewer", suite.reviewer.model.modelId)}
-              </span>
+              </strong>
             )}
             {suite.description}
           </span>
@@ -210,7 +213,7 @@ function SessionSuiteDetail({
               </Tooltip>
             )}
             {suite.permissions.canWrite && suite.status === "active" && (
-              <Button onClick={() => setEditMetaOpen(true)}>{t("editEvaluationSuite")}</Button>
+              <Button onClick={() => setEditMetaOpen(true)}>{t("suiteSettings")}</Button>
             )}
             {suite.permissions.canLaunch && suite.status === "active" && (
               <Button
@@ -260,6 +263,7 @@ function SessionSuiteDetail({
                   });
                 }}
                 onOpenRun={onOpenRun}
+                openCaseId={openCaseId}
               />
             ),
           },
@@ -285,7 +289,7 @@ function SessionSuiteDetail({
       />
 
       {editMetaOpen && suite.contentAccess && (
-        <EditSuiteMetaModal
+        <SuiteSettingsModal
           api={api}
           session={session}
           suite={suite}
@@ -305,7 +309,7 @@ function SessionSuiteDetail({
   );
 }
 
-function EditSuiteMetaModal({
+function SuiteSettingsModal({
   api,
   session,
   suite,
@@ -323,11 +327,17 @@ function EditSuiteMetaModal({
   readonly onUpdated: (updated: EvaluationSuiteDetail) => Promise<void>;
 }) {
   const { t } = useAdminCopy();
-  const [name, setName] = useState(suite.name);
-  const [description, setDescription] = useState(suite.description);
-  const initialModelKey = suite.reviewer ? reviewerModelKey(suite.reviewer.model) : undefined;
+  // 打开时的快照：保存只提交改过的字段。
+  const [opened] = useState(suite);
+  const [latestReviewer, setLatestReviewer] = useState(suite.reviewer);
+  const [name, setName] = useState(opened.name);
+  const [description, setDescription] = useState(opened.description);
+  const initialModelKey = opened.reviewer ? reviewerModelKey(opened.reviewer.model) : undefined;
+  const initialRubric = opened.reviewer?.rubric ?? "";
+  const initialToolResults = opened.reviewer?.includeToolResults ?? false;
   const [selectedModelKey, setSelectedModelKey] = useState<string | undefined>(initialModelKey);
-  const [rubric, setRubric] = useState(suite.reviewer?.rubric ?? "");
+  const [rubric, setRubric] = useState(initialRubric);
+  const [includeToolResults, setIncludeToolResults] = useState(initialToolResults);
   const [expectedVersion, setExpectedVersion] = useState(suite.contentVersion);
   const [conflictVersion, setConflictVersion] = useState<number>();
   const [error, setError] = useAdminNotice();
@@ -344,41 +354,56 @@ function EditSuiteMetaModal({
       label: `${item.providerKey} · ${item.modelId} (rev ${item.providerRevision})`,
     }));
     if (
-      suite.reviewer &&
+      opened.reviewer &&
       initialModelKey !== undefined &&
       !entries.some((entry) => entry.key === initialModelKey)
     ) {
       entries.unshift({
         key: initialModelKey,
-        model: suite.reviewer.model,
+        model: opened.reviewer.model,
         label: t(
           "modelOptionConfigured",
-          suite.reviewer.model.providerKey,
-          suite.reviewer.model.modelId,
-          suite.reviewer.model.providerRevision,
+          opened.reviewer.model.providerKey,
+          opened.reviewer.model.modelId,
+          opened.reviewer.model.providerRevision,
         ),
       });
     }
     return entries;
-  }, [models, suite.reviewer, initialModelKey, t]);
+  }, [models, opened.reviewer, initialModelKey, t]);
+
+  const selectedModel = modelOptions.find((item) => item.key === selectedModelKey)?.model;
+
+  function changedFields() {
+    const modelKept = selectedModelKey === initialModelKey;
+    const rubricKept = rubric === initialRubric;
+    const toolResultsKept = includeToolResults === initialToolResults;
+    // 裁判配置只能整个提交：这次没动的子项取最新值，不把别人刚关掉的工具返回又打开。
+    const kept = latestReviewer ?? undefined;
+    const notes = ((rubricKept && kept ? kept.rubric : rubric) ?? "").trim();
+    const reviewer = selectedModel
+      ? {
+          model: (modelKept && kept?.model) || selectedModel,
+          ...(notes ? { rubric: notes } : {}),
+          includeToolResults:
+            toolResultsKept && kept ? (kept.includeToolResults ?? false) : includeToolResults,
+        }
+      : null;
+    return {
+      ...(name === opened.name ? {} : { name: name.trim() }),
+      ...(description === opened.description ? {} : { description: description.trim() }),
+      ...(modelKept && rubricKept && toolResultsKept ? {} : { reviewer }),
+    };
+  }
 
   const updateMutation = useMutation({
     gcTime: 0,
     mutationKey: evaluationRedesignKey(session, "update-suite-meta", suite.suiteId),
-    mutationFn: () => {
-      const trimmedName = name.trim();
-      if (!trimmedName) throw new Error(t("suiteNameRequired"));
-      const matchedModel = modelOptions.find((item) => item.key === selectedModelKey)?.model;
-      if (matchedModel && rubric.trim().length === 0) {
-        throw new Error(t("criteriaRequiredWithJudge"));
-      }
+    mutationFn: (changes: ReturnType<typeof changedFields>) => {
+      if (changes.name === "") throw new Error(t("suiteNameRequired"));
       return api.updateSuite(suite.suiteId, {
         expectedContentVersion: expectedVersion,
-        changes: {
-          name: trimmedName,
-          description: description.trim(),
-          reviewer: matchedModel ? { model: matchedModel, rubric: rubric.trim() } : null,
-        },
+        changes,
       });
     },
     onSuccess: async (updated) => {
@@ -401,8 +426,9 @@ function EditSuiteMetaModal({
   return (
     <Modal
       open
-      title={t("editSuiteAndJudgeConfig")}
-      okText={t("saveUpdate")}
+      title={t("suiteSettings")}
+      width={600}
+      okText={t("save")}
       cancelText={t("cancel")}
       confirmLoading={updateMutation.isPending}
       onCancel={() => {
@@ -410,7 +436,9 @@ function EditSuiteMetaModal({
       }}
       onOk={() => {
         setError(undefined);
-        updateMutation.mutate();
+        const changes = changedFields();
+        if (Object.keys(changes).length === 0) onClose();
+        else updateMutation.mutate(changes);
       }}
     >
       <Space orientation="vertical" style={{ width: "100%" }} size={12}>
@@ -432,9 +460,9 @@ function EditSuiteMetaModal({
           />
         </div>
         <div className="eval-field">
-          <span>{t("defaultJudgeModel")}</span>
+          <span>{t("judgeModel")}</span>
           <Select
-            aria-label={t("editJudgeModel")}
+            aria-label={t("judgeModel")}
             allowClear
             placeholder={t("noJudgeModel")}
             value={selectedModelKey}
@@ -445,16 +473,30 @@ function EditSuiteMetaModal({
             }))}
           />
         </div>
-        {selectedModelKey && (
-          <div className="eval-field">
-            <span>{t("generalGradingCriteria")}</span>
-            <Input.TextArea
-              aria-label={t("editGradingCriteria")}
-              rows={3}
-              value={rubric}
-              onChange={(event) => setRubric(event.target.value)}
-            />
-          </div>
+        {selectedModel && (
+          <>
+            <div className="eval-field">
+              <span>{t("judgeNotesOptional")}</span>
+              <Input.TextArea
+                aria-label={t("judgeNotesOptional")}
+                autoSize={{ minRows: 3, maxRows: 8 }}
+                placeholder={t("judgeNotesHint")}
+                value={rubric}
+                onChange={(event) => setRubric(event.target.value)}
+              />
+            </div>
+            <div className="eval-switch-row">
+              <Switch
+                aria-label={t("judgeSeesToolResults")}
+                checked={includeToolResults}
+                onChange={setIncludeToolResults}
+              />
+              <span>
+                <strong>{t("judgeSeesToolResults")}</strong>
+                <small>{t("judgeSeesToolResultsNote", selectedModel.providerKey)}</small>
+              </span>
+            </div>
+          </>
         )}
         {conflictVersion !== undefined && (
           <Alert
@@ -466,6 +508,7 @@ function EditSuiteMetaModal({
                 size="small"
                 onClick={async () => {
                   const latest = await api.getSuite(suite.suiteId);
+                  if (latest.contentAccess) setLatestReviewer(latest.reviewer);
                   setExpectedVersion(latest.contentVersion);
                   setConflictVersion(undefined);
                   setError(undefined);

@@ -277,7 +277,7 @@ type AgentDefinitionsPageProps = {
   readonly playgroundStartRun?: typeof startPlaygroundRun | undefined;
   readonly onOpenApiKeys?: (() => void) | undefined;
   readonly apiExample?: AgentApiExample | undefined;
-  readonly onOpenSuite?: ((suiteId: string) => void) | undefined;
+  readonly onOpenSuite?: ((suiteId: string, caseId?: string) => void) | undefined;
   readonly onOpenSuiteRecords?: ((suiteId: string) => void) | undefined;
   readonly onOpenLaunch?:
     | ((suiteId: string, definitionId: string, revisionId?: string) => void)
@@ -291,7 +291,7 @@ export interface EvaluationNav {
   /** 从别处跳进来时顶栏返回到原处。 */
   readonly back?: { readonly label: string; readonly onClick: () => void } | undefined;
   readonly onOpenAgent: (definitionId: string, view: EvaluationView) => void;
-  /** 页签内发起评测时读取评审模型的供应商名称。 */
+  /** 页签内发起评测时读取裁判模型的供应商名称。 */
   readonly modelProviderApi?:
     | Partial<Pick<AdminControlApiContract, "listModelProviders">>
     | undefined;
@@ -1717,7 +1717,7 @@ function AgentHistory({
   readonly playgroundStartRun?: typeof startPlaygroundRun | undefined;
   readonly onOpenApiKeys?: (() => void) | undefined;
   readonly apiExample?: AgentApiExample | undefined;
-  readonly onOpenSuite?: ((suiteId: string) => void) | undefined;
+  readonly onOpenSuite?: ((suiteId: string, caseId?: string) => void) | undefined;
   readonly onOpenSuiteRecords?: ((suiteId: string) => void) | undefined;
   readonly onOpenRun?: ((tenantId: string, runId: string) => void) | undefined;
 }) {
@@ -2105,7 +2105,7 @@ function AgentHistory({
   });
 
   const guardedOpenSuite = onOpenSuite
-    ? (suiteId: string) => guardNavigation(() => onOpenSuite(suiteId))
+    ? (suiteId: string, caseId?: string) => guardNavigation(() => onOpenSuite(suiteId, caseId))
     : undefined;
 
   const refreshDetail = useCallback(async () => {
@@ -2849,7 +2849,7 @@ function AgentHistory({
                 viewingRevisionId={configRevisionId}
                 view={evaluationView}
                 onView={setEvaluationView}
-                onOpenSuite={(suiteId) => guardedOpenSuite?.(suiteId)}
+                onOpenSuite={(suiteId, caseId) => guardedOpenSuite?.(suiteId, caseId)}
                 onOpenSuiteRecords={(suiteId) => onOpenSuiteRecords?.(suiteId)}
                 onOpenAgent={(next, view) => evaluationNav?.onOpenAgent(next, view)}
                 onPublish={isRevoked ? undefined : requestPublish}

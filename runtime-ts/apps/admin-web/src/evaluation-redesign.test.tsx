@@ -31,6 +31,18 @@ import { EvaluationRunHarness, firstCaseButton } from "./testing/evaluation-run.
 
 const timestamp = "2026-11-29T18:00:00.000Z";
 
+/** 点题目列表里的一行，返回打开的编辑抽屉。 */
+function openCase(root: HTMLElement, name: string): HTMLElement {
+  const row = Array.from(root.querySelectorAll<HTMLTableRowElement>("tbody tr.eval-case-row")).find(
+    (item) => item.textContent?.includes(name),
+  );
+  if (!row) throw new Error(`题目列表里没有：${name}`);
+  act(() => row.click());
+  const drawer = document.body.querySelector<HTMLElement>(".eval-case-drawer");
+  if (!drawer) throw new Error("题目抽屉没有打开");
+  return drawer;
+}
+
 describe("评测改版前端页面（同版启用与真实接口形状验证）", () => {
   it("失败文本断言显示评分回复明细，消息增量默认折叠", async () => {
     const detail = evaluationRedesignFixtures.detailVisible.data;
@@ -149,12 +161,11 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
       </MemoryRouter>,
     );
     await settle();
-    act(() => button(root, "编辑断言").click());
-    const checkbox = field<HTMLInputElement>(root, "必须调用成功");
+    const drawer = openCase(root, "测试退款请求");
+    const checkbox = field<HTMLInputElement>(drawer, "必须调用成功");
     expect(checkbox.checked).toBe(false);
     act(() => checkbox.click());
-    expect(root.textContent).toContain("成功调用工具 refund");
-    act(() => button(root, "保存变更").click());
+    act(() => button(drawer, "保存").click());
     await settle();
     expect(api.updateCases).toHaveBeenCalledWith(
       "suite_refund",
@@ -163,7 +174,7 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
           expect.objectContaining({
             caseId: "case_refund",
             changes: expect.objectContaining({
-              assertions: [{ ...assertions[0], requireSuccess: true }],
+              assertions: [{ ...assertions[0], requireSuccess: true, weight: 1, required: true }],
             }),
           }),
         ],
@@ -212,29 +223,22 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
     );
     await settle();
 
-    const nameInput = root.querySelector<HTMLTextAreaElement>(
-      '[aria-label="题目名称 测试退款请求"]',
-    );
-    if (!nameInput) throw new Error("未找到题目名称输入框");
-    enter(nameInput, "已修改的退款题目");
-    act(() => button(root, "保存变更").click());
+    const drawer = openCase(root, "测试退款请求");
+    enter(field(drawer, "题目名称"), "已修改的退款题目");
+    act(() => button(drawer, "保存").click());
     await settle();
 
     // 遇到 409 版本冲突：提示 v8 且保留本地未提交输入
-    expect(root.textContent).toContain("版本冲突：评测集已更新至 v8");
-    expect(
-      root.querySelector<HTMLTextAreaElement>('[aria-label="题目名称 测试退款请求"]')?.value,
-    ).toBe("已修改的退款题目");
+    expect(drawer.textContent).toContain("版本冲突：评测集已更新至 v8");
+    expect(field(drawer, "题目名称").value).toBe("已修改的退款题目");
 
     // 拉取最新版本后重试保存，携带 expectedContentVersion = 8
     currentVersion = 8;
-    act(() => button(root, "拉取最新版本并保留草稿").click());
+    act(() => button(drawer, "拉取最新版本并保留草稿").click());
     await settle();
-    expect(
-      root.querySelector<HTMLTextAreaElement>('[aria-label="题目名称 测试退款请求"]')?.value,
-    ).toBe("已修改的退款题目");
+    expect(field(drawer, "题目名称").value).toBe("已修改的退款题目");
 
-    act(() => button(root, "保存变更").click());
+    act(() => button(drawer, "保存").click());
     await settle();
     expect(updateCases).toHaveBeenNthCalledWith(
       2,
@@ -245,7 +249,7 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
           expect.objectContaining({
             op: "update",
             caseId: "case_refund",
-            changes: expect.objectContaining({ name: "已修改的退款题目" }),
+            changes: { name: "已修改的退款题目" },
           }),
         ],
       }),
@@ -298,12 +302,14 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
       </MemoryRouter>,
     );
     await settle();
-    const row = root.querySelector(`[aria-label="题目名称 ${name}"]`)?.closest("tr");
-    expect(row?.querySelector("textarea")?.value).toBe(name);
+    const row = root.querySelector<HTMLTableRowElement>("tbody tr.eval-case-row");
+    expect(row?.querySelector("button")?.textContent).toBe(name);
     expect(row?.textContent).toContain("含前文 2 轮");
     expect(row?.innerHTML).not.toMatch(/case_refund|run_source|res_1/u);
     act(() => button(root, "来自真实对话").click());
     expect(onOpenRun).toHaveBeenCalledWith("tenant_fixture", "run_source");
+    // 点来源只跳转运行记录，不打开编辑抽屉。
+    expect(document.body.querySelector(".eval-case-drawer")).toBeNull();
   });
 
   it("用例列表与编辑器标明取反断言，改写取值后保留取反", async () => {
@@ -343,14 +349,12 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
     );
     await settle();
 
-    expect(root.textContent).toContain("不包含「完美」");
-    act(() => button(root, "编辑断言").click());
-    expect(root.textContent).toContain("回复不包含文本");
-    const input = root.querySelector<HTMLInputElement>('input[aria-label="断言值"]');
-    if (!input) throw new Error("未找到断言值输入框");
+    const drawer = openCase(root, "测试退款请求");
+    expect(drawer.textContent).toContain("回复不包含文本");
+    const input = field<HTMLInputElement>(drawer, "检查项 1 的文本");
+    expect(input.value).toBe("完美");
     enter(input, "完美无缺");
-    expect(root.textContent).toContain("不包含「完美无缺」");
-    act(() => button(root, "保存变更").click());
+    act(() => button(drawer, "保存").click());
     await settle();
 
     expect(updateCases).toHaveBeenCalledWith(
@@ -359,7 +363,15 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
         operations: [
           expect.objectContaining({
             changes: expect.objectContaining({
-              assertions: [{ kind: "text_contains", value: "完美无缺", negate: true }],
+              assertions: [
+                {
+                  kind: "text_contains",
+                  value: "完美无缺",
+                  negate: true,
+                  weight: 1,
+                  required: true,
+                },
+              ],
             }),
           }),
         ],
@@ -492,10 +504,10 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
     expect(onLaunched).toHaveBeenCalledWith("suite_refund", ["batch_current"], ["agent_refund"]);
   });
 
-  it("预检失败带评测集名称、禁用发起按钮，且评审错误仅在有写权限时显示「去评审设置」入口", async () => {
+  it("预检失败带评测集名称、禁用发起按钮，且评审错误仅在有写权限时显示「去裁判设置」入口", async () => {
     const onOpenSuite = vi.fn();
     const reviewerErr = new EvaluationRedesignApiError(
-      "评审模型供应商尚未发布。",
+      "裁判模型供应商尚未发布。",
       400,
       false,
       "REVIEWER_UNPUBLISHED",
@@ -507,7 +519,7 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
     });
     const agents = createAgentFixture();
 
-    // 独立发起页（repeats=1）：预检失败时禁用发起，带评测集名称，有写权限显示「去评审设置」
+    // 独立发起页（repeats=1）：预检失败时禁用发起，带评测集名称，有写权限显示「去裁判设置」
     const launchRoot = render(
       <MemoryRouter>
         <EvaluationLaunchPage
@@ -522,12 +534,12 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
       </MemoryRouter>,
     );
     await settle();
-    expect(launchRoot.textContent).toContain("退款回归：评审模型供应商尚未发布。");
+    expect(launchRoot.textContent).toContain("退款回归：裁判模型供应商尚未发布。");
     expect(button(launchRoot, "开始运行").disabled).toBe(true);
-    act(() => button(launchRoot, "去评审设置").click());
+    act(() => button(launchRoot, "去裁判设置").click());
     expect(onOpenSuite).toHaveBeenCalledWith("suite_refund");
 
-    // 无写权限时隐藏「去评审设置」，但仍禁用发起并显示评测集名称
+    // 无写权限时隐藏「去裁判设置」，但仍禁用发起并显示评测集名称
     const readonlyApi = createRedesignApiFixture({
       getSuite: vi.fn(async () => ({
         ...evaluationRedesignFixtures.suiteVisible.data,
@@ -551,8 +563,8 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
       </MemoryRouter>,
     );
     await settle();
-    expect(readonlyRoot.textContent).toContain("退款回归：评审模型供应商尚未发布。");
-    expect(readonlyRoot.textContent).not.toContain("去评审设置");
+    expect(readonlyRoot.textContent).toContain("退款回归：裁判模型供应商尚未发布。");
+    expect(readonlyRoot.textContent).not.toContain("去裁判设置");
     expect(button(readonlyRoot, "开始运行").disabled).toBe(true);
   });
 
@@ -853,7 +865,7 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
     },
   );
 
-  it("编辑评测集元数据兼容 PostgreSQL jsonb 重排键序的评审模型，不误清已有评审配置", async () => {
+  it("评测集设置只提交改过的字段，版本冲突后不把别人关掉的工具返回又打开", async () => {
     const reorderedModel = {
       mode: "pinned" as const,
       modelId: "gpt-4.1",
@@ -861,16 +873,24 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
       providerDigest: "a".repeat(64),
       providerRevision: 1,
     };
-    const updateSuite = vi.fn(async (_id, body) => ({
-      ...evaluationRedesignFixtures.suiteVisible.data,
-      name: body.changes.name ?? evaluationRedesignFixtures.suiteVisible.data.name,
-      contentVersion: body.expectedContentVersion + 1,
-      reviewer: body.changes.reviewer ?? null,
-    }));
+    let includeToolResults = true;
+    const updateSuite = vi
+      .fn<EvaluationRedesignApiContract["updateSuite"]>()
+      .mockImplementationOnce(async () => ({ ...evaluationRedesignFixtures.suiteVisible.data }))
+      .mockRejectedValueOnce(
+        new EvaluationRedesignApiError(
+          evaluationRedesignFixtures.versionConflict.error.message,
+          409,
+          false,
+          evaluationRedesignFixtures.versionConflict.error.code,
+          evaluationRedesignFixtures.versionConflict.details,
+        ),
+      )
+      .mockImplementationOnce(async () => ({ ...evaluationRedesignFixtures.suiteVisible.data }));
     const api = createRedesignApiFixture({
       getSuite: vi.fn(async () => ({
         ...evaluationRedesignFixtures.suiteVisible.data,
-        reviewer: { model: reorderedModel, rubric: "必须说明退款金额" },
+        reviewer: { model: reorderedModel, includeToolResults },
       })),
       updateSuite,
     });
@@ -891,31 +911,38 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
     );
     await settle();
 
-    act(() => button(root, "编辑评测集").click());
+    const openSettings = async () => {
+      act(() => button(root, "评测集设置").click());
+      await settle();
+    };
+    await openSettings();
+    enter(field(document.body, "编辑评测集名称"), "退款回归-已更新");
+    act(() => button(document.body, "保存").click());
     await settle();
-    const nameInput = document.body.querySelector<HTMLInputElement>(
-      '[aria-label="编辑评测集名称"]',
-    );
-    if (!nameInput) throw new Error("缺少编辑评测集名称输入框");
-    enter(nameInput, "退款回归-已更新");
-    act(() => button(document.body, "保存更新").click());
-    await settle();
-
-    expect(updateSuite).toHaveBeenCalledWith("suite_refund", {
+    expect(updateSuite).toHaveBeenLastCalledWith("suite_refund", {
       expectedContentVersion: 7,
-      changes: {
-        name: "退款回归-已更新",
-        description: "合成评测数据",
-        reviewer: {
-          model: {
-            mode: "pinned",
-            providerKey: "openai",
-            providerRevision: 1,
-            modelId: "gpt-4.1",
-            providerDigest: "a".repeat(64),
-          },
-          rubric: "必须说明退款金额",
-        },
+      changes: { name: "退款回归-已更新" },
+    });
+
+    // 只改裁判说明；冲突后拉到别人刚关掉的工具返回，保存时不带回旧值。
+    await openSettings();
+    enter(field(document.body, "裁判说明（可空）"), "必须说明退款金额");
+    act(() => button(document.body, "保存").click());
+    await settle();
+    includeToolResults = false;
+    act(() =>
+      [...document.body.querySelectorAll("button")]
+        .find((item) => item.textContent?.startsWith("同步最新版本"))
+        ?.click(),
+    );
+    await settle();
+    act(() => button(document.body, "保存").click());
+    await settle();
+    expect(updateSuite.mock.lastCall?.[1].changes).toEqual({
+      reviewer: {
+        model: reorderedModel,
+        rubric: "必须说明退款金额",
+        includeToolResults: false,
       },
     });
   });
@@ -996,7 +1023,7 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
     expect(drawer.textContent).toContain("关键步骤 (1)");
     expect(drawer.textContent).toContain("含流式增量 (2)");
     // 跳转到运行详情；抽屉留在当前历史记录里，返回时还能看到这道题。
-    act(() => button(document.body, "看执行过程").click());
+    act(() => button(document.body, "查看运行记录").click());
     expect(onOpenRun).toHaveBeenCalledWith("tenant_acme", "run_eval_42");
     await settle();
 
@@ -1107,7 +1134,9 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
       const drawer = document.body.querySelector(".ant-drawer-body");
       if (!drawer) throw new Error("未打开结果详情抽屉");
       expect(drawer.textContent).toContain("文件「summary.txt」");
-      const assertionCards = [...drawer.querySelectorAll<HTMLElement>(".eval-assertion-card")];
+      const assertionCards = [
+        ...drawer.querySelectorAll<HTMLElement>(".eval-result-checks tbody tr"),
+      ];
       const artifactCard = assertionCards[2];
       if (state === "已知为空") {
         expect(drawer.textContent).toContain("本次运行未调用任何工具");
@@ -1200,7 +1229,6 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
     expect(deltaDetails?.textContent).toContain("思考片段 1");
 
     // 断言卡不再重复整段最终回复，回复统一展示在下方 Agent 最终回复区
-    expect(drawer.querySelector(".eval-drawer-body-stack")).not.toBeNull();
     expect(drawer.querySelector(".eval-diff-box.is-actual")).toBeNull();
     expect(drawer.textContent).toContain(longReply);
   });
@@ -1384,7 +1412,7 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
     act(() => trigger.click());
     await settle();
 
-    const meta = document.body.querySelector<HTMLElement>(".eval-drawer-meta");
+    const meta = document.body.querySelector<HTMLElement>(".eval-drawer-title");
     if (!meta) throw new Error("未找到抽屉顶部信息区");
     expect(meta.textContent).not.toContain(col.batchId);
     expect(meta.textContent).not.toContain("case_waiting");
@@ -1394,7 +1422,7 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
     expect(meta.textContent).not.toContain("关联运行：");
 
     const expectedCommand = `hoox eval run suite_refund --batch ${col.batchId} -- node ./evals/grader.mjs`;
-    const assertionCard = document.body.querySelector<HTMLElement>(".eval-assertion-card");
+    const assertionCard = document.body.querySelector<HTMLElement>(".eval-result-checks tbody tr");
     if (!assertionCard) throw new Error("未找到断言卡片");
     expect(assertionCard.textContent).toContain(expectedCommand);
 
@@ -1402,7 +1430,7 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
     await settle();
     expect(writeText).toHaveBeenCalledWith(expectedCommand);
 
-    act(() => button(document.body, "看执行过程").click());
+    act(() => button(document.body, "查看运行记录").click());
     expect(onOpenRun).toHaveBeenCalledWith("tenant_acme", "run_eval_waiting");
   });
 });

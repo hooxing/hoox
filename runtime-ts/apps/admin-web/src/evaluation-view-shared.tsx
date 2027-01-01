@@ -82,7 +82,8 @@ export function OutcomeTag({
 }) {
   const { t } = useAdminCopy();
   // 脚本评分由 CLI 补跑，没跑完前不算无法判定。
-  if (waitingForScript) return <span className="ev-tag">{t("evrWaitingScript")}</span>;
+  if (waitingForScript && outcome === "unknown")
+    return <span className="ev-tag">{t("evrWaitingScript")}</span>;
   const Icon = outcomeIcon[outcome] ?? MinusOutlined;
   return (
     <span className={`ev-tag is-${outcome}`}>
@@ -100,12 +101,13 @@ export function useBatchMatrix(
   api: EvaluationRedesignApiContract,
   session: string,
   suiteId: string,
-  batchIds: readonly string[],
+  /** 批次清单，或一个连跑分组的 sampleGroupId。 */
+  batches: readonly string[] | string,
   baselineBatchId?: string,
 ) {
   return useQuery({
-    queryKey: evaluationRedesignKey(session, "rows", suiteId, batchIds, baselineBatchId ?? ""),
-    enabled: batchIds.length > 0,
+    queryKey: evaluationRedesignKey(session, "rows", suiteId, batches, baselineBatchId ?? ""),
+    enabled: batches.length > 0,
     staleTime: 0,
     gcTime: 0,
     retry: false,
@@ -115,7 +117,9 @@ export function useBatchMatrix(
       let cursor: string | undefined;
       do {
         const page = await api.getMatrix(suiteId, {
-          batchIds: batchIds.join(","),
+          ...(typeof batches === "string"
+            ? { sampleGroupId: batches }
+            : { batchIds: batches.join(",") }),
           ...(baselineBatchId ? { baselineBatchId } : {}),
           ...(cursor ? { cursor } : {}),
           limit: 100,
@@ -196,6 +200,7 @@ export function CaseDrawer({
   onClose,
   onAccessRevoked,
   onOpenRun,
+  onEditChecks,
 }: {
   readonly api: EvaluationRedesignApiContract;
   readonly session: string;
@@ -213,6 +218,7 @@ export function CaseDrawer({
   readonly onClose: () => void;
   readonly onAccessRevoked: () => void;
   readonly onOpenRun?: ((tenantId: string, runId: string) => void) | undefined;
+  readonly onEditChecks?: ((caseId: string) => void) | undefined;
 }) {
   const index = caseIds.indexOf(caseId);
   const step = (delta: number) => {
@@ -241,6 +247,7 @@ export function CaseDrawer({
       onClose={onClose}
       onAccessRevoked={onAccessRevoked}
       {...(onOpenRun ? { onOpenRun } : {})}
+      {...(onEditChecks ? { onEditChecks: () => onEditChecks(caseId) } : {})}
     />
   );
 }

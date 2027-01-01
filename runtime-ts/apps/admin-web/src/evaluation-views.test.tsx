@@ -577,6 +577,9 @@ describe("变化判定规则（computeComparisonChange）", () => {
       delta: -1,
     });
     expect(computeComparisonChange(online, baseBatch())).toEqual({ kind: "same" });
+    // 两侧只计分题数相同时照常比较已判定的题。
+    const scored = { passedCases: 4, failedCases: 1, scoredCases: 1 };
+    expect(computeComparisonChange(baseBatch(scored), baseBatch(scored))).toEqual({ kind: "same" });
     expect(computeComparisonChange(online, undefined)).toEqual({ kind: "none" });
     expect(computeComparisonChange(online, baseBatch({ status: "running" }))).toEqual({
       kind: "running",
@@ -775,9 +778,8 @@ describe("变化列点击、重复跑展示与对比页文案", () => {
     expect(root.querySelectorAll(".ev-page > .ev-crumbs")).toHaveLength(1);
     expect(root.textContent).toContain("转为通过 1");
     expect(root.textContent).toContain("转为未通过 1");
-    expect(root.textContent).toContain("只看转为未通过 1");
-    expect(root.textContent).toContain("▲ 转为通过");
-    expect(root.textContent).toContain("▼ 转为未通过");
+    expect(root.textContent).toContain("通过有变");
+    expect(root.textContent).toContain("得分有变");
     expect(root.textContent).not.toContain("变好");
     expect(root.textContent).not.toContain("变差");
   });
@@ -828,6 +830,44 @@ describe("变化列点击、重复跑展示与对比页文案", () => {
       expect.objectContaining({ definitionId: "agent_refund", suiteId: "suite_refund" }),
     );
     expect(historyRows(root)).toHaveLength(5);
+  });
+
+  it("只计分和无法判定的题不进通过数分母", async () => {
+    const samples = [
+      { batchId: "batch_scored_1", passedCases: 7, totalCases: 10, status: "completed" as const },
+      { batchId: "batch_scored_2", passedCases: 6, totalCases: 10, status: "completed" as const },
+    ];
+    const draftRepeats = samples.map((sample, index) =>
+      run(sample.batchId, `2026-11-29T10:0${index}:00.000Z`, 2, {
+        totalCases: 10,
+        passedCases: sample.passedCases,
+        failedCases: 1,
+        unknownCases: 8 - sample.passedCases,
+        scoredCases: 1,
+        sampleGroupId: "grp_scored",
+        samples,
+      }),
+    );
+    const online = run("batch_scored_online", "2026-11-28T10:00:00.000Z", 1, {
+      totalCases: 10,
+      passedCases: 6,
+      failedCases: 2,
+      unknownCases: 1,
+      scoredCases: 1,
+    });
+    const all = [...draftRepeats, online];
+    const api = createRedesignApiFixture({
+      listAgentBatches: vi.fn(async () => ({ items: all })),
+    });
+
+    const root = await open(api, "/agent-definitions/agent_refund?tab=verify");
+    await click(historyToggle(root));
+    const text = historyRows(root)
+      .map((row) => row.textContent)
+      .join("\n");
+    expect(text).toContain("通过 6/8");
+    expect(text).toContain("通过 7/8");
+    expect(text).not.toContain("通过 6/10");
   });
 
   it("重复组里有一次已取消时，仍逐次列出，不只显示取到的那一次", async () => {
@@ -1167,7 +1207,7 @@ describe("返回原处与落点", () => {
       "/agent-definitions/agent_refund?tab=verify&suite=suite_refund&run=batch_current",
     );
     await click(firstCaseButton(root));
-    await click(button(document.body, "看执行过程"));
+    await click(button(document.body, "查看运行记录"));
     expect(root.querySelector(".ev-summary")).toBeNull();
 
     expect(backButton(root)?.getAttribute("aria-label")).toBe("返回这道题");
@@ -1267,31 +1307,48 @@ describe("从 Agent 发起评测时的默认评测集", () => {
 });
 
 describe("结果与对比", () => {
-  it("连跑卡片只把未通过的题画成红色", async () => {
-    const samples = [
-      { batchId: "batch_current", passedCases: 4, totalCases: 4, status: "completed" },
-      { batchId: "batch_next", passedCases: 0, totalCases: 4, status: "running" },
-    ];
-    const item = (batchId: string, extra: Record<string, unknown>) =>
-      run(batchId, "2026-11-29T10:00:00.000Z", 2, { samples, sampleGroupId: "g", ...extra });
+  it("连跑的几次和两个汇总按 sampleGroupId 取整组，不停在旧值", async () => {
+    const batch = evaluationRedesignFixtures.batch.data;
+    const sampleGroup = (passedEveryTimeCases: number) => ({
+      repeatCount: 2,
+      requiredCases: 4,
+      passedAtLeastOnceCases: 4,
+      passedEveryTimeCases,
+    });
+    const [column] = evaluationRedesignFixtures.matrix.data.columns;
+    const member = (batchId: string, passedCases: number) => ({
+      ...column,
+      batchId,
+      status: "completed" as const,
+      passedCases,
+      failedCases: 0,
+      sampleGroupId: "g",
+      sampleGroup: sampleGroup(3),
+    });
+    const getMatrix = vi.fn(async () => ({
+      ...evaluationRedesignFixtures.matrix.data,
+      // 接口按新到旧给出。
+      columns: [member("batch_next", 0), member("batch_current", 4)],
+    }));
     const api = historyApi({
       getBatch: vi.fn(async () => ({
-        ...evaluationRedesignFixtures.batch.data,
+        ...batch,
         sampleGroupId: "g",
+        sampleGroup: sampleGroup(0),
       })),
-      listAgentBatches: vi.fn(async () => ({
-        items: [
-          item("batch_current", { passedCases: 4, failedCases: 0 }),
-          item("batch_next", { passedCases: 0, failedCases: 0, status: "running" }),
-        ],
-      })),
+      getMatrix: getMatrix as never,
     });
     const root = await open(
       api,
       "/agent-definitions/agent_refund?tab=verify&suite=suite_refund&run=batch_current",
     );
-    const bars = [...root.querySelectorAll<HTMLElement>(".ev-samples .is-failed")];
-    expect(bars.map((bar) => bar.style.width)).toEqual(["0%", "0%"]);
+    expect(getMatrix).toHaveBeenCalledWith(
+      "suite_refund",
+      expect.objectContaining({ sampleGroupId: "g" }),
+    );
+    expect(root.querySelector(".ev-summary")?.textContent).toContain("每次都通过3/4 题");
+    const tabs = [...root.querySelectorAll<HTMLElement>(".ev-samples button")];
+    expect(tabs.map((tab) => tab.textContent)).toEqual(["第 1 次4/4", "第 2 次—"]);
   });
 
   const reversed = () =>

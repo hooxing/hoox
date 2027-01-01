@@ -113,7 +113,7 @@ export function AgentEvaluationTab({
   readonly viewingRevisionId: string | undefined;
   readonly view: EvaluationView;
   readonly onView: (view: EvaluationView, options?: { readonly replace?: boolean }) => void;
-  readonly onOpenSuite: (suiteId: string) => void;
+  readonly onOpenSuite: (suiteId: string, caseId?: string) => void;
   /** 发起后落到评测集记录，替换掉发起页。 */
   readonly onOpenSuiteRecords: (suiteId: string) => void;
   readonly onOpenAgent: (definitionId: string, view: EvaluationView) => void;
@@ -136,6 +136,8 @@ export function AgentEvaluationTab({
       options,
     );
   if (view.launch) {
+    // 从结果页「再测一次」进来时带着那次的版本。
+    const launchRevisionId = view.revisionId ?? viewingRevisionId;
     return (
       <EvaluationLaunchPage
         api={api}
@@ -144,7 +146,7 @@ export function AgentEvaluationTab({
         {...(view.suiteId ? { initialSuiteId: view.suiteId } : {})}
         initialTarget={{
           definitionId,
-          ...(viewingRevisionId ? { revisionId: viewingRevisionId } : {}),
+          ...(launchRevisionId ? { revisionId: launchRevisionId } : {}),
         }}
         onBack={() => onView(filters)}
         onLaunched={(suiteId, batchIds, definitionIds) => {
@@ -202,7 +204,8 @@ export function AgentEvaluationTab({
         onCase={(caseId) => onView({ suiteId, run, caseId }, { replace: true })}
         onOpenBatch={(next) => onView({ suiteId, run: next }, { replace: true })}
         onOpenSuite={onOpenSuite}
-        onOpenAgent={() => onView({})}
+        onRelaunch={(revisionId) => onView({ suiteId, revisionId, launch: true })}
+        onCompare={(base) => onView({ suiteId, compare: [base, run] })}
         onPublish={onPublish}
         onOpenRun={onOpenRun}
       />

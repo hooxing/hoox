@@ -450,14 +450,17 @@ async function setupRoutes(page: Page, locale: "zh-CN" | "en", theme: "light" | 
     if (pathname === `/v1/admin/control/evaluation-suites/${suite.suiteId}/matrix`) {
       return data({
         baselineBatchId: "batch_mt_1",
-        columns: batches.map((b, i) => ({
-          ...b,
-          comparedCases: i === 0 ? null : 2,
-          passRateDelta: i === 2 ? -0.5 : i === 1 ? 0 : null,
-          passedToUnknownCases: 0,
-          suiteVersionDiffers: false,
-          reviewerConfigDiffers: false,
-        })),
+        // 按 sampleGroupId 读整组时接口按新到旧给出。
+        columns: batches
+          .map((b, i) => ({
+            ...b,
+            comparedCases: i === 0 ? null : 2,
+            passRateDelta: i === 2 ? -0.5 : i === 1 ? 0 : null,
+            passedToUnknownCases: 0,
+            suiteVersionDiffers: false,
+            reviewerConfigDiffers: false,
+          }))
+          .reverse(),
         rows: [
           {
             caseId: "case_mt_1",
@@ -599,18 +602,8 @@ test.describe("多轮对话评测界面与防溢出验证", () => {
       await setupRoutes(page, "zh-CN", "light");
       await page.goto(`/admin/evaluations/${suite.suiteId}/cases`);
 
-      // ① 用例编辑：含超长工具名，1280/1470 下无需横向滚动即可看到操作按钮。
+      // ① 题目列表和编辑抽屉：含超长工具名，1280/1470 下不横向滚动，保存按钮不滚动就能点到。
       await expect(page.getByText("超出月供后改金额")).toBeVisible();
-      await expect(page.getByText("用户想办成什么")).toBeVisible();
-      await expect(page.getByText("最多几轮")).toBeVisible();
-
-      const firstRow = page.locator("tbody tr").first();
-      const editBtn = firstRow.getByRole("button", { name: "编辑断言" });
-      await expect(editBtn).toBeVisible();
-      const box = await editBtn.boundingBox();
-      expect(box).not.toBeNull();
-      expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(width);
-
       const tableOverflow = await page.evaluate(() => {
         const wrap = document.querySelector(".eval-redesign-table-wrap");
         return wrap ? wrap.scrollWidth - wrap.clientWidth : 0;
@@ -618,42 +611,34 @@ test.describe("多轮对话评测界面与防溢出验证", () => {
       expect(tableOverflow).toBeLessThanOrEqual(2);
       await assertNoHorizontalOverflow(page, width);
 
+      await page.locator("tbody tr").first().click();
+      const editor = page.locator(".eval-case-drawer");
+      await waitForDrawerSettled(page);
+      await editor.getByRole("button", { name: /多轮对话/u }).click();
+      await expect(editor.getByText("最多几轮")).toBeVisible();
+      await expect(editor.getByText("检查看整段对话")).toBeVisible();
+      await expect(editor.getByRole("button", { name: /保\s?存/u })).toBeInViewport();
       // 第一句话和目标的输入框要够宽，长目标不挤成窄条。
-      for (const name of ["用户输入", "用户想办成什么"]) {
-        const field = await firstRow.getByRole("textbox", { name }).boundingBox();
-        expect(field?.width ?? 0).toBeGreaterThanOrEqual(width === 1470 ? 340 : 280);
+      for (const name of ["第一句话", "用户想办成什么"]) {
+        const field = await editor.getByRole("textbox", { name }).boundingBox();
+        expect(field?.width ?? 0).toBeGreaterThanOrEqual(600);
       }
-      await maybeShot(page, `1-edit-${width}-zh-light.png`, false);
-
-      await editBtn.click();
-      await expect(page.getByText("检查看整段对话")).toBeVisible();
-      // 「回复包含文本」的类型选择、输入框、移除断言按钮应在同一行。
-      const containsRow = page
-        .locator(".eval-assertion-editor-row")
+      // 检查方式、内容和删除按钮在同一行。
+      const containsRow = editor
+        .locator(".eval-check-row")
         .filter({ has: page.locator('input[value="申请编号"]') });
       const containsInputBox = await containsRow.locator('input[value="申请编号"]').boundingBox();
       const containsRemoveBox = await containsRow
-        .getByRole("button", { name: "移除断言" })
+        .getByRole("button", { name: /删除检查项/u })
         .boundingBox();
-      expect(containsInputBox).not.toBeNull();
-      expect(containsRemoveBox).not.toBeNull();
       expect(Math.abs((containsInputBox?.y ?? 0) - (containsRemoveBox?.y ?? 0))).toBeLessThan(12);
-      await assertNoHorizontalOverflow(page, width);
-
-      // 有未保存修改时保存栏固定在底部；滚到底后它排在最后一项之后，不盖住内容。
-      await page.getByRole("textbox", { name: "用户想办成什么" }).first().fill("改过的目标");
-      const saveBar = page.locator(".admin-sticky-actions");
-      await expect(saveBar).toBeVisible();
-      await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
-      const lastRowBox = await page.locator(".eval-cases-table tbody tr").last().boundingBox();
-      const saveBarBox = await saveBar.boundingBox();
-      expect((lastRowBox?.y ?? 0) + (lastRowBox?.height ?? 0)).toBeLessThanOrEqual(
-        (saveBarBox?.y ?? 0) + 1,
-      );
-      expect((saveBarBox?.y ?? 0) + (saveBarBox?.height ?? 0)).toBeLessThanOrEqual(900);
-      await assertNoHorizontalOverflow(page, width);
-      await maybeShot(page, `1-edit-save-bar-${width}-zh-light.png`, false);
-      await page.getByRole("button", { name: "放弃修改" }).click();
+      expect(
+        await editor
+          .locator(".ant-drawer-body")
+          .evaluate((element) => element.scrollWidth - element.clientWidth),
+      ).toBeLessThanOrEqual(1);
+      await maybeShot(page, `1-edit-${width}-zh-light.png`, false);
+      await editor.locator(".ant-drawer-close").click();
 
       // ③ 一次评测：连跑几次、轮数与停止原因。
       await page.goto(runPath);
@@ -666,7 +651,8 @@ test.describe("多轮对话评测界面与防溢出验证", () => {
       // ② 单题结果（通过 & 失败）：完整对话、模型扮演、每轮超长工具名、停止原因；无轨迹时不显示空轨迹段。
       await results.getByRole("button", { name: "超出月供后改金额" }).click();
       await expect(page.getByText("停止原因：扮演用户的模型认为办完了")).toBeVisible();
-      await expect(page.getByText("第 1 次，共 3 次")).toBeVisible();
+      await expect(page.locator(".eval-drawer-steps")).toContainText("第 1 次");
+      await page.locator(".ant-drawer-body summary", { hasText: "输入与回复" }).click();
       await expect(page.getByText("模型扮演").first()).toBeVisible();
       await expect(page.getByText(LONG_TOOL_NAME).first()).toBeVisible();
       await expect(page.getByText("当前执行记录无可展示的轨迹事件")).toHaveCount(0);
@@ -680,7 +666,7 @@ test.describe("多轮对话评测界面与防溢出验证", () => {
         await maybeShot(page, "2-result-pass-chat-1470-zh-light.png", false);
       }
 
-      await page.locator(".ant-drawer-footer").getByRole("button", { name: "关闭" }).click();
+      await page.locator(".ant-drawer-open .ant-drawer-close").click();
       await page.locator(".ev-samples button").nth(2).click();
       await expect(results.getByText("4 轮 · 办不下去")).toBeVisible();
       await results.getByRole("button", { name: "超出月供后改金额" }).click();
@@ -688,7 +674,7 @@ test.describe("多轮对话评测界面与防溢出验证", () => {
       await expect(page.getByText("对方坚持要收入流水才肯继续")).toBeVisible();
       await waitForDrawerSettled(page);
       if (width === 1470) await maybeShot(page, "2-result-blocked-1470-zh-light.png", false);
-      await page.locator(".ant-drawer-footer").getByRole("button", { name: "关闭" }).click();
+      await page.locator(".ant-drawer-open .ant-drawer-close").click();
 
       // 发起预检：Agent 回复上限与扮演用户次数上限。
       await page.goto(`/admin/evaluations/${suite.suiteId}/launch`);
@@ -708,17 +694,14 @@ test.describe("多轮对话评测界面与防溢出验证", () => {
     await page.goto(`/admin/evaluations/${suite.suiteId}/cases`);
 
     await expect(page.getByText("Multi-turn conversation").first()).toBeVisible();
-    await expect(page.getByText("What the user wants to accomplish")).toBeVisible();
-    const editBtn = page
-      .locator("tbody tr")
-      .first()
-      .getByRole("button", { name: "Edit assertions" });
-    await expect(editBtn).toBeVisible();
-    const box = await editBtn.boundingBox();
-    expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(1280);
-    await editBtn.click();
+    await page.locator("tbody tr").first().click();
+    const editor = page.locator(".eval-case-drawer");
+    await waitForDrawerSettled(page);
+    await editor.getByRole("button", { name: /Multi-turn/u }).click();
+    await expect(editor.getByText("What the user wants to accomplish")).toBeVisible();
+    await expect(editor.getByRole("button", { name: "Save" })).toBeInViewport();
     await assertNoHorizontalOverflow(page, 1280);
-    await maybeShot(page, "1-edit-1280-en-dark.png");
+    await maybeShot(page, "1-edit-1280-en-dark.png", false);
 
     await page.goto(runPath);
     const results = page.locator(".ev-table");
@@ -731,7 +714,8 @@ test.describe("多轮对话评测界面与防溢出验证", () => {
     await expect(
       page.getByText("Stop reason: Simulated user marked the goal completed"),
     ).toBeVisible();
-    await expect(page.getByText("Run 1 of 3")).toBeVisible();
+    await expect(page.locator(".eval-drawer-steps")).toContainText("1");
+    await page.locator(".ant-drawer-body summary", { hasText: "Input and reply" }).click();
     await expect(page.getByText("Simulated").first()).toBeVisible();
     await waitForDrawerSettled(page);
     await assertNoHorizontalOverflow(page, 1280);

@@ -816,7 +816,10 @@ test("main pages fit 1280px and 1470px with long tool names", async ({ page }) =
     for (const [path, row] of pages) {
       await page.goto(`/admin/${path}`);
       await expect(page.locator(row).first()).toBeVisible();
-      if (path.endsWith("/cases")) await page.getByRole("button", { name: "编辑断言" }).click();
+      if (path.endsWith("/cases")) {
+        await page.locator(row).first().getByRole("button", { name: "编辑" }).click();
+        await expect(page.locator(".eval-case-drawer .eval-check-row").nth(2)).toBeVisible();
+      }
       // 页面本身和表格等内部滚动区都不应需要横向滚动。
       const overflowing = await page.evaluate(() =>
         [document.documentElement, ...document.querySelectorAll<HTMLElement>("body *")]
@@ -831,16 +834,15 @@ test("main pages fit 1280px and 1470px with long tool names", async ({ page }) =
       expect(overflowing, `${path} at ${width}px`).toEqual([]);
     }
   }
-  // 有未保存改动时，矮窗口里不滚动也能点到保存。
+  // 矮窗口里不滚动也能点到保存；保存失败的提示要能看见。
   await page.setViewportSize({ width: 1280, height: 500 });
   await page.goto("/admin/evaluations/suite_locale/cases");
-  await page.locator(".eval-redesign-table tbody textarea").first().fill(caseName);
-  await expect(page.getByRole("button", { name: "保存变更" })).toBeInViewport({ ratio: 1 });
-  // 保存失败的提示在列表上方，要自动滚到能看见的位置。
-  await page.locator(".eval-redesign-table tbody textarea").first().fill("");
-  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
-  await page.getByRole("button", { name: "保存变更" }).click();
-  await expect(page.locator(".ant-alert-error")).toBeInViewport();
+  await page.getByRole("button", { name: "编辑", exact: true }).click();
+  const drawer = page.locator(".eval-case-drawer");
+  await expect(drawer.getByRole("button", { name: /保\s?存/u })).toBeInViewport({ ratio: 1 });
+  await drawer.getByRole("textbox", { name: "题目名称" }).fill("");
+  await drawer.getByRole("button", { name: /保\s?存/u }).click();
+  await expect(drawer.getByRole("alert")).toBeInViewport();
 });
 
 for (const locale of ["zh-CN", "en"] as const) {
@@ -971,7 +973,7 @@ for (const locale of ["zh-CN", "en"] as const) {
       {
         key: "failed",
         name: zh ? "期数写错" : "Wrong term",
-        label: zh ? "失败" : "Failed",
+        label: zh ? "未通过" : "Failed",
         score: 0,
         reason: zh
           ? "贷款记录是 12 期，题目要求 24 期。"
@@ -1069,14 +1071,14 @@ for (const locale of ["zh-CN", "en"] as const) {
         .getByRole("button", { name })
         .click();
       const dialog = page.getByRole("dialog");
-      const meta = dialog.locator(".eval-drawer-meta");
-      await expect(meta).not.toContainText(batch.batchId);
-      await expect(meta).not.toContainText(`case_${key}`);
-      await expect(meta).not.toContainText(`run_${key}`);
-      const assertion = dialog.locator(".eval-assertion-card");
+      const header = dialog.locator(".ant-drawer-header");
+      await expect(header).toContainText(name);
+      await expect(header).not.toContainText(/batch_script_grader|case_|run_/u);
+      const verdicts = dialog.locator(".eval-verdicts");
+      await expect(verdicts).toContainText(label);
+      if (score !== undefined) await expect(verdicts).toContainText(score.toFixed(2));
+      const assertion = dialog.locator(".eval-result-checks tbody tr");
       await expect(assertion).toContainText(zh ? "脚本评分" : "Script grader");
-      await expect(assertion).toContainText(label);
-      if (score !== undefined) await expect(assertion).toContainText(score.toFixed(2));
       await expect(assertion).toContainText(reason ?? (zh ? "等待脚本评分" : "Waiting for script"));
       if (!reason) {
         await expect(assertion).toContainText(
@@ -1113,17 +1115,16 @@ for (const locale of ["zh-CN", "en"] as const) {
     };
     await page.goto("/admin/evaluations/suite_locale/cases");
     const firstRow = page.getByRole("row", { name: new RegExp(cases[0].name, "u") });
-    await expect(firstRow).toContainText(zh ? "脚本评分" : "Script grader");
-    await firstRow.getByRole("button", { name: zh ? "编辑断言" : "Edit assertions" }).click();
-    const editorRow = page.locator(".eval-assertion-editor-row").first();
+    await firstRow.getByRole("button", { name: zh ? "编辑" : "Edit", exact: true }).click();
+    const editorRow = page.locator(".eval-case-drawer .eval-check-row").nth(1);
     await expect(editorRow).toContainText(zh ? "脚本评分" : "Script grader");
     await expect(editorRow).toContainText(
       zh
         ? "评测后用 hoox eval run 回传脚本结果。"
         : "Run hoox eval run after evaluation to submit script results.",
     );
-    await expect(editorRow.getByRole("textbox")).toHaveCount(0);
-    await expect(editorRow.getByRole("spinbutton")).toHaveCount(0);
+    await expect(editorRow.locator(".eval-check-content").getByRole("textbox")).toHaveCount(0);
+    await expect(editorRow.locator(".eval-check-content").getByRole("spinbutton")).toHaveCount(0);
     await capture(page, info, "script-grader-cases", false, locale);
   });
 
@@ -1195,10 +1196,13 @@ for (const locale of ["zh-CN", "en"] as const) {
 
       const label = zh ? "指定工具返回" : "Configured tool responses";
       await page.goto("/admin/evaluations/suite_locale/cases");
-      const responses = page.getByRole("region", { name: label });
-      await expect(responses).toContainText(`${toolName} · 500`);
-      await expect(responses).toContainText(body);
-      await expect(responses.getByRole("textbox")).toHaveCount(0);
+      await page.getByRole("button", { name: zh ? "编辑" : "Edit", exact: true }).click();
+      const drawer = page.locator(".eval-case-drawer");
+      await drawer.getByRole("button", { name: new RegExp(`${label} 1`, "u") }).click();
+      const responses = drawer.getByRole("region", { name: label });
+      await expect(responses.getByRole("textbox").first()).toHaveValue(toolName);
+      await expect(responses.getByRole("spinbutton")).toHaveValue("500");
+      await expect(responses.getByRole("textbox").nth(1)).toHaveValue(body);
       await capture(page, info, `configured-tool-cases-${theme}`, false, locale);
 
       await page.goto(
@@ -1209,8 +1213,13 @@ for (const locale of ["zh-CN", "en"] as const) {
         .getByRole("button", { name })
         .click();
       const dialog = page.getByRole("dialog");
+      await dialog.getByText(zh ? "输入与回复" : "Input and reply").click();
       await expect(dialog.getByRole("region", { name: label })).toContainText(body);
-      await dialog.locator(".ev-trace > summary").click();
+      await dialog
+        .getByRole("region", { name: zh ? "执行轨迹" : "Execution trace" })
+        .locator("summary")
+        .first()
+        .click();
       const marker = dialog
         .locator(".eval-traj-ledger")
         .getByRole("button", { name: /tool\.completed/u });
@@ -1253,8 +1262,22 @@ for (const locale of ["zh-CN", "en"] as const) {
         ["passed", "unknown", "running"],
       ] as const;
       const batches = [
-        { passedCases: 4, failedCases: 1, unknownCases: 0, cancelledCases: 0, passRate: 0.8 },
-        { passedCases: 2, failedCases: 2, unknownCases: 1, cancelledCases: 0, passRate: 0.5 },
+        {
+          passedCases: 4,
+          failedCases: 1,
+          unknownCases: 0,
+          cancelledCases: 0,
+          passRate: 0.8,
+          averageScore: 0.86,
+        },
+        {
+          passedCases: 2,
+          failedCases: 2,
+          unknownCases: 1,
+          cancelledCases: 0,
+          passRate: 0.5,
+          averageScore: 0.69,
+        },
         { passedCases: 2, failedCases: 0, unknownCases: 1, cancelledCases: 1, passRate: 1 },
       ].map((counts, index) => ({
         ...evaluationRedesignFixtures.batch.data,
@@ -1366,7 +1389,9 @@ for (const locale of ["zh-CN", "en"] as const) {
       );
       await expect(page.locator(".ev-samples button")).toHaveCount(3);
       const row = page.getByRole("row").filter({ hasText: caseNames[0] });
-      await expect(row).toContainText("1/3");
+      await expect(
+        row.getByRole("img", { name: zh ? "3 次里通过 1 次" : "Passed 1 of 3 runs" }),
+      ).toBeVisible();
       await capture(page, info, `evaluation-repeated-run-${theme}`, true, locale);
 
       await page.goto(
@@ -1376,7 +1401,7 @@ for (const locale of ["zh-CN", "en"] as const) {
       const lost = page
         .getByRole("row")
         .filter({ hasText: caseNames[4] })
-        .getByRole("cell")
+        .getByRole("rowheader")
         .filter({ hasText: zh ? "通过 → 无法判定" : "Passed → inconclusive" });
       await expect(lost).toBeVisible();
       await expect(lost).not.toContainText(zh ? "转为未通过" : "Now failing");
@@ -1437,9 +1462,7 @@ for (const locale of ["zh-CN", "en"] as const) {
         })),
       };
       await page.goto("/admin/evaluations/suite_locale/cases");
-      const fields = page.locator(
-        ".eval-redesign-table tbody tr td:first-child textarea, .eval-redesign-table tbody tr td:first-child input",
-      );
+      const fields = page.locator(".eval-cases-table .eval-redesign-link-btn");
       await expect(fields).toHaveCount(2);
       for (const width of [1440, 390]) {
         await page.setViewportSize({ width, height: 900 });
@@ -1486,8 +1509,8 @@ for (const locale of ["zh-CN", "en"] as const) {
     );
     const expected =
       locale === "en"
-        ? "Configure a reviewer model and rubric for model score assertions."
-        : "请为模型评分断言配置评审模型与评分标准。";
+        ? "This suite has judge checks or multi-turn cases. Choose a judge model in suite settings first."
+        : "评测集里有裁判检查项或多轮题，请先在评测集设置里选裁判模型。";
     await expect(page.getByRole("alert").filter({ hasText: expected })).toBeVisible();
     await expect(page.locator(".platform-content")).not.toContainText(
       /agent_locale|suite_locale|revision_locale/,
@@ -2177,9 +2200,7 @@ test.describe("Admin language", () => {
           if (route === "evaluations/suite_locale")
             await expect(page.getByRole("heading", { name: suiteName })).toBeVisible();
           if (route === "evaluations/suite_locale/cases")
-            await expect(
-              page.getByRole("textbox", { name: `Test case name ${caseName}` }),
-            ).toHaveValue(caseName);
+            await expect(page.getByRole("button", { name: caseName, exact: true })).toBeVisible();
           if (route.includes("trace=run_locale")) {
             await expect(page.getByText("模型服务不可用，内部诊断。", { exact: true })).toHaveCount(
               0,

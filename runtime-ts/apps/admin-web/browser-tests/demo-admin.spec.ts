@@ -439,7 +439,7 @@ test("版本原因与重复采样使用示例数据", async ({ page }) => {
   await content.locator(".ev-history-row").filter({ hasText: "1/3" }).click();
   await expect(content.locator(".ev-samples button")).toHaveCount(3);
   await content.getByRole("button", { name: /第 3 次/u }).click();
-  await expect(content.locator(".ev-big")).toContainText("3");
+  await expect(content.locator('.ev-samples button[aria-current="true"]')).toContainText("第 3 次");
   await expectIsolated(page);
   expect(observed).toEqual({ requests: [], errors: [] });
 });

@@ -384,6 +384,19 @@ function renderWithQuery(node: React.ReactNode, locale: "zh-CN" | "en" = "zh-CN"
   );
 }
 
+function drawer(): HTMLElement {
+  const found = document.body.querySelector<HTMLElement>(".eval-case-drawer");
+  if (!found) throw new Error("题目抽屉没有打开");
+  return found;
+}
+
+function openDialogue(root: HTMLElement) {
+  const toggle = Array.from(root.querySelectorAll<HTMLButtonElement>("button[aria-expanded]")).find(
+    (item) => /多轮对话|Multi-turn/u.test(item.textContent ?? ""),
+  );
+  act(() => toggle?.click());
+}
+
 describe("多轮对话评测后台界面", () => {
   it("① 用例编辑：单轮题不显示多轮字段；勾选后出现目标与最多几轮，取消勾选保存时传 goal: null", async () => {
     const updateCases = vi.fn<EvaluationRedesignApiContract["updateCases"]>(async () => ({
@@ -410,75 +423,56 @@ describe("多轮对话评测后台界面", () => {
       expect(root.textContent).toContain("直接办理 · 24 期");
     });
 
-    const rows = Array.from(root.querySelectorAll("tbody tr"));
-    const multiRow = rows.find((row) => row.textContent?.includes("超出月供后改金额"));
-    const singleRow = rows.find((row) => row.textContent?.includes("直接办理 · 24 期"));
-    expect(multiRow).toBeDefined();
-    expect(singleRow).toBeDefined();
+    const row = (name: string) => {
+      const found = Array.from(root.querySelectorAll<HTMLTableRowElement>("tbody tr")).find(
+        (item) => item.textContent?.includes(name),
+      );
+      if (!found) throw new Error(`题目列表里没有：${name}`);
+      return found;
+    };
+    // 列表只标出哪些是多轮题，字段在抽屉里。
+    expect(row("超出月供后改金额").textContent).toContain("多轮对话");
+    expect(row("直接办理 · 24 期").textContent).not.toContain("多轮对话");
 
-    // 多轮行显示第一句话、目标与最多几轮；单轮行不显示这些字段。
-    expect(multiRow?.textContent).toContain("第一句话");
-    expect(multiRow?.textContent).toContain("用户想办成什么");
-    expect(multiRow?.textContent).toContain("最多几轮");
-    expect(singleRow?.textContent).not.toContain("第一句话");
-    expect(singleRow?.textContent).not.toContain("用户想办成什么");
-    expect(singleRow?.textContent).not.toContain("最多几轮");
-
-    // 展开多轮行断言时出现整段检查范围提示。
-    const editMultiBtn = multiRow?.querySelector("button") as HTMLButtonElement;
-    act(() => editMultiBtn.click());
-    expect(root.textContent).toContain("检查看整段对话");
-
-    // 勾选单轮行的「多轮对话」但不填目标 -> 保存被拦截并提示。
-    const singleCheckbox = singleRow?.querySelector<HTMLInputElement>('input[type="checkbox"]');
-    expect(singleCheckbox?.checked).toBe(false);
-    act(() => {
-      singleCheckbox?.click();
-    });
-    await waitForAssertion(() => {
-      expect(singleRow?.textContent).toContain("用户想办成什么");
-    });
-    act(() => button(root, "保存变更").click());
-    await waitForAssertion(() => {
-      expect(root.textContent).toContain("多轮对话题目必须填写「用户想办成什么」");
-    });
-    expect(updateCases).not.toHaveBeenCalled();
-
-    // 填上目标并关闭第一行的多轮开关 -> 保存时分别提交 goal/maxTurns 与 goal: null。
-    const singleGoal = singleRow?.querySelector<HTMLTextAreaElement>(
-      'textarea[aria-label="用户想办成什么"]',
-    );
-    expect(singleGoal).not.toBeNull();
-    if (singleGoal) enter(singleGoal, "确认 24 期月供后办理。");
-
-    const multiCheckbox = multiRow?.querySelector<HTMLInputElement>('input[type="checkbox"]');
+    act(() => row("超出月供后改金额").click());
+    expect(drawer().textContent).toContain("多轮对话 · 最多");
+    expect(drawer().textContent).toContain("检查看整段对话");
+    openDialogue(drawer());
+    const multiCheckbox = drawer().querySelector<HTMLInputElement>('input[type="checkbox"]');
     expect(multiCheckbox?.checked).toBe(true);
-    act(() => {
-      multiCheckbox?.click();
-    });
-    await waitForAssertion(() => {
-      expect(multiRow?.textContent).not.toContain("用户想办成什么");
-    });
-
-    act(() => button(root, "保存变更").click());
+    act(() => multiCheckbox?.click());
+    expect(drawer().textContent).not.toContain("用户想办成什么");
+    act(() => button(drawer(), "保存").click());
     await waitForAssertion(() => {
       expect(updateCases).toHaveBeenCalledTimes(1);
+      expect(document.body.querySelector(".eval-case-drawer")).toBeNull();
     });
 
-    const payload = updateCases.mock.calls[0]?.[1];
-    expect(payload).toBeDefined();
-    const multiOp = payload?.operations.find(
-      (op): op is Extract<typeof op, { readonly op: "update" }> =>
-        op.op === "update" && op.caseId === "case_multi",
-    );
-    const singleOp = payload?.operations.find(
-      (op): op is Extract<typeof op, { readonly op: "update" }> =>
-        op.op === "update" && op.caseId === "case_single",
-    );
-    expect(multiOp?.changes.goal).toBeNull();
-    expect(multiOp?.changes).not.toHaveProperty("maxTurns");
-    expect(singleOp?.changes.goal).toBe("确认 24 期月供后办理。");
-    expect(singleOp?.changes.maxTurns).toBe(10);
+    // 勾选单轮题的多轮开关但不填目标，保存被拦下。
+    act(() => row("直接办理 · 24 期").click());
+    expect(drawer().textContent).not.toContain("用户想办成什么");
+    openDialogue(drawer());
+    const singleCheckbox = drawer().querySelector<HTMLInputElement>('input[type="checkbox"]');
+    expect(singleCheckbox?.checked).toBe(false);
+    act(() => singleCheckbox?.click());
+    act(() => button(drawer(), "保存").click());
+    expect(drawer().textContent).toContain("多轮对话题目必须填写「用户想办成什么」");
+    expect(updateCases).toHaveBeenCalledTimes(1);
+
+    enter(field(drawer(), "用户想办成什么"), "确认 24 期月供后办理。");
+    act(() => button(drawer(), "保存").click());
+    await waitForAssertion(() => {
+      expect(updateCases).toHaveBeenCalledTimes(2);
+    });
+
+    const [multiOp, singleOp] = updateCases.mock.calls.map((call) => call[1].operations[0]);
+    expect(multiOp).toMatchObject({ op: "update", caseId: "case_multi", changes: { goal: null } });
+    expect(multiOp).not.toHaveProperty("changes.maxTurns");
+    expect(singleOp).toMatchObject({
+      op: "update",
+      caseId: "case_single",
+      changes: { goal: "确认 24 期月供后办理。", maxTurns: 10 },
+    });
   });
 
   it("② 单题结果：展示完整对话、模型扮演标记、每轮工具、停止原因和脱敏保护", async () => {
@@ -509,7 +503,7 @@ describe("多轮对话评测后台界面", () => {
     await waitForAssertion(() => {
       expect(document.body.textContent).toContain("超出月供后改金额");
       expect(document.body.textContent).toContain("3 轮");
-      expect(document.body.textContent).toContain("第 1 次，共 3 次");
+      expect(document.body.textContent).toContain("第 1 次");
       expect(document.body.textContent).toContain("停止原因：扮演用户的模型认为办完了");
       expect(document.body.textContent).toContain("已经拿到申请编号，金额和月供都符合预期。");
       expect(document.body.textContent).toContain("用户想办成什么（Agent 看不到）");
@@ -533,7 +527,7 @@ describe("多轮对话评测后台界面", () => {
     });
 
     const debugBtn = Array.from(document.body.querySelectorAll("button")).find((btn) =>
-      btn.textContent?.includes("看执行过程"),
+      btn.textContent?.includes("查看运行记录"),
     );
     expect(debugBtn).toBeDefined();
     act(() => debugBtn?.click());
@@ -612,7 +606,7 @@ describe("多轮对话评测后台界面", () => {
       expect(root.textContent).toContain("第 3 次");
       expect(root.textContent).toContain("5 轮 · 办完了");
       // 三次里有一次未通过。
-      expect(root.textContent).toContain("2/3");
+      expect(root.querySelector('[aria-label="3 次里通过 2 次"]')).not.toBeNull();
     });
   });
 
@@ -680,9 +674,11 @@ describe("多轮对话评测后台界面", () => {
     );
     await waitForAssertion(() => {
       expect(casesRoot.textContent).toContain("Multi-turn conversation");
-      expect(casesRoot.textContent).toContain("What the user wants to accomplish");
-      expect(casesRoot.textContent).toContain("Max turns");
     });
+    act(() => casesRoot.querySelector<HTMLTableRowElement>("tbody tr.eval-case-row")?.click());
+    openDialogue(drawer());
+    expect(drawer().textContent).toContain("What the user wants to accomplish");
+    expect(drawer().textContent).toContain("Max turns");
 
     const launchRoot = renderWithQuery(
       <EvaluationLaunchPage
@@ -701,7 +697,6 @@ describe("多轮对话评测后台界面", () => {
     });
 
     // 确认输入框可编辑
-    const goalBox = field(casesRoot, "What the user wants to accomplish");
-    expect(goalBox).toBeDefined();
+    expect(field(drawer(), "What the user wants to accomplish")).toBeDefined();
   });
 });

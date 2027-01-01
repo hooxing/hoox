@@ -1,7 +1,3 @@
-import { runOriginLabel, runStatusLabel } from "./run-explorer.js";
-import { Identifier } from "./identifier.js";
-import { adminNotice, errorNotice, useAdminNotice } from "./i18n/notice.js";
-import { legacy, zh, useAdminCopy } from "./i18n/copy.js";
 import type {
   EvaluationRedesignAssertion,
   EvaluationRedesignRequest,
@@ -24,6 +20,10 @@ import {
 import { useCallback, useEffect, useState } from "react";
 import type { EvaluationRedesignApiContract } from "./evaluation-redesign-api.js";
 import { isAuthDenied, isContentVersionConflict } from "./evaluation-redesign-session.js";
+import { legacy, useAdminCopy, zh } from "./i18n/copy.js";
+import { adminNotice, errorNotice, useAdminNotice } from "./i18n/notice.js";
+import { Identifier } from "./identifier.js";
+import { runOriginLabel, runStatusLabel } from "./run-explorer.js";
 
 type SourceRunItem = EvaluationRedesignResponse<"searchImportSources">["data"]["items"][number];
 type SourceTurnItem = EvaluationRedesignResponse<"listImportTurns">["data"]["items"][number];
@@ -191,11 +191,7 @@ export function EvaluationRedesignThreadImportModal({
       });
       setPreview(data);
       setIncludeAssistantReply(withReply);
-      const firstSuggestion = data.suggestedAssertions.find(
-        (item): item is Extract<EvaluationRedesignAssertion, { kind: "text_contains" }> =>
-          item.kind === "text_contains",
-      );
-      setReferenceContains(withReply ? (firstSuggestion?.value ?? "") : "");
+      if (!withReply) setReferenceContains("");
       // 默认名称固定为静态占位，绝不从用户输入、Thread 标题或 Run ID 派生。
       setCaseName((current) =>
         current.trim().length > 0 && step === 2 ? current : DEFAULT_IMPORTED_CASE_NAME,

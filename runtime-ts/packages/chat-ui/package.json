@@ -1,6 +1,6 @@
 {
   "name": "@hoox/chat-ui",
-  "version": "0.1.12",
+  "version": "0.1.13",
   "private": true,
   "description": "Embeddable chat widget for Hoox Agents · Hoox Agent 嵌入式聊天组件",
   "license": "Apache-2.0",

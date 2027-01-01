@@ -227,7 +227,7 @@
         "Admin POST /v1/admin/control/agent-definitions/:definitionId/restore",
         "Admin GET /v1/admin/control/agent-definitions/:definitionId/revisions/:revisionId"
       ],
-      "评测集、用例和批次仅对所属工作流凭据可见": [
+      "CLI 创建的评测集、用例和批次按凭据工作区隔离": [
         "Admin GET /v1/admin/control/evaluation-suites",
         "Admin POST /v1/admin/control/evaluation-suites",
         "Admin GET /v1/admin/control/evaluation-suites/:suiteId",

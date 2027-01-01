@@ -231,7 +231,7 @@ hoox user-screening results <tenantId> <batchId> --json
 
 `hoox eval reviewer-models --json` 列出可用的裁判模型。把 `data.models` 中选中的完整对象复制到 `reviewer.model`。可用 `reviewer.rubric` 写裁判说明，两种裁判检查都能看到。用 `hoox eval suite <suiteId> --json` 读取当前设置和 `contentVersion`，再用 `hoox eval update <suiteId> --input update.json` 修改：传 `expectedContentVersion` 和完整的 `changes.reviewer`，或用 `null` 清除。修改只影响之后发起的评测。
 
-每条裁判检查单独请求。`model_check` 用一句话描述要判断的事实，裁判返回满足、不满足或信息不足和理由。`model_score` 写本条的分级标准和最低分，期望 0–1 的实际分和理由。省略本条 `rubric` 时使用 `reviewer.rubric`；两处都空时保存会指出缺失字段。格式无效且仍获授权时，在用例时限内用同一请求重试一次；仍取不到有效结果则记为 `unknown`，不计分。
+每条裁判检查单独请求。`model_check` 用一句话描述要判断的事实，裁判返回满足、不满足或信息不足和理由。`model_score` 写本条的分级标准和最低分，期望 0–1 的实际分和理由。省略本条 `rubric` 时使用 `reviewer.rubric`；两处都空时保存会指出缺失字段。裁判输出被截断或格式无效且仍获授权时，在用例时限内用同一请求最多重试一次。仍取不到有效结果则记为 `unknown`，不计分。
 
 每个断言都填写 `kind`，可用 `weight`（0–100，默认 1）调节得分权重，用 `required`（默认 `true`）设置是否必须满足。JSONL 或 CSV 中的断言都使用同样的字段；多轮题使用 JSONL。完整示例见 `eval create --help` 和 `eval add-cases --help`。
 
@@ -283,7 +283,7 @@ CLI 使用个人空间凭据和正文读取权限调用 `GET /v1/admin/control/e
 {"name":"改约时间","inputText":"我想把预约改到周五。","goal":"预约号是 1234，想改到周五下午三点。收到改约确认就办完了。","maxTurns":5,"assertions":[{"kind":"text_contains","value":"周五"}]}
 ```
 
-`goal` 只交给扮演用户的评审模型。`maxTurns` 含第一轮，默认 10，可填 1–20。模型认为办完、办不下去或达到上限时，按整段对话检查工具，按最后一条回复检查文字。`eval preview` 的 `maxSimulatedReplies` 给出扮演次数上限，不含格式错误重试。JSONL 可导入导出多轮题，CSV 不支持。更新时用 `"goal": null` 改回单轮。
+`goal` 只交给扮演用户的评审模型。`maxTurns` 含第一轮，默认 10，可填 1–20。模型认为办完、办不下去或达到上限时，按整段对话检查工具，按最后一条回复检查文字。扮演用户的请求也适用同一重试规则。`eval preview` 的 `maxSimulatedReplies` 给出扮演次数上限，不含重试。JSONL 可导入导出多轮题，CSV 不支持。更新时用 `"goal": null` 改回单轮。
 
 ### 用本地脚本评分
 

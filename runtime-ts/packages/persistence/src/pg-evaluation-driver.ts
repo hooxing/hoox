@@ -472,7 +472,12 @@ export class PgEvaluationDriver {
             throw new Error(reviewFailureCodeOf(error, signal.aborted));
           });
           const responses = [reviewed];
-          if (reviewed.reasonCode === "review_format_invalid" && !signal.aborted) {
+          const firstReasonCode = reviewed.reasonCode;
+          if (
+            (firstReasonCode === "review_format_invalid" ||
+              firstReasonCode === "review_truncated") &&
+            !signal.aborted
+          ) {
             // 重试沿用原请求和用例时限，出站前重新通过原预留策略。
             try {
               const retryAuthorized = await this.reserveReview(
@@ -489,7 +494,7 @@ export class PgEvaluationDriver {
             } catch (error) {
               const code = reviewFailureCodeOf(error, signal.aborted);
               reviewed = {
-                reasonCode: code === "review_unavailable" ? "review_format_invalid" : code,
+                reasonCode: code === "review_unavailable" ? firstReasonCode : code,
               };
             }
           }

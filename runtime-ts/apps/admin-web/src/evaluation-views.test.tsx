@@ -1307,29 +1307,46 @@ describe("从 Agent 发起评测时的默认评测集", () => {
 });
 
 describe("结果与对比", () => {
-  it("连跑页签的分母只算通过和未通过的题", async () => {
-    const samples = [
-      { batchId: "batch_current", passedCases: 4, totalCases: 4, status: "completed" },
-      { batchId: "batch_next", passedCases: 0, totalCases: 4, status: "running" },
-    ];
-    const item = (batchId: string, extra: Record<string, unknown>) =>
-      run(batchId, "2026-11-29T10:00:00.000Z", 2, { samples, sampleGroupId: "g", ...extra });
+  it("连跑的几次和两个汇总按 sampleGroupId 取整组，不停在旧值", async () => {
+    const batch = evaluationRedesignFixtures.batch.data;
+    const sampleGroup = (passedEveryTimeCases: number) => ({
+      repeatCount: 2,
+      requiredCases: 4,
+      passedAtLeastOnceCases: 4,
+      passedEveryTimeCases,
+    });
+    const [column] = evaluationRedesignFixtures.matrix.data.columns;
+    const member = (batchId: string, passedCases: number) => ({
+      ...column,
+      batchId,
+      status: "completed" as const,
+      passedCases,
+      failedCases: 0,
+      sampleGroupId: "g",
+      sampleGroup: sampleGroup(3),
+    });
+    const getMatrix = vi.fn(async () => ({
+      ...evaluationRedesignFixtures.matrix.data,
+      // 接口按新到旧给出。
+      columns: [member("batch_next", 0), member("batch_current", 4)],
+    }));
     const api = historyApi({
       getBatch: vi.fn(async () => ({
-        ...evaluationRedesignFixtures.batch.data,
+        ...batch,
         sampleGroupId: "g",
+        sampleGroup: sampleGroup(0),
       })),
-      listAgentBatches: vi.fn(async () => ({
-        items: [
-          item("batch_current", { passedCases: 4, failedCases: 0 }),
-          item("batch_next", { passedCases: 0, failedCases: 0, status: "running" }),
-        ],
-      })),
+      getMatrix: getMatrix as never,
     });
     const root = await open(
       api,
       "/agent-definitions/agent_refund?tab=verify&suite=suite_refund&run=batch_current",
     );
+    expect(getMatrix).toHaveBeenCalledWith(
+      "suite_refund",
+      expect.objectContaining({ sampleGroupId: "g" }),
+    );
+    expect(root.querySelector(".ev-summary")?.textContent).toContain("每次都通过3/4 题");
     const tabs = [...root.querySelectorAll<HTMLElement>(".ev-samples button")];
     expect(tabs.map((tab) => tab.textContent)).toEqual(["第 1 次4/4", "第 2 次—"]);
   });

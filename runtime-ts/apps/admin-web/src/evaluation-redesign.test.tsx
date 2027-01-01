@@ -249,7 +249,7 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
           expect.objectContaining({
             op: "update",
             caseId: "case_refund",
-            changes: expect.objectContaining({ name: "已修改的退款题目" }),
+            changes: { name: "已修改的退款题目" },
           }),
         ],
       }),
@@ -865,10 +865,7 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
     },
   );
 
-  it.each([
-    [{ rubric: "必须说明退款金额" }, { rubric: "必须说明退款金额", includeToolResults: false }],
-    [{ includeToolResults: true }, { includeToolResults: true }],
-  ])("只改评测集名称时原样带回裁判配置 %o", async (stored, expected) => {
+  it("评测集设置只提交改过的字段，版本冲突后不把别人关掉的工具返回又打开", async () => {
     const reorderedModel = {
       mode: "pinned" as const,
       modelId: "gpt-4.1",
@@ -876,16 +873,24 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
       providerDigest: "a".repeat(64),
       providerRevision: 1,
     };
-    const updateSuite = vi.fn(async (_id, body) => ({
-      ...evaluationRedesignFixtures.suiteVisible.data,
-      name: body.changes.name ?? evaluationRedesignFixtures.suiteVisible.data.name,
-      contentVersion: body.expectedContentVersion + 1,
-      reviewer: body.changes.reviewer ?? null,
-    }));
+    let includeToolResults = true;
+    const updateSuite = vi
+      .fn<EvaluationRedesignApiContract["updateSuite"]>()
+      .mockImplementationOnce(async () => ({ ...evaluationRedesignFixtures.suiteVisible.data }))
+      .mockRejectedValueOnce(
+        new EvaluationRedesignApiError(
+          evaluationRedesignFixtures.versionConflict.error.message,
+          409,
+          false,
+          evaluationRedesignFixtures.versionConflict.error.code,
+          evaluationRedesignFixtures.versionConflict.details,
+        ),
+      )
+      .mockImplementationOnce(async () => ({ ...evaluationRedesignFixtures.suiteVisible.data }));
     const api = createRedesignApiFixture({
       getSuite: vi.fn(async () => ({
         ...evaluationRedesignFixtures.suiteVisible.data,
-        reviewer: { model: reorderedModel, ...stored },
+        reviewer: { model: reorderedModel, includeToolResults },
       })),
       updateSuite,
     });
@@ -906,31 +911,38 @@ describe("评测改版前端页面（同版启用与真实接口形状验证）"
     );
     await settle();
 
-    act(() => button(root, "评测集设置").click());
-    await settle();
-    const nameInput = document.body.querySelector<HTMLInputElement>(
-      '[aria-label="编辑评测集名称"]',
-    );
-    if (!nameInput) throw new Error("缺少编辑评测集名称输入框");
-    enter(nameInput, "退款回归-已更新");
+    const openSettings = async () => {
+      act(() => button(root, "评测集设置").click());
+      await settle();
+    };
+    await openSettings();
+    enter(field(document.body, "编辑评测集名称"), "退款回归-已更新");
     act(() => button(document.body, "保存").click());
     await settle();
-
-    expect(updateSuite).toHaveBeenCalledWith("suite_refund", {
+    expect(updateSuite).toHaveBeenLastCalledWith("suite_refund", {
       expectedContentVersion: 7,
-      changes: {
-        name: "退款回归-已更新",
-        description: "合成评测数据",
-        reviewer: {
-          model: {
-            mode: "pinned",
-            providerKey: "openai",
-            providerRevision: 1,
-            modelId: "gpt-4.1",
-            providerDigest: "a".repeat(64),
-          },
-          ...expected,
-        },
+      changes: { name: "退款回归-已更新" },
+    });
+
+    // 只改裁判说明；冲突后拉到别人刚关掉的工具返回，保存时不带回旧值。
+    await openSettings();
+    enter(field(document.body, "裁判说明（可空）"), "必须说明退款金额");
+    act(() => button(document.body, "保存").click());
+    await settle();
+    includeToolResults = false;
+    act(() =>
+      [...document.body.querySelectorAll("button")]
+        .find((item) => item.textContent?.startsWith("同步最新版本"))
+        ?.click(),
+    );
+    await settle();
+    act(() => button(document.body, "保存").click());
+    await settle();
+    expect(updateSuite.mock.lastCall?.[1].changes).toEqual({
+      reviewer: {
+        model: reorderedModel,
+        rubric: "必须说明退款金额",
+        includeToolResults: false,
       },
     });
   });

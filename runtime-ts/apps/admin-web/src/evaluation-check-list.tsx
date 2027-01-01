@@ -13,8 +13,10 @@ import { useAdminCopy } from "./i18n/copy.js";
 export function EvaluationCheckList({
   rows,
   readOnly,
+  suiteHasRubric,
   onChange,
 }: {
+  readonly suiteHasRubric: boolean;
   readonly rows: readonly CheckRow[];
   readonly readOnly: boolean;
   readonly onChange: (rows: readonly CheckRow[]) => void;
@@ -54,28 +56,15 @@ export function EvaluationCheckList({
                 disabled: kind === "local_grader" && row.kind !== kind && hasScript,
               })),
             }))}
-            // 换检查方式只清掉内容，权重和必须满足照旧。
-            onChange={(kind) =>
-              onChange(
-                rows.map((item) =>
-                  item.id === row.id
-                    ? {
-                        ...emptyCheckRow(),
-                        id: item.id,
-                        kind,
-                        weight: item.weight,
-                        required: item.required,
-                      }
-                    : item,
-                ),
-              )
-            }
+            // 已填内容留在行上，切回来还在；保存时只取当前方式用得到的字段。
+            onChange={(kind) => update(row.id, { kind })}
           />
           <div className="eval-check-content">
             <CheckContent
               row={row}
               index={index + 1}
               readOnly={readOnly}
+              suiteHasRubric={suiteHasRubric}
               onChange={(patch) => update(row.id, patch)}
             />
           </div>
@@ -125,11 +114,13 @@ function CheckContent({
   row,
   index,
   readOnly,
+  suiteHasRubric,
   onChange,
 }: {
   readonly row: CheckRow;
   readonly index: number;
   readonly readOnly: boolean;
+  readonly suiteHasRubric: boolean;
   readonly onChange: (patch: Partial<CheckRow>) => void;
 }) {
   const { t } = useAdminCopy();
@@ -155,11 +146,7 @@ function CheckContent({
             aria-label={t("checkFieldN", index, t("checkRubric"))}
             autoSize={{ minRows: 1, maxRows: 5 }}
             disabled={readOnly}
-            placeholder={
-              row.source?.kind === "model_score" && row.source.rubric === undefined
-                ? t("checkRubricInherited")
-                : t("checkRubricHint")
-            }
+            placeholder={suiteHasRubric ? t("checkRubricInherited") : t("checkRubricHint")}
             value={row.content}
             onChange={(event) => onChange({ content: event.target.value })}
           />

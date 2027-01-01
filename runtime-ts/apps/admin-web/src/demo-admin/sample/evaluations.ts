@@ -88,6 +88,11 @@ export function matrixFor(query: URLSearchParams) {
       baseline && batch !== baseline
         ? (batch.passedCases - baseline.passedCases) / matrix.rows.length
         : null,
+    // 演示批次题目相同，分差直接用两边平均分。
+    averageScoreDelta:
+      baseline && batch !== baseline
+        ? (batch.averageScore ?? 0) - (baseline.averageScore ?? 0)
+        : null,
     passedToUnknownCases: 0,
     suiteVersionDiffers: false,
     reviewerConfigDiffers: false,

@@ -9,6 +9,7 @@ import { EvaluationCaseDrawer, type VisibleCaseItem } from "./evaluation-case-dr
 import { fromCheckRow, toCheckRow } from "./evaluation-checks.js";
 import { EvaluationComparePage } from "./evaluation-compare-page.js";
 import { EvaluationResultDrawer } from "./evaluation-result-drawer.js";
+import { OutcomeTag } from "./evaluation-view-shared.js";
 import { zh } from "./i18n/copy.js";
 import { button, enter, field, render, settle } from "./testing/admin-component.js";
 import { createRedesignApiFixture } from "./testing/evaluation-fixtures.js";
@@ -81,18 +82,70 @@ describe("检查项编辑", () => {
           { kind: "text_contains", value: "订单", weight: 2, required: false },
         ],
       }),
+      ["assertions"],
     );
   });
 
-  it("打分项没写分级标准时，只有原本就沿用裁判说明的才放行", () => {
-    const inherited = toCheckRow({ kind: "model_score", minimumScore: 0.5 });
-    expect(fromCheckRow(inherited, true, zh)).toEqual({
+  it("换检查方式保留已填内容，切回来还在；保存只交当前方式的字段", async () => {
+    const { drawer, onSave } = renderEditor(
+      withAssertions([{ kind: "tool_called", toolName: "lookup", requireSuccess: true }]),
+    );
+    const pick = async (kind: string) => {
+      act(() => {
+        field(drawer, "检查项 1 的检查方式").dispatchEvent(
+          new MouseEvent("mousedown", { bubbles: true }),
+        );
+      });
+      await settle();
+      const options = document.body.querySelectorAll<HTMLElement>(".ant-select-item-option");
+      act(() => [...options].find((item) => item.textContent === kind)?.click());
+    };
+    const submitted = () => {
+      act(() => button(drawer, "保存").click());
+      return onSave.mock.lastCall?.[0].assertions[0];
+    };
+
+    await pick("不调用指定工具");
+    expect(submitted()).toMatchObject({ toolName: "lookup", negate: true, requireSuccess: true });
+
+    await pick("裁判判断");
+    expect(submitted()).toEqual({
+      kind: "model_check",
+      statement: "lookup",
+      weight: 1,
+      required: true,
+    });
+
+    await pick("调用指定工具");
+    expect(submitted()).toEqual({
+      kind: "tool_called",
+      toolName: "lookup",
+      requireSuccess: true,
+      weight: 1,
+      required: true,
+    });
+    // 改回打开时的样子就没有要提交的字段。
+    expect(onSave.mock.lastCall?.[1]).toEqual([]);
+  });
+
+  it("有裁判说明时打分标准可留空；trim 只判空，原文照样提交", () => {
+    const blank = {
+      ...toCheckRow({ kind: "model_score", minimumScore: 0.5, rubric: "写过标准" }),
+      content: "  ",
+    };
+    expect(fromCheckRow(blank, true, zh)).toEqual({
       assertion: { kind: "model_score", minimumScore: 0.5, weight: 1, required: true },
     });
-    expect(fromCheckRow(inherited, false, zh)).toHaveProperty("error");
-    const { source: _source, ...added } = inherited;
-    expect(fromCheckRow(added, true, zh)).toHaveProperty("error");
-    expect(fromCheckRow({ ...inherited, weight: 101 }, true, zh)).toHaveProperty("error");
+    expect(fromCheckRow(blank, false, zh)).toHaveProperty("error");
+    for (const assertion of [
+      { kind: "model_check", statement: " 说明到账时间\n" },
+      { kind: "model_score", minimumScore: 0.5, rubric: "  1 分：清楚\n" },
+      { kind: "tool_called", toolName: " lookup " },
+      { kind: "artifact_exists", name: " a.csv " },
+    ] as const) {
+      expect(fromCheckRow(toCheckRow(assertion), false, zh)).toMatchObject({ assertion });
+    }
+    expect(fromCheckRow({ ...blank, weight: 101 }, true, zh)).toHaveProperty("error");
   });
 });
 
@@ -168,6 +221,25 @@ describe("单题结果", () => {
     expect(onEditChecks).toHaveBeenCalled();
   });
 
+  it("结算时没记权重的检查项显示空缺，算式保留足够位数", async () => {
+    renderResult(
+      [
+        { assertionIndex: 0, outcome: "passed", score: 1, required: true },
+        { assertionIndex: 1, outcome: "passed", score: 0.333, weight: 0.5, required: false },
+        { assertionIndex: 2, outcome: "failed", score: 0, weight: 1, required: false },
+      ],
+      { outcome: "passed", score: 0.111 },
+    );
+    await settle();
+
+    expect(resultRows().map(([, , ...numbers]) => numbers)).toEqual([
+      ["是", "—", "—"],
+      ["—", "0.5", "0.1665"],
+      ["—", "1", "0"],
+    ]);
+    expect(document.body.textContent).toContain("0.1665 ÷ 权重 1.5");
+  });
+
   it("历史结果没有权重和必须项时不补编", async () => {
     renderResult([{ assertionIndex: 0, outcome: "passed" }], { outcome: "passed" });
     await settle();
@@ -181,6 +253,19 @@ describe("单题结果", () => {
 });
 
 describe("整批统计与版本对比", () => {
+  it("已判定未通过的不显示等待脚本评分，只有无法判定时显示", () => {
+    const root = render(
+      <>
+        <OutcomeTag outcome="failed" waitingForScript />
+        <OutcomeTag outcome="unknown" waitingForScript />
+      </>,
+    );
+    expect([...root.querySelectorAll(".ev-tag")].map((tag) => tag.textContent?.trim())).toEqual([
+      "未通过",
+      "等待脚本评分",
+    ]);
+  });
+
   it("结果页同时给通过率、平均分和重复运行的两种通过数", async () => {
     const api = createRedesignApiFixture({
       getBatch: vi.fn(async () => ({
@@ -211,7 +296,10 @@ describe("整批统计与版本对比", () => {
     expect(summary).toContain("每次都通过1/3 题pass^3");
   });
 
-  it("对比页列出两边得分和相差，可只看得分有变的题", async () => {
+  const renderCompare = async (
+    deltas: { passRateDelta: number | null; averageScoreDelta: number | null },
+    scores: ReadonlyArray<readonly [number, number]>,
+  ) => {
     const matrix = evaluationRedesignFixtures.matrix.data;
     const [row] = matrix.rows;
     const [left, right] = matrix.columns;
@@ -221,17 +309,14 @@ describe("整批统计与版本对比", () => {
         ...matrix,
         columns: [
           { ...left, averageScore: 0.94 },
-          { ...right, averageScore: 0.77 },
+          { ...right, averageScore: 0.77, ...deltas },
         ],
-        rows: [
-          row,
-          {
-            ...row,
-            caseId: "case_same",
-            name: "得分没变的题",
-            cells: row.cells.map((cell) => ({ ...cell, score: 0.5 })),
-          },
-        ],
+        rows: scores.map((pair, index) => ({
+          ...row,
+          caseId: `case_${index}`,
+          name: `题目 ${index}`,
+          cells: row.cells.map((cell, side) => ({ ...cell, score: pair[side] })),
+        })),
       })) as never,
     });
     const root = render(
@@ -249,14 +334,38 @@ describe("整批统计与版本对比", () => {
       </MemoryRouter>,
     );
     await settle();
+    return root;
+  };
+  const rowDeltas = (root: HTMLElement) =>
+    [...root.querySelectorAll(".ev-delta")].map((cell) => cell.textContent);
 
-    expect(root.textContent).toContain("降低 1 题");
-    const deltas = () => [...root.querySelectorAll(".ev-delta")].map((cell) => cell.textContent);
-    expect(deltas()).toEqual(["−0.17", "0"]);
+  it("对比页汇总差值取后端值，逐题差按原始分相减，显示为 0 的不算升降", async () => {
+    const root = await renderCompare({ passRateDelta: 0.25, averageScoreDelta: -0.1 }, [
+      [0.94, 0.77],
+      [0.504, 0.496],
+      [0.333, 0.336],
+    ]);
+
+    const summary = root.querySelector(".ev-compare")?.textContent;
+    expect(summary).toContain("相差 +25%");
+    expect(summary).toContain("相差 −0.10");
+    expect(summary).toContain("升高 0 题降低 2 题");
+    expect(rowDeltas(root)).toEqual(["−0.17", "−0.01", "0"]);
     const filter = [...root.querySelectorAll<HTMLElement>(".ant-segmented-item-label")].find(
       (item) => item.textContent === "得分有变",
     );
     act(() => filter?.click());
-    expect(deltas()).toEqual(["−0.17"]);
+    expect(rowDeltas(root)).toEqual(["−0.17", "−0.01"]);
+  });
+
+  it("后端给不出差值时只显示两边原值", async () => {
+    const root = await renderCompare({ passRateDelta: null, averageScoreDelta: null }, [
+      [0.94, 0.77],
+    ]);
+
+    const summary = root.querySelector(".ev-compare")?.textContent;
+    expect(summary).toContain("0.94→0.77");
+    expect(summary).not.toMatch(/相差|转为|升高|降低/u);
+    expect(rowDeltas(root)).toEqual(["—"]);
   });
 });

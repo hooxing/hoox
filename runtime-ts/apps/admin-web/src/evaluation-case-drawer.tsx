@@ -62,7 +62,8 @@ export function EvaluationCaseDrawer({
   readonly saving: boolean;
   /** 保存失败、版本冲突等提示。 */
   readonly notices: ReactNode;
-  readonly onSave: (value: CaseValue) => void;
+  /** `changed` 是和打开时不同的字段，更新已有题目时只提交这些。 */
+  readonly onSave: (value: CaseValue, changed: readonly (keyof CaseValue)[]) => void;
   readonly onRetire: () => void;
   readonly onClose: () => void;
   readonly onDownload: (copyId: string, name: string) => void;
@@ -70,18 +71,27 @@ export function EvaluationCaseDrawer({
 }) {
   const { t } = useAdminCopy();
   const content = item?.content;
-  const [name, setName] = useState(item?.name ?? "");
-  const [inputText, setInputText] = useState(content?.inputText ?? "");
-  const [multiTurn, setMultiTurn] = useState(content?.goal !== undefined);
-  const [goal, setGoal] = useState(content?.goal ?? "");
-  const [maxTurns, setMaxTurns] = useState(content?.maxTurns ?? EVALUATION_MAX_TURNS_DEFAULT);
-  const [checks, setChecks] = useState<readonly CheckRow[]>(() =>
-    (content?.assertions ?? []).map(toCheckRow),
-  );
-  const [responses, setResponses] = useState<readonly ToolResponseRow[]>(() =>
-    (content?.toolResponses ?? []).map((response) => ({ id: crypto.randomUUID(), ...response })),
-  );
-  const [attachments, setAttachments] = useState(content?.attachments ?? []);
+  // 打开时的快照：保存只提交改过的字段，不把别人同时改的内容写回旧值。
+  const [initial] = useState(() => ({
+    name: item?.name ?? "",
+    inputText: content?.inputText ?? "",
+    goal: content?.goal,
+    maxTurns: content?.maxTurns ?? EVALUATION_MAX_TURNS_DEFAULT,
+    assertions: (content?.assertions ?? []).map(toCheckRow),
+    toolResponses: (content?.toolResponses ?? []).map((response) => ({
+      id: crypto.randomUUID(),
+      ...response,
+    })),
+    attachments: content?.attachments ?? [],
+  }));
+  const [name, setName] = useState(initial.name);
+  const [inputText, setInputText] = useState(initial.inputText);
+  const [multiTurn, setMultiTurn] = useState(initial.goal !== undefined);
+  const [goal, setGoal] = useState(initial.goal ?? "");
+  const [maxTurns, setMaxTurns] = useState(initial.maxTurns);
+  const [checks, setChecks] = useState<readonly CheckRow[]>(initial.assertions);
+  const [responses, setResponses] = useState<readonly ToolResponseRow[]>(initial.toolResponses);
+  const [attachments, setAttachments] = useState(initial.attachments);
   const [opened, setOpened] = useState<ReadonlySet<Section>>(new Set());
   const [error, setError] = useState<string>();
 
@@ -124,15 +134,22 @@ export function EvaluationCaseDrawer({
       toolResponses.push({ toolName: toolName.trim(), status, body });
     }
     setError(undefined);
-    onSave({
-      name: name.trim(),
+    const edited = {
+      name,
       inputText,
       goal: multiTurn ? goal : undefined,
       maxTurns,
-      assertions,
-      toolResponses,
+      assertions: checks,
+      toolResponses: responses,
       attachments,
+    };
+    const changed = (Object.keys(edited) as (keyof CaseValue)[]).filter((key) => {
+      // 轮数只在多轮题上有意义；刚打开多轮时即使没改过也要带上。
+      if (key === "maxTurns" && !multiTurn) return false;
+      if (key === "maxTurns" && initial.goal === undefined) return true;
+      return JSON.stringify(edited[key]) !== JSON.stringify(initial[key]);
     });
+    onSave({ ...edited, name: name.trim(), assertions, toolResponses }, changed);
   }
 
   const requiredCount = checks.filter((row) => row.kind !== "" && row.required).length;
@@ -388,7 +405,12 @@ export function EvaluationCaseDrawer({
         <section className="eval-case-checks" aria-label={t("checks")}>
           <h3>{checks.length > 0 ? t("checksCount", checks.length) : t("checks")}</h3>
           {multiTurn && <p className="eval-multiturn-scope">{t("evalMultiTurnAssertionScope")}</p>}
-          <EvaluationCheckList rows={checks} readOnly={readOnly} onChange={setChecks} />
+          <EvaluationCheckList
+            rows={checks}
+            readOnly={readOnly}
+            suiteHasRubric={suiteHasRubric}
+            onChange={setChecks}
+          />
         </section>
       </div>
     </Drawer>

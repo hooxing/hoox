@@ -115,25 +115,13 @@ function SessionEvaluationRunPage({
     refetchInterval: (query) =>
       query.state.data && isBatchActive(query.state.data.status) ? 2_000 : false,
   });
-  // 连跑的其他几次只有评测历史接口给出。
-  const history = useQuery({
-    ...options,
-    queryKey: evaluationRedesignKey(view.session, "samples", definitionId, suiteId, batchId),
-    enabled: !view.revoked && batch.data?.sampleGroupId !== undefined,
-    queryFn: () => api.listAgentBatches({ definitionId, suiteId, limit: 100 }),
-    refetchInterval: (query) =>
-      query.state.data?.items.some((item) => isBatchActive(item.status)) ? 2_000 : false,
-  });
-  const summary = history.data?.items.find((item) => item.batchId === batchId);
-  const samples = summary?.samples;
-  const sampled = batch.data?.sampleGroupId === undefined || history.isFetched;
+  // 连跑的几次按 sampleGroupId 整组读取，进行中持续刷新。
+  const sampleGroupId = batch.data?.sampleGroupId;
   const matrix = useBatchMatrix(
     api,
     view.session,
     suiteId,
-    !view.revoked && batch.data && sampled
-      ? (samples?.map((item) => item.batchId) ?? [batchId])
-      : [],
+    !view.revoked && batch.data ? (sampleGroupId ?? [batchId]) : [],
   );
   const comparable =
     onlineRevisionId !== undefined &&
@@ -167,14 +155,7 @@ function SessionEvaluationRunPage({
     onSettled: () => batch.refetch(),
   });
   useRevokeOnDowngrade(view.revoke, suite.data?.contentAccess);
-  useRevokeOnDenied(
-    view.revoke,
-    suite.error,
-    batch.error,
-    history.error,
-    matrix.error,
-    online.error,
-  );
+  useRevokeOnDenied(view.revoke, suite.error, batch.error, matrix.error, online.error);
 
   if (view.revoked) return <RevokedNotice />;
   const failure = batch.error ?? suite.error ?? matrix.error ?? cancel.error;
@@ -205,7 +186,9 @@ function SessionEvaluationRunPage({
     definitionId,
     run.target.revisionId,
   );
-  const revision = revisionInfo?.sequenceNumber ?? summary?.revision;
+  const revision = revisionInfo?.sequenceNumber;
+  // 整组接口按新到旧给出，页面按连跑顺序显示。
+  const samples = sampleGroupId === undefined || !matrix.data ? undefined : columns.toReversed();
   const sampleIndex = samples?.findIndex((item) => item.batchId === batchId) ?? -1;
   const revisionStatus = run.target.revisionStatus;
   const contentChanged = suite.data.contentVersion !== run.suiteVersion;
@@ -225,7 +208,7 @@ function SessionEvaluationRunPage({
     .join(" · ");
   const metricTitle = (label: string) =>
     sampleIndex >= 0 ? t("evalMetricNth", label, sampleIndex + 1) : label;
-  const group = run.sampleGroup;
+  const group = column?.sampleGroup ?? run.sampleGroup;
   const repeatMetrics =
     group && group.repeatCount > 1 && group.requiredCases > 0
       ? [
@@ -346,11 +329,8 @@ function SessionEvaluationRunPage({
           {samples && (
             <ul className="ev-samples" aria-label={t("evrRepeat")}>
               {samples.map((sample, index) => {
-                // 样本摘要没有未通过数，从同一次历史读取里取；分母与通过率一致。
-                const failed = history.data?.items.find(
-                  (item) => item.batchId === sample.batchId,
-                )?.failedCases;
-                const judged = sample.passedCases + (failed ?? 0);
+                // 分母与通过率一致：只算通过和未通过。
+                const judged = sample.passedCases + sample.failedCases;
                 return (
                   <li key={sample.batchId}>
                     <button
@@ -452,7 +432,7 @@ function SessionEvaluationRunPage({
                             role="img"
                             aria-label={t("evalRepeatPassed", passed, row.cells.length)}
                           >
-                            {row.cells.map((item) => (
+                            {row.cells.toReversed().map((item) => (
                               <i key={item.batchId} className={`is-${item.outcome}`} />
                             ))}
                           </span>

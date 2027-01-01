@@ -2522,6 +2522,16 @@ describe("批量把真实运行加入评测集", () => {
          WHERE evaluation_run_id=$1 AND case_id=$2`,
         [baseline.batchId, saved.changedCaseIds[1]],
       );
+    if (mode === "mixed") {
+      // 结算时没记权重的检查项，详情里也不拿题目定义补。
+      const historical = await repo.getBatchCase(adminUser, {
+        suiteId: suite.suiteId,
+        batchId: baseline.batchId,
+        caseId: required(saved.changedCaseIds[1], "缺少题目"),
+      });
+      expect(historical.assertions[0]).toHaveProperty("required", true);
+      expect(historical.assertions[0]).not.toHaveProperty("weight");
+    }
     const selection = {
       batchIds: [baseline.batchId, candidate.batchId].join(","),
       baselineBatchId: baseline.batchId,

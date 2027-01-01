@@ -821,10 +821,6 @@ export const en = {
   latestEvaluationDraft: "Latest evaluation (draft version {1})",
   latestEvaluation: "Latest evaluation",
   notEvaluatedYet: "Not evaluated yet",
-  evaluationPassedSummary:
-    "{1} / {2} passed · {3} · For reference only, doesn’t block publishing · ",
-  evaluateFirstHint:
-    "We recommend validating with an evaluation suite first. It doesn’t block publishing. · ",
   goToEvaluationArrow: "Go to evaluations →",
   inUseByUserAppPath: "In use by user app (/app)",
   connectedUserAppOffShort: "Connected to user app (off)",
@@ -3480,7 +3476,7 @@ export const en = {
   evrTimes: "{1} runs",
   evrPick: "Select {1}",
   evrRepeat: "Repeats",
-  evrUnknownCount: "{1} undetermined",
+  evrUnknownCount: "{1} inconclusive",
   evrCancelRun: "Cancel run: {1}",
   evrCancel: "Cancel run",
   evrPublish: "Publish this version",
@@ -3657,7 +3653,7 @@ export const en = {
   evalListSeparator: " · ",
   evalNoRequired: "No required checks",
   evalRequiredUnmet: "Required checks: {1} · not met: {2}",
-  evalRequiredUnknown: "Required checks: {1} · undetermined: {2}",
+  evalRequiredUnknown: "Required checks: {1} · inconclusive: {2}",
   evalRequiredMet: "Required checks: {1} · all met",
   evalEditChecks: "Edit this case’s checks",
   evalJudgment: "Verdict",

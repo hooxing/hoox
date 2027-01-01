@@ -737,8 +737,6 @@ export const zhCN = {
   latestEvaluationDraft: "最近评测参考（第 {1} 版草稿）",
   latestEvaluation: "最近评测参考",
   notEvaluatedYet: "尚未评测",
-  evaluationPassedSummary: "{1} / {2} 通过 · {3} · 评测仅作参考不阻挡 · ",
-  evaluateFirstHint: "推荐先选评测集验证，不阻挡发布 · ",
   goToEvaluationArrow: "前往评测 →",
   inUseByUserAppPath: "用户端使用中（/app）",
   connectedUserAppOffShort: "已绑定用户端（已关闭）",

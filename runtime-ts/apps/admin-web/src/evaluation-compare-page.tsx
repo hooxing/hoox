@@ -35,6 +35,13 @@ export interface EvaluationComparePageProps {
   readonly onOpenCase: (next: { batchId: string; caseId: string } | undefined) => void;
 }
 
+/** 带符号的差值；四舍五入后是 0 的不带符号。 */
+function signed(value: number, digits: number, unit = "") {
+  const text = Math.abs(value).toFixed(digits);
+  const sign = Number(text) === 0 ? "" : value > 0 ? "+" : "−";
+  return `${sign}${text}${unit}`;
+}
+
 export function EvaluationComparePage(props: EvaluationComparePageProps) {
   const { session } = useEvaluationSessionIdentity(props.api);
   // 换了登录会话就整页重建，不沿用上一会话读到的内容和失权结论。
@@ -115,23 +122,26 @@ function SessionEvaluationComparePage({
     cells: batchIds.map((id) => row.cells.find((cell) => cell.batchId === id)),
   }));
   const change = (item: (typeof rows)[number]) => item.cells[1]?.change ?? "unchanged";
-  /** 两边都有得分时才算差，按界面显示的两位小数比较。 */
+  // 汇总差值以后端为准；后端不给（不可比）时，升降题数和逐题差也不算。
+  const passComparable = typeof other.passRateDelta === "number";
+  const scoreComparable = typeof other.averageScoreDelta === "number";
+  /** 原始分相减后取两位，筛选、计数和显示共用这一个值。 */
   const scoreDelta = (item: (typeof rows)[number]) => {
     const [left, right] = item.cells.map((cell) => cell?.score);
-    return left === undefined || right === undefined
+    return !scoreComparable || left === undefined || right === undefined
       ? undefined
-      : Math.round(right * 100) / 100 - Math.round(left * 100) / 100;
+      : Number((right - left).toFixed(2));
   };
   const changed = rows.filter((item) => change(item) !== "unchanged");
   const regressed = rows.filter((item) => change(item) === "regressed");
   const improved = rows.filter((item) => change(item) === "improved");
   const deltas = rows.map(scoreDelta);
-  const raised = deltas.filter((delta) => delta !== undefined && delta > 0.001).length;
-  const lowered = deltas.filter((delta) => delta !== undefined && delta < -0.001).length;
+  const raised = deltas.filter((delta) => delta !== undefined && delta > 0).length;
+  const lowered = deltas.filter((delta) => delta !== undefined && delta < 0).length;
   const filtered = {
     all: rows,
     changed,
-    scores: rows.filter((item) => Math.abs(scoreDelta(item) ?? 0) > 0.001),
+    scores: rows.filter((item) => scoreDelta(item)),
     regressed,
   };
   const shown = filtered[filter];
@@ -234,10 +244,15 @@ function SessionEvaluationComparePage({
             {passRate(base, t("evrBase"))}
             <span aria-hidden="true">→</span>
             {passRate(other, t("evrCompare"))}
-            <p>
-              <span>{t("evrImproved", improved.length)}</span>
-              <span>{t("evrRegressed", regressed.length)}</span>
-            </p>
+            {passComparable && (
+              <p>
+                <span>
+                  {t("evalScoreDelta")} {signed((other.passRateDelta as number) * 100, 0, "%")}
+                </span>
+                <span>{t("evrImproved", improved.length)}</span>
+                <span>{t("evrRegressed", regressed.length)}</span>
+              </p>
+            )}
           </div>
         </section>
         {[base, other].some((column) => typeof column.averageScore === "number") && (
@@ -247,8 +262,11 @@ function SessionEvaluationComparePage({
               {averageScore(base)}
               <span aria-hidden="true">→</span>
               {averageScore(other)}
-              {deltas.some((delta) => delta !== undefined) && (
+              {scoreComparable && (
                 <p>
+                  <span>
+                    {t("evalScoreDelta")} {signed(other.averageScoreDelta as number, 2)}
+                  </span>
                   <span>{t("evalScoreRaised", raised)}</span>
                   <span>{t("evalScoreLowered", lowered)}</span>
                 </p>
@@ -330,10 +348,10 @@ function SessionEvaluationComparePage({
                     <td className="ev-num ev-delta">
                       {delta === undefined ? (
                         "—"
-                      ) : Math.abs(delta) < 0.001 ? (
+                      ) : delta === 0 ? (
                         <span>0</span>
                       ) : (
-                        <strong>{`${delta > 0 ? "+" : "−"}${Math.abs(delta).toFixed(2)}`}</strong>
+                        <strong>{signed(delta, 2)}</strong>
                       )}
                     </td>
                   </tr>

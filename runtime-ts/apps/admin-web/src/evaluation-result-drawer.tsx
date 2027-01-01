@@ -311,7 +311,8 @@ function FailedAssertionComparison({
 type CaseAssertion = EvaluationRedesignResponse<"getBatchCase">["data"]["assertions"][number];
 type CaseOutcome = EvaluationRedesignResponse<"getBatchCase">["data"]["outcome"];
 
-const formatPoints = (value: number) => String(Number(value.toFixed(2)));
+// 位数留足：按算式里的数算出来要和显示的得分一致。
+const formatPoints = (value: number) => String(Number(value.toFixed(6)));
 
 const verdictIcons: Partial<Record<CaseOutcome, typeof CheckOutlined>> = {
   passed: CheckOutlined,
@@ -352,8 +353,8 @@ function summarizeScoring(
   let excluded = 0;
   let insufficient = 0;
   for (const item of assertions) {
-    const itemWeight = item.weight ?? 1;
-    if (itemWeight === 0) continue;
+    const itemWeight = item.weight;
+    if (!itemWeight) continue;
     if (item.score === undefined) {
       excluded += 1;
       if (isInsufficient(item, configured?.[item.assertionIndex])) insufficient += 1;
@@ -597,6 +598,7 @@ export function EvaluationResultDrawer({
     ? detail.content.stopExplanation
     : undefined;
   const multiTurnTurns = detail?.contentAccess ? detail.content.turns : undefined;
+  const turnList = multiTurnTurns?.length ? multiTurnTurns : undefined;
   const hideEmptyMultiTurnTrace =
     isMultiTurn &&
     !trajectoryQuery.isError &&
@@ -779,7 +781,7 @@ export function EvaluationResultDrawer({
                         )
                       : undefined;
                     const Icon = verdictIcons[item.outcome] ?? MinusOutlined;
-                    const weight = item.weight ?? 1;
+                    const { weight } = item;
                     const scoredByJudge =
                       snapshotAssertion?.kind === "model_score" && item.score !== undefined;
                     return (
@@ -855,11 +857,13 @@ export function EvaluationResultDrawer({
                         {scoring.weighted && (
                           <>
                             <td className="eval-col-required">
-                              {item.required === false ? "—" : t("evalYes")}
+                              {item.required ? t("evalYes") : "—"}
                             </td>
-                            <td className="eval-col-number">{weight}</td>
+                            <td className="eval-col-number">{weight ?? "—"}</td>
                             <td className="eval-col-points">
-                              {weight > 0 && item.score !== undefined ? (
+                              {weight === undefined ? (
+                                "—"
+                              ) : weight > 0 && item.score !== undefined ? (
                                 formatPoints(item.score * weight)
                               ) : (
                                 <span>{t("evalNotCounted")}</span>
@@ -902,192 +906,146 @@ export function EvaluationResultDrawer({
                     )}
                   </Tag>
                 )}
-                {multiTurnTurns && multiTurnTurns.length > 0 ? (
-                  <>
-                    {multiTurnGoal && (
-                      <details className="eval-goal-details">
-                        <summary>{t("evalMultiTurnGoalHiddenFromAgent")}</summary>
-                        <pre className="eval-json-pre">{multiTurnGoal}</pre>
-                      </details>
-                    )}
-                    <EvaluationToolResponses responses={detail.content.toolResponses} />
-                    {detail.content.attachments.length > 0 && (
-                      <div className="eval-io-block">
-                        <div className="eval-io-head">
-                          {t("snapshotAttachments", detail.content.attachments.length)}
-                        </div>
-                        <div className="eval-io-body">
-                          <Space wrap>
-                            {detail.content.attachments.map((att) =>
-                              att.kind === "protected_copy" ? (
-                                <Space key={att.copyId} size={4}>
-                                  <Tag>{t("protectedCopySize", att.name, att.sizeBytes)}</Tag>
-                                  <Button
-                                    size="small"
-                                    onClick={() =>
-                                      void handleDownloadAttachment(att.copyId, att.name)
-                                    }
-                                  >
-                                    {t("downloadProtectedCopy")}
-                                  </Button>
-                                </Space>
-                              ) : att.kind === "resource" ? (
-                                <Tag key={`${att.resourceId}:${att.versionId}`}>
-                                  Resource {att.resourceId} ({att.versionId})
-                                </Tag>
-                              ) : (
-                                <Tag key={att.artifactId}>Artifact {att.artifactId}</Tag>
-                              ),
-                            )}
-                          </Space>
-                          {downloadError && (
-                            <Alert
-                              type="error"
-                              showIcon
-                              title={downloadError}
-                              style={{ marginTop: 8 }}
-                            />
-                          )}
-                        </div>
-                      </div>
-                    )}
-                    <div className="eval-chat-turns">
-                      {multiTurnTurns.map((turn, turnIndex) => {
-                        const turnOccurrence = multiTurnTurns
-                          .slice(0, turnIndex)
-                          .filter(
-                            (prev) =>
-                              prev.input === turn.input && prev.finalReply === turn.finalReply,
-                          ).length;
-                        const turnKey = `${turn.input}:${turn.finalReply ?? ""}:${turnOccurrence}`;
-                        return (
-                          <div key={turnKey} className="eval-chat-turn">
-                            <div className="eval-turn-head">
-                              <span>{t("evalMultiTurnTurnN", turnIndex + 1)}</span>
-                            </div>
-                            <div className="eval-chat-msg is-user">
-                              <span className="eval-chat-role">
-                                {t("evalMultiTurnUserRole")}
-                                <span className="eval-chat-role-sub">
-                                  {turn.simulated
-                                    ? t("evalMultiTurnSimulatedUser")
-                                    : t("evalMultiTurnInitialPrompt")}
-                                </span>
-                              </span>
-                              <p className="eval-chat-bubble">{turn.input}</p>
-                            </div>
-                            {turn.actualToolCalls.length > 0 && (
-                              <div className="eval-chat-msg">
-                                <span className="eval-chat-role">
-                                  {t("evalMultiTurnToolsRole")}
-                                </span>
-                                <div className="eval-turn-tools">
-                                  {turn.actualToolCalls.map((call, callIdx) => {
-                                    const callOccurrence = turn.actualToolCalls
-                                      .slice(0, callIdx)
-                                      .filter((prev) => prev.toolName === call.toolName).length;
-                                    return (
-                                      <span
-                                        key={`${turnKey}:${call.toolName}:${callOccurrence}`}
-                                        className="eval-turn-tool-call eval-mono"
-                                      >
-                                        {formatTurnToolCall(call)}
-                                      </span>
-                                    );
-                                  })}
-                                </div>
-                              </div>
-                            )}
-                            <div className="eval-chat-msg">
-                              <span className="eval-chat-role">Agent</span>
-                              <div className="eval-chat-reply">
-                                {turn.finalReply === undefined ? (
-                                  t("evalMultiTurnNoReply")
-                                ) : (
-                                  <AssistantMarkdown locale={localeOf(t)} text={turn.finalReply} />
-                                )}
-                              </div>
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </>
+                {turnList ? (
+                  multiTurnGoal && (
+                    <details className="eval-goal-details">
+                      <summary>{t("evalMultiTurnGoalHiddenFromAgent")}</summary>
+                      <pre className="eval-json-pre">{multiTurnGoal}</pre>
+                    </details>
+                  )
                 ) : (
-                  <>
-                    <div className="eval-io-block">
-                      <div className="eval-io-head">{t("caseInputSnapshot")}</div>
-                      <div className="eval-io-body">
-                        {detail.content.inputText || t("emptyInput")}
-                      </div>
+                  <div className="eval-io-block">
+                    <div className="eval-io-head">{t("caseInputSnapshot")}</div>
+                    <div className="eval-io-body">
+                      {detail.content.inputText || t("emptyInput")}
                     </div>
-                    <EvaluationToolResponses responses={detail.content.toolResponses} />
-                    {detail.content.attachments.length > 0 && (
-                      <div className="eval-io-block">
-                        <div className="eval-io-head">
-                          {t("snapshotAttachments", detail.content.attachments.length)}
-                        </div>
-                        <div className="eval-io-body">
-                          <Space wrap>
-                            {detail.content.attachments.map((att) =>
-                              att.kind === "protected_copy" ? (
-                                <Space key={att.copyId} size={4}>
-                                  <Tag>{t("protectedCopySize", att.name, att.sizeBytes)}</Tag>
-                                  <Button
-                                    size="small"
-                                    onClick={() =>
-                                      void handleDownloadAttachment(att.copyId, att.name)
-                                    }
-                                  >
-                                    {t("downloadProtectedCopy")}
-                                  </Button>
-                                </Space>
-                              ) : att.kind === "resource" ? (
-                                <Tag key={`${att.resourceId}:${att.versionId}`}>
-                                  Resource {att.resourceId} ({att.versionId})
-                                </Tag>
-                              ) : (
-                                <Tag key={att.artifactId}>Artifact {att.artifactId}</Tag>
-                              ),
-                            )}
-                          </Space>
-                          {downloadError && (
-                            <Alert
-                              type="error"
-                              showIcon
-                              title={downloadError}
-                              style={{ marginTop: 8 }}
-                            />
-                          )}
-                        </div>
-                      </div>
-                    )}
-                    <div className="eval-io-block">
-                      <div className="eval-io-head eval-io-head-flex">
-                        <span>{t("agentFinalReply")}</span>
-                        {detail.content.finalReply && (
-                          <Button
-                            size="small"
-                            type="link"
-                            onClick={() => copyToClipboard(detail.content.finalReply ?? "")}
-                          >
-                            {t("copyFullText")}
-                          </Button>
+                  </div>
+                )}
+                <EvaluationToolResponses responses={detail.content.toolResponses} />
+                {detail.content.attachments.length > 0 && (
+                  <div className="eval-io-block">
+                    <div className="eval-io-head">
+                      {t("snapshotAttachments", detail.content.attachments.length)}
+                    </div>
+                    <div className="eval-io-body">
+                      <Space wrap>
+                        {detail.content.attachments.map((att) =>
+                          att.kind === "protected_copy" ? (
+                            <Space key={att.copyId} size={4}>
+                              <Tag>{t("protectedCopySize", att.name, att.sizeBytes)}</Tag>
+                              <Button
+                                size="small"
+                                onClick={() => void handleDownloadAttachment(att.copyId, att.name)}
+                              >
+                                {t("downloadProtectedCopy")}
+                              </Button>
+                            </Space>
+                          ) : att.kind === "resource" ? (
+                            <Tag key={`${att.resourceId}:${att.versionId}`}>
+                              Resource {att.resourceId} ({att.versionId})
+                            </Tag>
+                          ) : (
+                            <Tag key={att.artifactId}>Artifact {att.artifactId}</Tag>
+                          ),
                         )}
-                      </div>
-                      <div className="eval-io-body">
-                        {detail.content.finalReply ??
-                          (detail.content.replyBasis === "unjudged"
-                            ? t("noEvidenceNoReply")
-                            : t("noTextReplyThisRun"))}
-                      </div>
-                      {detail.content.replyBasis === "historical" && (
-                        <div className="eval-io-body" role="note">
-                          {t("historicalReplyNote")}
-                        </div>
+                      </Space>
+                      {downloadError && (
+                        <Alert
+                          type="error"
+                          showIcon
+                          title={downloadError}
+                          style={{ marginTop: 8 }}
+                        />
                       )}
                     </div>
-                  </>
+                  </div>
+                )}
+                {turnList ? (
+                  <div className="eval-chat-turns">
+                    {turnList.map((turn, turnIndex) => {
+                      const turnOccurrence = turnList
+                        .slice(0, turnIndex)
+                        .filter(
+                          (prev) =>
+                            prev.input === turn.input && prev.finalReply === turn.finalReply,
+                        ).length;
+                      const turnKey = `${turn.input}:${turn.finalReply ?? ""}:${turnOccurrence}`;
+                      return (
+                        <div key={turnKey} className="eval-chat-turn">
+                          <div className="eval-turn-head">
+                            <span>{t("evalMultiTurnTurnN", turnIndex + 1)}</span>
+                          </div>
+                          <div className="eval-chat-msg is-user">
+                            <span className="eval-chat-role">
+                              {t("evalMultiTurnUserRole")}
+                              <span className="eval-chat-role-sub">
+                                {turn.simulated
+                                  ? t("evalMultiTurnSimulatedUser")
+                                  : t("evalMultiTurnInitialPrompt")}
+                              </span>
+                            </span>
+                            <p className="eval-chat-bubble">{turn.input}</p>
+                          </div>
+                          {turn.actualToolCalls.length > 0 && (
+                            <div className="eval-chat-msg">
+                              <span className="eval-chat-role">{t("evalMultiTurnToolsRole")}</span>
+                              <div className="eval-turn-tools">
+                                {turn.actualToolCalls.map((call, callIdx) => {
+                                  const callOccurrence = turn.actualToolCalls
+                                    .slice(0, callIdx)
+                                    .filter((prev) => prev.toolName === call.toolName).length;
+                                  return (
+                                    <span
+                                      key={`${turnKey}:${call.toolName}:${callOccurrence}`}
+                                      className="eval-turn-tool-call eval-mono"
+                                    >
+                                      {formatTurnToolCall(call)}
+                                    </span>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          )}
+                          <div className="eval-chat-msg">
+                            <span className="eval-chat-role">Agent</span>
+                            <div className="eval-chat-reply">
+                              {turn.finalReply === undefined ? (
+                                t("evalMultiTurnNoReply")
+                              ) : (
+                                <AssistantMarkdown locale={localeOf(t)} text={turn.finalReply} />
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div className="eval-io-block">
+                    <div className="eval-io-head eval-io-head-flex">
+                      <span>{t("agentFinalReply")}</span>
+                      {detail.content.finalReply && (
+                        <Button
+                          size="small"
+                          type="link"
+                          onClick={() => copyToClipboard(detail.content.finalReply ?? "")}
+                        >
+                          {t("copyFullText")}
+                        </Button>
+                      )}
+                    </div>
+                    <div className="eval-io-body">
+                      {detail.content.finalReply ??
+                        (detail.content.replyBasis === "unjudged"
+                          ? t("noEvidenceNoReply")
+                          : t("noTextReplyThisRun"))}
+                    </div>
+                    {detail.content.replyBasis === "historical" && (
+                      <div className="eval-io-body" role="note">
+                        {t("historicalReplyNote")}
+                      </div>
+                    )}
+                  </div>
                 )}
               </div>
             ) : (

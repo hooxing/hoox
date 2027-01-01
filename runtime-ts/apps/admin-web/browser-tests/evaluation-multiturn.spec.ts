@@ -450,14 +450,17 @@ async function setupRoutes(page: Page, locale: "zh-CN" | "en", theme: "light" | 
     if (pathname === `/v1/admin/control/evaluation-suites/${suite.suiteId}/matrix`) {
       return data({
         baselineBatchId: "batch_mt_1",
-        columns: batches.map((b, i) => ({
-          ...b,
-          comparedCases: i === 0 ? null : 2,
-          passRateDelta: i === 2 ? -0.5 : i === 1 ? 0 : null,
-          passedToUnknownCases: 0,
-          suiteVersionDiffers: false,
-          reviewerConfigDiffers: false,
-        })),
+        // 按 sampleGroupId 读整组时接口按新到旧给出。
+        columns: batches
+          .map((b, i) => ({
+            ...b,
+            comparedCases: i === 0 ? null : 2,
+            passRateDelta: i === 2 ? -0.5 : i === 1 ? 0 : null,
+            passedToUnknownCases: 0,
+            suiteVersionDiffers: false,
+            reviewerConfigDiffers: false,
+          }))
+          .reverse(),
         rows: [
           {
             caseId: "case_mt_1",

@@ -61,29 +61,32 @@ function serializeUpdateAttachments(
   });
 }
 
-function saveOperation(item: VisibleCaseItem | undefined, value: CaseValue): UpdateOperation {
+function saveOperation(
+  item: VisibleCaseItem | undefined,
+  value: CaseValue,
+  changed: readonly (keyof CaseValue)[],
+): UpdateOperation {
   const { goal, maxTurns, toolResponses, attachments, ...base } = value;
-  const dialogue = goal === undefined ? {} : { goal, maxTurns };
   if (!item) {
     return {
       op: "add",
       value: {
         ...base,
-        ...dialogue,
+        ...(goal === undefined ? {} : { goal, maxTurns }),
         ...(toolResponses.length > 0 ? { toolResponses } : {}),
         attachments: [],
       },
     };
   }
+  const next = {
+    ...value,
+    goal: goal ?? null,
+    attachments: serializeUpdateAttachments(attachments),
+  };
   return {
     op: "update",
     caseId: item.caseId,
-    changes: {
-      ...base,
-      ...(goal === undefined && item.content.goal !== undefined ? { goal: null } : dialogue),
-      ...(toolResponses.length > 0 || item.content.toolResponses ? { toolResponses } : {}),
-      attachments: serializeUpdateAttachments(attachments),
-    },
+    changes: Object.fromEntries(changed.map((key) => [key, next[key]])),
   };
 }
 
@@ -627,7 +630,10 @@ export function EvaluationCasesPanel({
           suiteHasRubric={Boolean(suite.contentAccess && suite.reviewer?.rubric)}
           saving={saveMutation.isPending}
           notices={notices}
-          onSave={(value) => write(saveOperation(editing.item, value))}
+          onSave={(value, changed) => {
+            if (editing.item && changed.length === 0) closeEditor();
+            else write(saveOperation(editing.item, value, changed));
+          }}
           onRetire={() => {
             if (editing.item) write({ op: "retire", caseId: editing.item.caseId });
           }}

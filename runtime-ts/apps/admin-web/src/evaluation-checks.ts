@@ -143,7 +143,7 @@ function parseExpectedArgs(
 
 export function fromCheckRow(
   row: CheckRow,
-  /** 评测集写了裁判说明时，原本没有单独标准的打分项可以照旧沿用它。 */
+  /** 评测集写了裁判说明时，打分项的标准可以留空，沿用裁判说明。 */
   suiteHasRubric: boolean,
   t: AdminTranslate,
 ): { readonly assertion: EvaluationRedesignAssertion } | { readonly error: string } {
@@ -152,42 +152,42 @@ export function fromCheckRow(
   if (weight === null || weight < 0 || weight > 100) return { error: t("checkWeightRange") };
   const grading = { weight, required };
   if (kind === "local_grader") return { assertion: { kind, ...grading } };
-  const content = row.content.trim();
+  // trim 只用来判空，原文照样提交。
+  const blank = !row.content.trim();
+  const { content } = row;
   if (kind === "artifact_exists") {
     const type = source?.kind === "artifact_exists" ? source.type : undefined;
     return {
       assertion: {
         kind,
-        ...(content ? { name: content } : {}),
+        ...(blank ? {} : { name: content }),
         ...(type ? { type } : {}),
         ...grading,
       },
     };
   }
   if (kind === "model_score") {
-    const inherited = source?.kind === "model_score" && source.rubric === undefined;
-    if (!content && !(inherited && suiteHasRubric)) return { error: t("checkRubricMissing") };
+    if (blank && !suiteHasRubric) return { error: t("checkRubricMissing") };
     if (row.minimumScore === null) return { error: t("checkMinimumMissing") };
     return {
       assertion: {
         kind,
         minimumScore: row.minimumScore,
-        ...(content ? { rubric: content } : {}),
+        ...(blank ? {} : { rubric: content }),
         ...grading,
       },
     };
   }
-  if (!content) return { error: t("checkContentMissing") };
+  if (blank) return { error: t("checkContentMissing") };
   switch (kind) {
     case "model_check":
       return { assertion: { kind, statement: content, ...grading } };
     case "text_contains":
     case "text_not_contains":
-      // 文本和正则按原样比较，不裁掉首尾空格。
       return {
         assertion: {
           kind: "text_contains",
-          value: row.content,
+          value: content,
           ...(kind === "text_not_contains" ? { negate: true } : {}),
           ...grading,
         },
@@ -197,7 +197,7 @@ export function fromCheckRow(
       return {
         assertion: {
           kind: "text_regex",
-          pattern: row.content,
+          pattern: content,
           ...(kind === "text_not_regex" ? { negate: true } : {}),
           ...grading,
         },

@@ -400,29 +400,6 @@
   gap: var(--space-5);
 }
 
-.eval-launch-main {
-  display: grid;
-  gap: var(--space-5);
-  min-width: 0;
-}
-
-.eval-launch-card-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-  padding: var(--space-5) var(--space-6);
-  border-bottom: 1px solid var(--border-hairline);
-  background: var(--surface-card);
-}
-
-.eval-launch-card-body {
-  display: grid;
-  gap: var(--space-3);
-  padding: var(--space-4);
-}
-
 .eval-suite-meta-box {
   display: grid;
   gap: var(--space-2);
@@ -637,20 +614,12 @@
   text-align: center;
   color: var(--ink-subtle);
 }
-details.eval-launch-card > summary {
-  font-weight: 600;
-}
-
 .eval-redesign-page {
   overflow-wrap: anywhere;
 }
 .eval-redesign-panel {
   box-shadow: var(--shadow-card);
 }
-.eval-launch-main .ant-select {
-  max-width: 100%;
-}
-
 @media (max-width: 680px) {
   .eval-redesign-toolbar {
     align-items: stretch;
@@ -1036,7 +1005,7 @@ details.eval-launch-card > summary {
 
 .eval-check-content > .eval-check-inline {
   flex: 0 0 auto;
-  min-height: 32px;
+  min-height: 40px;
 }
 
 .eval-check-inline .eval-check-weight.ant-input-number {
@@ -1051,7 +1020,7 @@ details.eval-launch-card > summary {
   display: flex;
   justify-content: center;
   align-items: center;
-  min-height: 32px;
+  min-height: 40px;
 }
 
 .eval-check-inline {

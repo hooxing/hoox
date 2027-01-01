@@ -215,6 +215,7 @@ export const EvaluationCaseResultSchema = Type.Object(
       Type.Literal("passed"),
       Type.Literal("failed"),
       Type.Literal("unknown"),
+      Type.Literal("scored"),
       Type.Literal("cancelled"),
     ]),
     runId: Type.Optional(IdSchema),

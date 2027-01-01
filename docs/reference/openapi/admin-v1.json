@@ -6441,7 +6441,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Schema_ef4deefa331b8068"
+                  "$ref": "#/components/schemas/Schema_f3b3fa370a9e42e6"
                 }
               }
             }
@@ -17677,7 +17677,7 @@
           }
         }
       },
-      "Schema_ef4deefa331b8068": {
+      "Schema_f3b3fa370a9e42e6": {
         "additionalProperties": false,
         "type": "object",
         "required": ["version", "requestId", "data"],
@@ -17709,6 +17709,10 @@
                   },
                   {
                     "const": "unknown",
+                    "type": "string"
+                  },
+                  {
+                    "const": "scored",
                     "type": "string"
                   }
                 ]

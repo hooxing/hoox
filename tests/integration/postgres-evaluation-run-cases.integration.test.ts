@@ -24,7 +24,7 @@ import {
   userId,
   workspaceId,
 } from "@hoox/domain";
-import { httpToolModelSchema, type HttpToolSpec } from "@hoox/domain/http-tool-spec";
+import { type HttpToolSpec, httpToolModelSchema } from "@hoox/domain/http-tool-spec";
 import { appendAttachmentsToLatestUserPrompt } from "@hoox/resource";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createPgDurableObservationSession } from "../../runtime-ts/apps/agent-worker/src/pg-observation-assembly.js";
@@ -1013,7 +1013,7 @@ describe("批量把真实运行加入评测集", () => {
     expect(snapshots.map((row) => row.replayed).sort()).toEqual([false, true]);
 
     const command = new PgEvaluationCommand(runtime);
-    const reviews: { rubric: string; priorTurns?: readonly EvaluationPriorTurn[] }[] = [];
+    const reviews: { rubric?: string; priorTurns?: readonly EvaluationPriorTurn[] }[] = [];
     const driver = new PgEvaluationDriver(
       control,
       (request) => command.execute(request),
@@ -2076,6 +2076,7 @@ describe("批量把真实运行加入评测集", () => {
     });
     if (stop === "run_failed") {
       expect(reviews).toHaveLength(0);
+      expect(detail.score).toBe(0);
       return;
     }
     expect(reviews).toMatchObject([
@@ -2474,4 +2475,182 @@ describe("批量把真实运行加入评测集", () => {
       await Promise.all([runtimePool.end(), coordinator.end()]);
     }
   });
+
+  it("重复组只统计有必须项的题，并分别比较通过率和匹配题的得分", async () => {
+    const suite = await repo.independent.createSuite(adminUser, {
+      name: "重复评分",
+      description: "",
+    });
+    const saved = await repo.independent.updateCases(adminUser, suite.suiteId, {
+      expectedContentVersion: suite.contentVersion,
+      operations: [
+        { name: "每次通过", assertions: [{ kind: "text_contains" as const, value: "完成" }] },
+        { name: "部分通过", assertions: [{ kind: "text_contains" as const, value: "完成" }] },
+        {
+          name: "只计分",
+          assertions: [{ kind: "text_contains" as const, value: "额外事实", required: false }],
+        },
+      ].map((value) => ({
+        op: "add" as const,
+        value: { ...value, inputText: "执行", attachments: [] },
+      })),
+    });
+    const batch = await repo.launchBatches(
+      adminUser,
+      suite.suiteId,
+      {
+        expectedContentVersion: saved.contentVersion,
+        maxConcurrency: 1,
+        repeats: 2,
+        targets: [{ definitionId, revisionId }],
+      },
+      `weighted-repeats-${suffix}`,
+    );
+    const baseline = required(batch.batches[0], "缺少基线批次");
+    const candidate = required(batch.batches[1], "缺少待比较批次");
+    const command = new PgEvaluationCommand(runtime);
+    const explorer = new PgAdminRunExplorerRepository(control);
+    const driver = new PgEvaluationDriver(
+      control,
+      (request) => command.execute(request),
+      (...args) => explorer.evaluationEvidence(...args),
+      { globalLimit: 1, leaseMs: 30_000, pollMs: 1 },
+    );
+    for (let index = 0; index < 6; index++) {
+      const lease = required(await driver.claim(), "缺少重复评测租约");
+      expect(await command.execute(lease)).toBe("active");
+      if (lease.batchId === candidate.batchId && lease.caseId === saved.changedCaseIds[1]) {
+        await query("UPDATE runs SET status='failed' WHERE id=$1", [lease.plannedRunId]);
+      } else {
+        await finishTurn(lease.plannedRunId, "已完成");
+      }
+      await driver.process(lease);
+    }
+    const matrix = await repo.getMatrix(adminUser, suite.suiteId, {
+      batchIds: [baseline.batchId, candidate.batchId].join(","),
+      baselineBatchId: baseline.batchId,
+    });
+    expect(matrix.columns).toMatchObject([
+      { passedCases: 2, scoredCases: 1, passRate: 1, averageScore: 2 / 3, averageScoreDelta: null },
+      {
+        passedCases: 1,
+        failedCases: 1,
+        scoredCases: 1,
+        passRate: 0.5,
+        averageScore: 1 / 3,
+        passRateDelta: -0.5,
+        averageScoreDelta: -1 / 3,
+        sampleGroup: {
+          repeatCount: 2,
+          requiredCases: 2,
+          passedAtLeastOnceCases: 2,
+          passedEveryTimeCases: 1,
+        },
+      },
+    ]);
+    expect(
+      matrix.rows.find((row) => row.caseId === saved.changedCaseIds[1])?.cells[1],
+    ).toMatchObject({ outcome: "failed", score: 0 });
+    expect(matrix.rows.find((row) => row.caseId === saved.changedCaseIds[2])?.cells).toMatchObject([
+      { outcome: "scored", score: 0 },
+      { outcome: "scored", score: 0 },
+    ]);
+  });
+
+  it.each(["off", "on", "missing"] as const)(
+    "裁判工具材料开关 %s 只影响本题已审计的指定返回",
+    async (mode) => {
+      const { configuredRevision, configured } = await toolFixture();
+      const suiteId = await createSuite(`裁判取证 ${mode}`);
+      await configureReviewer(suiteId);
+      const original = await repo.independent.getSuite(adminUser, suiteId);
+      assert.ok(original.contentAccess && original.reviewer);
+      const suite = await repo.independent.updateSuite(adminUser, suiteId, {
+        expectedContentVersion: original.contentVersion,
+        changes: {
+          reviewer: { model: original.reviewer.model, includeToolResults: mode !== "off" },
+        },
+      });
+      const saved = await repo.independent.updateCases(adminUser, suiteId, {
+        expectedContentVersion: suite.contentVersion,
+        operations: [
+          {
+            op: "add",
+            value: {
+              name: "裁判核对",
+              inputText: "查订单",
+              attachments: [],
+              assertions: [{ kind: "model_check", statement: "说明订单结果", weight: 3 }],
+              toolResponses: [configured],
+            },
+          },
+        ],
+      });
+      const batch = await repo.launchBatches(
+        adminUser,
+        suiteId,
+        {
+          expectedContentVersion: saved.contentVersion,
+          maxConcurrency: 1,
+          targets: [{ definitionId, revisionId: configuredRevision }],
+        },
+        `judge-material-${mode}-${suffix}`,
+      );
+      const command = new PgEvaluationCommand(runtime);
+      const explorer = new PgAdminRunExplorerRepository(control);
+      const reviews: unknown[] = [];
+      const driver = new PgEvaluationDriver(
+        control,
+        (request) => command.execute(request),
+        (...args) => explorer.evaluationEvidence(...args),
+        { globalLimit: 1, leaseMs: 30_000, pollMs: 1 },
+        async (request) => {
+          reviews.push(request);
+          return async () => ({ verdict: "unknown", reason: "缺少判断依据" });
+        },
+      );
+      const lease = required(await driver.claim(), "缺少裁判取证租约");
+      expect(await command.execute(lease)).toBe("active");
+      await finishTurn(
+        lease.plannedRunId,
+        "工具返回错误",
+        mode === "missing" ? undefined : configured.toolName,
+      );
+      await driver.process(lease);
+      expect(reviews).toHaveLength(1);
+      if (mode === "off") expect(reviews[0]).not.toHaveProperty("toolResults");
+      else
+        expect(reviews[0]).toMatchObject({
+          toolResults:
+            mode === "missing"
+              ? "未提供"
+              : [
+                  {
+                    tool: configured.toolName,
+                    request: { arguments: { order: 42 } },
+                    response: { status: configured.status, body: configured.body },
+                  },
+                ],
+        });
+      const detail = await repo.getBatchCase(adminUser, {
+        suiteId,
+        batchId: required(batch.batchId, "缺少批次"),
+        caseId: lease.caseId,
+      });
+      expect(detail).toMatchObject({
+        outcome: "unknown",
+        assertions: [{ outcome: "unknown", weight: 3, required: true }],
+        content: { explanations: [{ assertionIndex: 0, reason: "缺少判断依据" }] },
+      });
+      expect(detail).not.toHaveProperty("score");
+      const audit = await query(
+        `SELECT attempt_id FROM admin_run_content_access_audits WHERE run_id=$1
+      AND query_summary->>'evidenceCategory'='reviewer_tools'`,
+        [lease.plannedRunId],
+      );
+      expect(audit).toEqual(
+        mode === "off" ? [] : [{ attempt_id: `attempt_${lease.plannedRunId}` }],
+      );
+    },
+  );
 });

@@ -905,6 +905,7 @@ it("运行角色的受限视图仅有明确授权，其他视图拒绝读取", a
       "parked_scheduled_run_input",
       "playground_acceptance_scope",
       "runtime_evaluation_local_grader_runs",
+      "runtime_evaluation_tool_evidence_runs",
       "runtime_evaluation_tool_responses",
       "runtime_external_tool_permit_gate",
     ].sort(),

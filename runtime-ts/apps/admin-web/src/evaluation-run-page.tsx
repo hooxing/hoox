@@ -52,6 +52,7 @@ const outcomeRank = {
   queued: 4,
   pending: 4,
   not_in_batch: 4,
+  scored: 5,
   passed: 5,
 } as const;
 

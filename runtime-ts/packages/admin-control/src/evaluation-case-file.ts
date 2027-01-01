@@ -64,6 +64,21 @@ export function validateEvaluationAssertions(
   }
 }
 
+export function validateEvaluationScoreRubrics(
+  assertions: Readonly<EvaluationPortableCase["assertions"]>,
+  prefix: string,
+  reviewerRubric?: string,
+) {
+  for (const [index, assertion] of assertions.entries()) {
+    if (assertion.kind === "model_score" && !(assertion.rubric ?? reviewerRubric)?.trim())
+      throw evaluationFieldError(
+        `${prefix}/${index}/rubric`,
+        "REQUIRED",
+        "请填写评分标准或配置评测集的裁判说明",
+      );
+  }
+}
+
 const csvHeader = ["name_json", "input_text_json", "assertions_json"] as const;
 const csvToolResponsesHeader = "tool_responses_json";
 
@@ -263,7 +278,11 @@ export function assertEvaluationArguments(
   }
 }
 
-export function parseEvaluationCaseFile(format: EvaluationCaseFileFormat, bytes: Uint8Array) {
+export function parseEvaluationCaseFile(
+  format: EvaluationCaseFileFormat,
+  bytes: Uint8Array,
+  reviewerRubric?: string,
+) {
   if (bytes.byteLength > evaluationCaseFileLimits.maxBytes)
     throw new EvaluationRedesignError("PAYLOAD_TOO_LARGE");
   const issues: FileIssue[] = [];
@@ -341,6 +360,7 @@ export function parseEvaluationCaseFile(format: EvaluationCaseFileFormat, bytes:
       }
       assertEvaluationArguments(value);
       validateEvaluationAssertions(value.assertions, "/assertions");
+      validateEvaluationScoreRubrics(value.assertions, "/assertions", reviewerRubric);
       validateEvaluationToolResponses(value.toolResponses, "/toolResponses");
       if (Buffer.byteLength(value.name) > 200) {
         issue(line, "name", "INVALID_FIELD");

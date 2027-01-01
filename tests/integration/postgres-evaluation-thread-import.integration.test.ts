@@ -220,7 +220,13 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
     for (const migration of (await loadMigrations()).filter(
       (entry) =>
         entry.version <= 78 ||
-        ["evaluation_tool_responses", "evaluation_turns"].includes(entry.name),
+        [
+          "evaluation_repeat_groups",
+          "evaluation_local_grader_evidence",
+          "evaluation_tool_responses",
+          "evaluation_turns",
+          "evaluation_framework",
+        ].includes(entry.name),
     )) {
       const prefix = String(migration.version).padStart(4, "0");
       for (const direction of ["up", "down"] as const) {
@@ -4877,21 +4883,6 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
     const expiredEvents = await f.evaluations.getBatchCase(admin1UserId, path);
     expect(expiredEvents).toMatchObject({ contentAccess: true, evidenceStatus: "expired" });
     expect(expiredEvents).not.toHaveProperty("content.actualToolCalls");
-    const graderEvidence = required(
-      (await loadMigrations()).find((row) => row.name === "evaluation_local_grader_evidence"),
-      "缺少脚本评分材料迁移",
-    );
-    // 清理逻辑使用当前留存视图；历史回退测试仍使用本套件固定的迁移集。
-    await withTransaction(migrator, async (client) => {
-      await client.query(
-        "SELECT set_config('app.admin_control_role',$1,true),set_config('app.runtime_role',$2,true)",
-        [roles.adminControlRole, roles.runtimeRole],
-      );
-      await client.query(graderEvidence.upSql);
-    });
-    onTestFinished(async () => {
-      await migrator.query(graderEvidence.downSql);
-    });
     const retentionIssues: string[] = [];
     const broken = new PgEvaluationDriver(
       control,

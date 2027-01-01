@@ -56,6 +56,7 @@ const evaluationCase = {
   assertions: [
     { kind: "text_contains", value: examples.evaluationCase.contains },
     { kind: "text_regex", pattern: examples.evaluationCase.forbidden, negate: true },
+    { kind: "model_check", statement: "说明起止时间的顺序需要核对。", required: false },
     { kind: "model_score", minimumScore: 0.8 },
   ],
 };
@@ -75,17 +76,17 @@ const launchFields =
 const userAppStatusGrant =
   "查看绑定也需要 user-app:write，因为状态和 generation 用于申请入口切换。";
 const reviewerConfig =
-  "模型评分标准写在 reviewer.rubric；reviewer.model 从 hoox eval reviewer-models 复制完整引用。";
+  "从 hoox eval reviewer-models 复制完整引用到 reviewer.model。reviewer.rubric 可写裁判说明。reviewer.includeToolResults 默认关闭；开启后，该题的 HTTP／MCP 和指定返回的工具参数与返回会发给裁判模型的供应商。";
 const assertionFields = [
-  "每个断言按 kind 填字段：",
+  "每项可选 weight（0–100，默认 1，0 不计分）和 required（默认 true，只有必须项决定通过）。其余字段按 kind 填写：",
   "  text_contains：value；可选 negate",
   "  text_regex：pattern（RE2）；可选 negate",
   "  tool_called：toolName；可选 negate 和 requireSuccess（默认关闭；要求成功但没有成功调用且有调用结果未知时，无法判定）",
   "  tool_called_args：toolName、expectedArgs（对象）",
   "  artifact_exists：可选 name、type",
-  "  model_score：minimumScore（0–1）；可选 rubric，只用于这条断言的评分标准，省略时用评测集的 reviewer.rubric",
-  "    对于工具调用，评审模型只看到工具名和成败，看不到返回内容。固定返回的题在 rubric 写明事实，例如本题贷款待审批，答出仍在审批中给 1 分，其他给 0 分。返回会变的题用 local_grader。",
-  "  local_grader：无额外字段，每题最多一条；用 hoox eval run 执行脚本",
+  "  model_check：statement（一句话），裁判答满足、不满足或信息不足",
+  "  model_score：minimumScore（0–1）、rubric（本项的评分标准，省略时须配置 reviewer.rubric）",
+  "  local_grader：每题最多一条；用 hoox eval run 执行脚本",
   `negate: true 取反。${reviewerConfig}`,
 ].join("\n");
 
@@ -451,6 +452,7 @@ ${assertionFields}
 3. hoox eval preview <suiteId> --input launch.json → hoox eval start <suiteId> --input launch.json
    preview 的 estimate 要有同版本用例集上的完整历史批次才给出，首次运行为 null。
 4. 对回执的每个 batchId 执行 hoox eval status <suiteId> <batchId> --wait；completed 可包含已结算的 unknown。
+   passRate 和 averageScore 分开报告；无必须项时只计分。重复运行的 sampleGroup 分别报告至少一次、每次都通过的题数。
    用 hoox eval results <suiteId> --query batchIds=<逗号分隔的批次ID> 比较同一批次集合。
 5. 失败的题：hoox eval trace <suiteId> <batchId> <caseId> -o case.json
    调试本地评分脚本时，见 hoox eval run --help 的样本回放步骤。

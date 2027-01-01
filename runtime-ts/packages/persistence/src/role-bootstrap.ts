@@ -3720,6 +3720,9 @@ async function assertAdminControlBoundary(
     "admin_user_app_run_origins",
     "admin_evaluation_settlement_attempt",
     "admin_evaluation_local_grader_evidence",
+    "admin_evaluation_reviewer_tool_opt_in",
+    "admin_evaluation_reviewer_tool_results",
+    "admin_evaluation_sample_group_cases",
     "admin_evaluation_case_dialogue",
     "admin_evaluation_turns",
     "admin_evaluation_turn_summary",
@@ -4268,6 +4271,10 @@ async function assertActiveRuntimeWhitelist(
   }
   if (tablePolicy.has("evaluation_local_grader_evidence"))
     await assertFeatureViewPrivileges(client, context, "runtime_evaluation_local_grader_runs", [
+      context.runtimeRole,
+    ]);
+  if (await tableExists(client, context.schema, "runtime_evaluation_tool_evidence_runs"))
+    await assertFeatureViewPrivileges(client, context, "runtime_evaluation_tool_evidence_runs", [
       context.runtimeRole,
     ]);
   if (await tableExists(client, context.schema, "runtime_evaluation_tool_responses"))
@@ -5174,6 +5181,9 @@ async function grantAdminControlAccess(
     "admin_run_model_call_failures",
     "admin_run_trajectory_content",
     "admin_evaluation_local_grader_evidence",
+    "admin_evaluation_reviewer_tool_opt_in",
+    "admin_evaluation_reviewer_tool_results",
+    "admin_evaluation_sample_group_cases",
     "admin_evaluation_case_dialogue",
     "admin_evaluation_turns",
     "admin_evaluation_turn_summary",
@@ -6126,6 +6136,10 @@ export async function bootstrapRuntimeAccessOnClient(
       GRANT INSERT,SELECT(tenant_id,attempt_id,evidence_bytes) ON ${schema}.evaluation_local_grader_evidence TO ${role};
       ALTER POLICY local_grader_runtime_budget ON ${schema}.evaluation_local_grader_evidence TO ${role};
       ALTER POLICY local_grader_runtime_write ON ${schema}.evaluation_local_grader_evidence TO ${role}`);
+  if (await tableExists(client, context.schema, "runtime_evaluation_tool_evidence_runs"))
+    await client.query(
+      `GRANT SELECT ON ${schema}.runtime_evaluation_tool_evidence_runs TO ${role}`,
+    );
   if (await tableExists(client, context.schema, "runtime_evaluation_tool_responses"))
     await client.query(`GRANT SELECT ON ${schema}.runtime_evaluation_tool_responses TO ${role}`);
   if (await tableExists(client, context.schema, "run_model_call_failures"))

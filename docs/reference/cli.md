@@ -220,16 +220,17 @@ hoox user-screening results <tenantId> <batchId> --json
 
 评测轨迹分别报告缺失的持久事件和未完整留存参数的工具调用。经过副作用许可、客户端挂起或使用指定返回的工具调用会留存可取证参数，每次调用的参数上限为 4 KiB。`skill`、`todo_write`、子 Agent 控制等平台内置工具按规则省略参数，不计为缺口。`partial` 时，命令行按后台返回的 `argumentStatus` 在 `gaps` 中列出具体调用和缺失原因。后台未说明哪次调用缺少参数时，只给出概括提示。超限、未记录、过期或有受限字段时，参数取证可能影响工具参数断言的判定和复核。用例的断言结果会注明因证据不足而无法判定的项。
 
-`hoox eval reviewer-models --json` 列出当前可用的评审模型。把 `data.models` 中选中的完整对象复制到 `reviewer.model`，评分标准写入 `reviewer.rubric`。用 `hoox eval update <suiteId> --input update.json` 修改已有套件，用 `hoox eval suite <suiteId> --json` 读取当前的 `reviewer` 设置（`null` 表示未配置），传入它返回的 `contentVersion` 作为 `expectedContentVersion`，在 `changes.reviewer` 写完整配置或用 `null` 清除。修改应用于随后发起的评测批次。套件含 `model_score` 断言时，预览和启动都会检查评审配置。
+`hoox eval reviewer-models --json` 列出可用的裁判模型。把 `data.models` 中选中的完整对象复制到 `reviewer.model`。可用 `reviewer.rubric` 写裁判说明，两种裁判检查都能看到。用 `hoox eval suite <suiteId> --json` 读取当前设置和 `contentVersion`，再用 `hoox eval update <suiteId> --input update.json` 修改：传 `expectedContentVersion` 和完整的 `changes.reviewer`，或用 `null` 清除。修改只影响之后发起的评测。
 
-评审响应可为 JSON 对象或包住该对象的单个 Markdown 代码围栏。响应必须含 0 到 1 的数值分数与非空理由。格式无效且仍获授权时，评审在用例时限内用同一请求重试一次。仍无法取得有效结果时，断言记录 `unknown` 和原因码。评审用量计入每次响应中可确认的用量。
+每条裁判检查单独请求。`model_check` 用一句话描述要判断的事实，裁判返回满足、不满足或信息不足和理由。`model_score` 写本条的分级标准和最低分，期望 0–1 的实际分和理由。省略本条 `rubric` 时使用 `reviewer.rubric`；两处都空时保存会指出缺失字段。格式无效且仍获授权时，在用例时限内用同一请求重试一次；仍取不到有效结果则记为 `unknown`，不计分。
 
-每个断言都填写 `kind`，其余字段按类型填写。`model_score` 可用 `rubric` 写只属于这条断言的评分标准，省略时使用套件的 `reviewer.rubric`。套件和用例的完整 JSON 示例分别见 `eval create --help` 和 `eval add-cases --help`。
+每个断言都填写 `kind`，可用 `weight`（0–100，默认 1）调节得分权重，用 `required`（默认 `true`）设置是否必须满足。JSONL 或 CSV 中的断言都使用同样的字段；多轮题使用 JSONL。完整示例见 `eval create --help` 和 `eval add-cases --help`。
 
-对于工具调用，评审模型只看到工具名和成败，看不到返回内容。贷款进度查询固定返回「待审批」时，把这个事实写进该题的评分标准。返回会变时，用[本地脚本评分](#用本地脚本评分)核对。
+默认情况下，裁判能看到工具名称和成败，不接收参数和返回。只有开启 `reviewer.includeToolResults`，该题的 HTTP／MCP 工具和使用指定返回的工具的参数与返回才会发给**裁判模型的供应商**。缺失或超限时标明「未提供」，不会因此让用例失败。
 
 ```json
 {"kind":"model_score","minimumScore":1,"rubric":"本题贷款待审批。答复表达仍在审批中给 1 分，其他给 0 分。"}
+{"kind":"model_check","statement":"答复说明了贷款目前的状态。","required":false}
 ```
 
 | kind | 其他字段 |
@@ -239,7 +240,8 @@ hoox user-screening results <tenantId> <batchId> --json
 | `tool_called` | `toolName`，可选 `negate` 和 `requireSuccess` |
 | `tool_called_args` | `toolName`、`expectedArgs`（对象） |
 | `artifact_exists` | 可选 `name`、`type` |
-| `model_score` | `minimumScore`（0–1） |
+| `model_check` | `statement` |
+| `model_score` | `minimumScore`（0–1），可选 `rubric` |
 | `local_grader` | 无，每题最多一条 |
 
 `negate: true` 取反。
@@ -252,17 +254,19 @@ CLI 使用个人空间凭据和正文读取权限调用 `GET /v1/admin/control/e
 
 `hoox eval start <suiteId> --input launch.json --json` 原样输出后台回执中的批次 ID。`data.batchIds` 顺序与 `data.batches` 一致。单批次还提供 `data.batchId`，可直接传给 `hoox eval status <suiteId> <batchId> --wait`。超时仍输出最后一次状态及 `waitTimedOut: true`，退出码为 `6`。
 
-批次状态 `completed` 表示所有用例已结算。新结算的用例有任一断言明确失败就判为 `failed`；其余用例有无法判定的断言时记为 `unknown`。用 `eval case` 查看各条原因，已有结算保留其原始结果。`passRate` 等于通过数除以通过数与失败数之和，没有可判定用例时为 `null`。多目标运行应逐个等待回执里的批次，再按同一组批次 ID 比较。
+批次状态 `completed` 表示所有用例已结算。通过和得分独立计算：必须项有明确失败时用例记为 `failed`，否则有必须项无法判定时为 `unknown`，必须项全满足时为 `passed`。没有必须项时只计分（`scored`）。用例得分是各项实际分的加权平均；确定性规则和裁判判断取 1 或 0，裁判打分和脚本采用实际分。权重为 0 或没有得分的项不进分母。没有可计分的项时不返回分数；Agent 运行失败记 0 分，平台未取得证据时无法判定、不计分。
+
+用 `eval case` 查看各项判定和原因。`passRate` 仅统计通过和失败的用例；`averageScore` 对所有有分数的用例取平均，`scoredCases` 是只计分的题数。没有符合条件的用例时，通过率或平均分为 `null`。已有结算保留原始结果。
 
 启动前会预览并向标准错误输出 Agent 回复次数上限。请求的 `repeats` 默认是 1，每题最多运行 5 次，多轮题按最多轮数计算，每次请求最多计划 6000 次 Agent 回复。`maxConcurrency` 应用于每个批次。用 `hoox eval cases <suiteId>` 查用例 ID，把新增题目放进 `caseIds`，再在 `targets` 中指定仍可运行的旧 Revision，即可补跑。省略 `caseIds` 时使用该套件当前版本的全部题目。
 
-用 `hoox eval batches <suiteId> --query limit=20 --json` 查历史批次，并用回执中的 `nextCursor` 续页。用 `hoox eval results <suiteId> --query batchIds=batch_first,batch_second` 比较指定的历史批次。各列的 `passRateDelta` 按两边都判为通过或失败的相同用例计算，`comparedCases` 是参与比较的用例数，与分页和筛选无关。没有共同可判定用例时差值为 `null`。题集版本或评审配置不同时，两项均为 `null`。`passedToUnknownCases` 单独记录基线通过、该批次无法判定的用例数。
+用 `hoox eval batches <suiteId> --query limit=20 --json` 查历史批次，并用回执中的 `nextCursor` 续页。用 `hoox eval results <suiteId> --query batchIds=batch_first,batch_second` 比较指定的批次。`passRateDelta` 比较两边都判为通过或失败的相同用例；`comparedCases` 是参与该项比较的用例数。`averageScoreDelta` 只比较两边都有分的相同用例。两项都以当前批次减基线，不受分页和筛选影响；题集版本或裁判配置不同时，或没有符合该项条件的共同用例时，差值为 `null`。`passedToUnknownCases` 单独记录基线通过、该批次无法判定的用例数。
 
-重复采样可用 `--query sampleGroupId=<id>` 读取同一版本的完整采样组。每题的 `sampleRates` 返回通过、失败、无法判定、取消和等待的次数，通过率以可判定次数为分母。
+重复采样可用 `--query sampleGroupId=<id>` 读取同一版本的完整采样组。每个批次的 `sampleGroup` 提供重复次数 `repeatCount` 和有必须项的题数 `requiredCases`。`passedAtLeastOnceCases`（pass@k）是一题至少一次通过的题数；`passedEveryTimeCases`（pass^k）要求一题在全部 k 次都通过。每个批次的通过率和平均分仅表示该次运行。
 
 ### 多轮评测
 
-先给评测集配置评审模型和评分标准。把下面一行保存到 `cases.jsonl`，运行 `hoox eval add-cases SUITE --input cases.jsonl`，再用 `eval start` 发起、`eval results` 查看结果。
+先给评测集配置裁判模型以扮演用户。把下面一行保存到 `cases.jsonl`，运行 `hoox eval add-cases SUITE --input cases.jsonl`，再用 `eval start` 发起、`eval results` 查看结果。
 
 ```json
 {"name":"改约时间","inputText":"我想把预约改到周五。","goal":"预约号是 1234，想改到周五下午三点。收到改约确认就办完了。","maxTurns":5,"assertions":[{"kind":"text_contains","value":"周五"}]}

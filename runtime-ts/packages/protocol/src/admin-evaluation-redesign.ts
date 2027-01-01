@@ -1492,7 +1492,7 @@ export const evaluationRedesignRoutes = {
     status: 200,
     response: response(
       Type.Object(
-        { outcome: literals("passed", "failed", "unknown"), score: Type.Optional(Rate) },
+        { outcome: literals("passed", "failed", "unknown", "scored"), score: Type.Optional(Rate) },
         strict,
       ),
     ),

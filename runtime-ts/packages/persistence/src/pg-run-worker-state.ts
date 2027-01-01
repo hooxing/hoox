@@ -2291,7 +2291,7 @@ export class PgExecutionPersistence implements ExecutionPersistencePort {
               row?.run_origin === "evaluation" &&
               (
                 await client.query(
-                  "SELECT 1 FROM runtime_evaluation_local_grader_runs WHERE tenant_id=$1 AND run_id=$2",
+                  "SELECT 1 FROM runtime_evaluation_tool_evidence_runs WHERE tenant_id=$1 AND run_id=$2",
                   [input.fence.scope.tenantId, input.fence.scope.runId],
                 )
               ).rowCount === 1

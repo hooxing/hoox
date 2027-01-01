@@ -10,6 +10,24 @@ const parse = (format: "csv" | "jsonl", body: string) =>
   parseEvaluationCaseFile(format, Buffer.from(body));
 
 describe("评测批量文件", () => {
+  it.each(["jsonl", "csv"] as const)(
+    "%s 保留权重、必须项和裁判定义，缺少评分标准时报告路径",
+    (format) => {
+      const item = {
+        ...fixture,
+        assertions: [
+          { kind: "model_check", statement: "说明订单状态", weight: 0, required: false },
+          { kind: "model_score", minimumScore: 0.5 },
+        ] as const,
+      };
+      const portable = { ...item, assertions: [...item.assertions] };
+      const file = renderEvaluationCaseFile(format, [portable]);
+      expect(parse(format, file).report.issues).toMatchObject([{ path: "/assertions/1/rubric" }]);
+      expect(parseEvaluationCaseFile(format, Buffer.from(file), "开发者的评分标准").cases).toEqual([
+        portable,
+      ]);
+    },
+  );
   it("多轮题按 JSONL 往返，拒绝超限轮数和 CSV 丢字段", () => {
     const item = { ...fixture, goal: "确认订单", maxTurns: 20 };
     expect(parse("jsonl", renderEvaluationCaseFile("jsonl", [item])).cases).toEqual([item]);

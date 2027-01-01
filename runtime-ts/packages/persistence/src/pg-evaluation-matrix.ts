@@ -1,4 +1,4 @@
-import type { EvaluationMatrix } from "@hoox/protocol";
+import type { EvaluationBatchSummary, EvaluationMatrix } from "@hoox/protocol";
 import { evaluationPage } from "./pg-evaluation-suites.js";
 import type { PoolClient } from "./postgres.js";
 
@@ -7,8 +7,7 @@ type Row = EvaluationMatrix["rows"][number];
 // 行顺序与用例列表一致：按用例创建时间，并列时按标识。
 export const evaluationMatrixRowsSql = `WITH snapshots AS MATERIALIZED (
   SELECT j.case_id,j.batch_id,j.case_name,j.is_imported,j.outcome,j.score,dialogue.turn_count,dialogue.stop_reason,
-    (j.outcome='unknown' AND r.outcome='unknown'
-      AND COALESCE(r.assertion_results @> '[{"reasonCode":"local_grader_pending"}]'::jsonb,false)) AS waiting_script,
+    (r.evidence_attempt_id<>'' AND r.assertion_results @> '[{"reasonCode":"local_grader_pending"}]'::jsonb) AS waiting_script,
     test_case.created_at AS position
   FROM unnest($1::text[]) AS selected(batch_id)
   JOIN admin_evaluation_matrix_cells j ON j.batch_id=selected.batch_id AND j.suite_id=$2
@@ -108,6 +107,7 @@ export async function readEvaluationMatrixComparisons(
     batch_id: string;
     compared_cases: number;
     passed_difference: number;
+    average_score_delta: number | null;
     passed_to_unknown_cases: number;
   }>(
     `SELECT candidate.batch_id,
@@ -115,6 +115,7 @@ export async function readEvaluationMatrixComparisons(
          AND candidate.outcome IN ('passed','failed'))::int AS compared_cases,
        (count(*) FILTER (WHERE baseline.outcome='failed' AND candidate.outcome='passed')
         - count(*) FILTER (WHERE baseline.outcome='passed' AND candidate.outcome='failed'))::int AS passed_difference,
+       avg(candidate.score-baseline.score)::float8 AS average_score_delta,
        count(*) FILTER (WHERE baseline.outcome='passed' AND candidate.outcome='unknown')::int AS passed_to_unknown_cases
      FROM admin_evaluation_matrix_cells candidate
      JOIN admin_evaluation_matrix_cells baseline ON baseline.suite_id=candidate.suite_id
@@ -124,6 +125,38 @@ export async function readEvaluationMatrixComparisons(
     [suiteId, ids, baselineId],
   );
   return new Map(rows.map((row) => [row.batch_id, row]));
+}
+
+export async function readEvaluationSampleGroups(
+  client: PoolClient,
+  batches: readonly { id: string; sample_group_id: string | null }[],
+) {
+  type Group = NonNullable<EvaluationBatchSummary["sampleGroup"]>;
+  const ids = batches.filter((batch) => batch.sample_group_id !== null).map((batch) => batch.id);
+  if (!ids.length) return new Map<string, Group>();
+  const { rows } = await client.query<Group & { batchId: string }>(
+    `WITH selected AS MATERIALIZED (
+       SELECT id,suite_id,sample_group_id FROM agent_evaluation_runs WHERE id=ANY($1::text[])
+     ), groups AS (
+       SELECT b.suite_id,b.sample_group_id,count(*)::int AS repeats FROM agent_evaluation_runs b
+       WHERE EXISTS(SELECT 1 FROM selected s WHERE (s.suite_id,s.sample_group_id)=(b.suite_id,b.sample_group_id))
+       GROUP BY b.suite_id,b.sample_group_id
+     ), cases AS (
+       SELECT c.suite_id,c.sample_group_id,c.case_id,count(*) FILTER (WHERE c.outcome='passed') AS passes
+       FROM admin_evaluation_sample_group_cases c JOIN groups g USING(suite_id,sample_group_id)
+       GROUP BY c.suite_id,c.sample_group_id,c.case_id HAVING bool_or(c.required)
+     ), counts AS (
+       SELECT g.suite_id,g.sample_group_id,g.repeats,
+         count(c.case_id)::int AS required_cases,count(*) FILTER (WHERE c.passes>0)::int AS at_least_once,
+         count(*) FILTER (WHERE c.passes=g.repeats)::int AS every_time
+       FROM groups g LEFT JOIN cases c USING(suite_id,sample_group_id)
+       GROUP BY g.suite_id,g.sample_group_id,g.repeats
+     ) SELECT s.id AS "batchId",repeats AS "repeatCount",required_cases AS "requiredCases",
+         at_least_once AS "passedAtLeastOnceCases",every_time AS "passedEveryTimeCases"
+       FROM selected s JOIN counts USING(suite_id,sample_group_id)`,
+    [ids],
+  );
+  return new Map(rows.map(({ batchId, ...group }) => [batchId, group]));
 }
 
 export async function readEvaluationSampleRates(

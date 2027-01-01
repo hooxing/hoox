@@ -479,10 +479,10 @@ type Schema_df673f26b7dd7456 = {
   requestId: string;
   data: Schema_c8b777ee478ed0b2 | Schema_e08753920d5e9fdf;
 };
-type Schema_ef4deefa331b8068 = {
+type Schema_f3b3fa370a9e42e6 = {
   version: "v1";
   requestId: string;
-  data: { outcome: "passed" | "failed" | "unknown"; score?: number };
+  data: { outcome: "passed" | "failed" | "unknown" | "scored"; score?: number };
 };
 type Schema_bb9d22d5e20cbf8c = {
   items: Array<Schema_9d2423f76b4ced22>;
@@ -2385,7 +2385,7 @@ export interface Operations {
     headers: Record<string, never>;
     body: { passed: boolean; score?: number; reason: string };
     query: Record<string, never>;
-    response: Schema_ef4deefa331b8068;
+    response: Schema_f3b3fa370a9e42e6;
   };
   listRuns: {
     path: Record<string, never>;

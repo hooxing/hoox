@@ -8,6 +8,7 @@ import {
   judgementHasIssue,
   priorTurnsUnavailableMessage,
   validateEvaluationAssertions,
+  validateEvaluationScoreRubrics,
 } from "@hoox/admin-control";
 import {
   type EvaluationAssertion,
@@ -41,6 +42,7 @@ import { cliRunAccessPredicate, setCliRunAccess } from "./cli-user-app-run-scope
 import { mapPersistenceError, PersistenceError } from "./errors.js";
 import { evaluationProtectedCopyObjectKey } from "./evaluation-attachment-store.js";
 import type { EvaluationAttachmentProxyPort } from "./pg-evaluation-attachment-proxy.js";
+import { readEvaluationReviewerRubric } from "./pg-evaluation-reviewer-config.js";
 import { projectRunScreening } from "./pg-run-screening.js";
 import {
   type Pool,
@@ -1066,7 +1068,14 @@ export async function importCaseFromRealRun(
     const firstPhase = await withTransaction(pool, async (client) => {
       await requireActiveEvaluationAdmin(client, actorUserId);
       const { valid } = await lookup(client, false);
-      if (valid && input.assertions) validateEvaluationAssertions(input.assertions, "/assertions");
+      if (valid && input.assertions) {
+        validateEvaluationAssertions(input.assertions, "/assertions");
+        validateEvaluationScoreRubrics(
+          input.assertions,
+          "/assertions",
+          await readEvaluationReviewerRubric(client, suiteId),
+        );
+      }
       if (!valid)
         return {
           valid: false as const,
@@ -1265,6 +1274,11 @@ export async function importCaseFromRealRun(
       const { valid, exists } = await lookup(client, true);
       if (!valid) throw new EvaluationRedesignError("NOT_FOUND");
       await requireActiveEvaluationAdmin(client, actorUserId);
+      validateEvaluationScoreRubrics(
+        assertions,
+        "/assertions",
+        await readEvaluationReviewerRubric(client, suiteId),
+      );
       // 持有评测集锁后再查一次，并发的重复请求只会留下一道题。
       if (independent?.skipExisting) {
         const existing = await findImportedCase(client, suiteId, input);

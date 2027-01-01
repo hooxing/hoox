@@ -115,11 +115,20 @@ export async function readEvaluationMatrixComparisons(
          AND candidate.outcome IN ('passed','failed'))::int AS compared_cases,
        (count(*) FILTER (WHERE baseline.outcome='failed' AND candidate.outcome='passed')
         - count(*) FILTER (WHERE baseline.outcome='passed' AND candidate.outcome='failed'))::int AS passed_difference,
-       avg(candidate.score-baseline.score)::float8 AS average_score_delta,
+       avg(candidate.score-baseline.score) FILTER (
+         WHERE NOT jsonb_path_exists(candidate_result.assertion_results,'$[*] ? (!exists(@.weight))')
+         AND NOT jsonb_path_exists(baseline_result.assertion_results,'$[*] ? (!exists(@.weight))')
+       )::float8 AS average_score_delta,
        count(*) FILTER (WHERE baseline.outcome='passed' AND candidate.outcome='unknown')::int AS passed_to_unknown_cases
      FROM admin_evaluation_matrix_cells candidate
      JOIN admin_evaluation_matrix_cells baseline ON baseline.suite_id=candidate.suite_id
        AND baseline.case_id=candidate.case_id AND baseline.batch_id=$3
+     LEFT JOIN agent_evaluation_results candidate_result
+       ON (candidate_result.evaluation_run_id,candidate_result.suite_id,candidate_result.case_id)=
+          (candidate.batch_id,candidate.suite_id,candidate.case_id)
+     LEFT JOIN agent_evaluation_results baseline_result
+       ON (baseline_result.evaluation_run_id,baseline_result.suite_id,baseline_result.case_id)=
+          (baseline.batch_id,baseline.suite_id,baseline.case_id)
      WHERE candidate.suite_id=$1 AND candidate.batch_id=ANY($2) AND candidate.batch_id<>$3
      GROUP BY candidate.batch_id`,
     [suiteId, ids, baselineId],

@@ -1112,6 +1112,7 @@ export class PgEvaluationRepository {
           for (const target of input.targets) {
             const repeats = input.repeats ?? 1;
             const sampleGroupId = repeats > 1 ? `eval_samples_${randomUUID()}` : undefined;
+            const batchIds: string[] = [];
             for (let sample = 0; sample < repeats; sample++) {
               const id = `eval_batch_${randomUUID()}`;
               const inputForSample = {
@@ -1124,6 +1125,9 @@ export class PgEvaluationRepository {
               };
               if (!(await this.startRunInTransaction(client, actor, inputForSample, true)))
                 throw new EvaluationRedesignError("NOT_FOUND");
+              batchIds.push(id);
+            }
+            for (const id of batchIds) {
               batches.push(await this.getBatchInTransaction(client, suiteId, id));
             }
           }

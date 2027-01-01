@@ -291,15 +291,15 @@ export class PgEvaluationDriver {
         const { rows } = await client.query<{ evidence_json: string | null }>(
           `SELECT CASE WHEN sum(octet_length(evidence_json)) OVER (ORDER BY occurred_at,call_id)<=$2
               THEN evidence_json END AS evidence_json
-           FROM (SELECT * FROM admin_evaluation_reviewer_tool_results ORDER BY occurred_at,call_id LIMIT $1) bounded
+           FROM (SELECT * FROM admin_evaluation_reviewer_tool_results WHERE evidence_json IS DISTINCT FROM 'null'
+             ORDER BY occurred_at,call_id LIMIT $1) bounded
            ORDER BY occurred_at,call_id`,
           [129 - calls.length, 128 * 1024 - bytes],
         );
         if (rows.length + calls.length > 128) return "未提供";
         for (const { evidence_json: json } of rows) {
-          if (json === null || json === "null") return "未提供";
+          if (json === null) return "未提供";
           bytes += Buffer.byteLength(json);
-          if (bytes > 128 * 1024) return "未提供";
           const { tool, request, response } = JSON.parse(json) as {
             tool: string;
             request: unknown;

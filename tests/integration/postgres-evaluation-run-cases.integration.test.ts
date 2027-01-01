@@ -2476,7 +2476,7 @@ describe("批量把真实运行加入评测集", () => {
     }
   });
 
-  it("重复组只统计有必须项的题，并分别比较通过率和匹配题的得分", async () => {
+  it.each(["weighted", "mixed"])("重复组的得分对比只统计新口径的共同题：%s", async (mode) => {
     const suite = await repo.independent.createSuite(adminUser, {
       name: "重复评分",
       description: "",
@@ -2504,7 +2504,7 @@ describe("批量把真实运行加入评测集", () => {
         repeats: 2,
         targets: [{ definitionId, revisionId }],
       },
-      `weighted-repeats-${suffix}`,
+      `weighted-repeats-${mode}-${suffix}`,
     );
     const baseline = required(batch.batches[0], "缺少基线批次");
     const candidate = required(batch.batches[1], "缺少待比较批次");
@@ -2526,10 +2526,17 @@ describe("批量把真实运行加入评测集", () => {
       }
       await driver.process(lease);
     }
-    const matrix = await repo.getMatrix(adminUser, suite.suiteId, {
+    if (mode === "mixed")
+      await query(
+        `UPDATE agent_evaluation_results SET assertion_results=jsonb_build_array((assertion_results->0)-'weight')
+         WHERE evaluation_run_id=$1 AND case_id=$2`,
+        [baseline.batchId, saved.changedCaseIds[1]],
+      );
+    const selection = {
       batchIds: [baseline.batchId, candidate.batchId].join(","),
       baselineBatchId: baseline.batchId,
-    });
+    };
+    const matrix = await repo.getMatrix(adminUser, suite.suiteId, selection);
     expect(matrix.columns).toMatchObject([
       { passedCases: 2, scoredCases: 1, passRate: 1, averageScore: 2 / 3, averageScoreDelta: null },
       {
@@ -2539,7 +2546,7 @@ describe("批量把真实运行加入评测集", () => {
         passRate: 0.5,
         averageScore: 1 / 3,
         passRateDelta: -0.5,
-        averageScoreDelta: -1 / 3,
+        averageScoreDelta: mode === "weighted" ? -1 / 3 : 0,
         sampleGroup: {
           repeatCount: 2,
           requiredCases: 2,
@@ -2555,9 +2562,59 @@ describe("批量把真实运行加入评测集", () => {
       { outcome: "scored", score: 0 },
       { outcome: "scored", score: 0 },
     ]);
+    if (mode === "mixed") {
+      await query(
+        `UPDATE agent_evaluation_results SET assertion_results=jsonb_build_array((assertion_results->0)-'weight')
+         WHERE evaluation_run_id=$1 AND jsonb_array_length(assertion_results)>0`,
+        [candidate.batchId],
+      );
+      expect((await repo.getMatrix(adminUser, suite.suiteId, selection)).columns[1]).toMatchObject({
+        comparedCases: 2,
+        passRateDelta: -0.5,
+        averageScoreDelta: null,
+      });
+    }
   });
 
-  it.each(["off", "on", "missing"] as const)(
+  it("启动回执中的每个批次都返回完整的重复组次数", async () => {
+    const suite = await repo.independent.createSuite(adminUser, {
+      name: "重复跑回执",
+      description: "",
+    });
+    const saved = await repo.independent.updateCases(adminUser, suite.suiteId, {
+      expectedContentVersion: suite.contentVersion,
+      operations: [
+        {
+          op: "add",
+          value: {
+            name: "题目",
+            inputText: "执行",
+            attachments: [],
+            assertions: [{ kind: "text_contains", value: "完成" }],
+          },
+        },
+      ],
+    });
+    const { batches } = await repo.launchBatches(
+      adminUser,
+      suite.suiteId,
+      {
+        expectedContentVersion: saved.contentVersion,
+        maxConcurrency: 1,
+        repeats: 3,
+        targets: [{ definitionId, revisionId }],
+      },
+      `launch-repeats-${suffix}`,
+    );
+    try {
+      expect(batches.map((batch) => batch.sampleGroup?.repeatCount)).toEqual([3, 3, 3]);
+    } finally {
+      for (const batch of batches)
+        await repo.cancelIndependentBatch(adminUser, suite.suiteId, batch.batchId);
+    }
+  });
+
+  it.each(["off", "on", "missing", "not_dispatched"] as const)(
     "裁判工具材料开关 %s 只影响本题已审计的指定返回",
     async (mode) => {
       const { configuredRevision, configured } = await toolFixture();
@@ -2616,6 +2673,30 @@ describe("批量把真实运行加入评测集", () => {
         "工具返回错误",
         mode === "missing" ? undefined : configured.toolName,
       );
+      if (mode === "not_dispatched")
+        await query(
+          `WITH fence AS (
+            INSERT INTO execution_workspace_fences(tenant_id,attempt_id,run_id,thread_id,workspace_id,root_run_id,
+              lease_epoch,initial_expires_at)
+            SELECT tenant_id,attempt_id,run_id,thread_id,workspace_id,root_run_id,1,now()+interval '1 minute'
+            FROM execution_attempts WHERE attempt_id=$1 AND tenant_id=$2 RETURNING *
+          ), claim AS (
+            INSERT INTO run_claims(tenant_id,attempt_id,run_id,thread_id,workspace_id,root_run_id,
+              worker_id,claim_token,claim_epoch,workspace_lease_epoch,expires_at,released_at)
+            SELECT tenant_id,attempt_id,run_id,thread_id,workspace_id,root_run_id,
+              'test-worker',attempt_id,1,lease_epoch,initial_expires_at,now() FROM fence RETURNING *
+          ), permit AS (
+            INSERT INTO external_effect_permits(tenant_id,attempt_id,permit_id,effect,call_id,tool_name,
+              args_digest,attempt_version,run_claim_token,run_claim_epoch,workspace_root_run_id,workspace_lease_epoch,
+              tool_version_id,issued_at,expires_at,consumed_at)
+            SELECT tenant_id,attempt_id,'permit-not-dispatched','tool_execution','not-dispatched',$3,
+              repeat('a',64),0,claim_token,claim_epoch,root_run_id,workspace_lease_epoch,$4,now(),expires_at,now()
+            FROM claim RETURNING tenant_id,attempt_id,call_id
+          )
+          INSERT INTO evaluation_local_grader_evidence(tenant_id,attempt_id,call_id,evidence_json,expires_at)
+          SELECT tenant_id,attempt_id,call_id,'null',now()+interval '1 day' FROM permit`,
+          [`attempt_${lease.plannedRunId}`, adminTenant, configured.toolName, toolVersion],
+        );
       await driver.process(lease);
       expect(reviews).toHaveLength(1);
       if (mode === "off") expect(reviews[0]).not.toHaveProperty("toolResults");

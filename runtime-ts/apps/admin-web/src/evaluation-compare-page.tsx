@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Alert, Button, Segmented, Spin } from "antd";
 import { useState } from "react";
 import { displayError } from "./admin-error-message.js";
-import { AgentAvatar, formatRelativeAgentTime, VersionBadge, versionKindFor } from "./agent-ui.js";
+import { formatRelativeAgentTime, VersionBadge, versionKindFor } from "./agent-ui.js";
 import type { EvaluationRedesignApiContract } from "./evaluation-redesign-api.js";
 import {
   evaluationRedesignKey,
@@ -14,7 +14,6 @@ import {
   CaseDrawer,
   OutcomeTag,
   RevokedNotice,
-  ScoreBar,
   useBatchMatrix,
   useEvaluationView,
   useRevokeOnDenied,
@@ -30,7 +29,7 @@ export interface EvaluationComparePageProps {
   readonly onlineRevisionId: string | undefined;
   readonly onSwap: () => void;
   readonly onOpenBatch: (definitionId: string, batchId: string) => void;
-  readonly onOpenSuite: (suiteId: string) => void;
+  readonly onOpenSuite: (suiteId: string, caseId?: string) => void;
   readonly onOpenRun?: ((tenantId: string, runId: string) => void) | undefined;
   readonly openCase?: { readonly batchId: string; readonly caseId: string } | undefined;
   readonly onOpenCase: (next: { batchId: string; caseId: string } | undefined) => void;
@@ -56,7 +55,7 @@ function SessionEvaluationComparePage({
 }: EvaluationComparePageProps) {
   const { t } = useAdminCopy();
   const view = useEvaluationView(api);
-  const [filter, setFilter] = useState<"all" | "changed" | "regressed">("all");
+  const [filter, setFilter] = useState<"all" | "changed" | "scores" | "regressed">("all");
   const options = { gcTime: 0, staleTime: 0, retry: false } as const;
   const suite = useQuery({
     ...options,
@@ -116,12 +115,30 @@ function SessionEvaluationComparePage({
     cells: batchIds.map((id) => row.cells.find((cell) => cell.batchId === id)),
   }));
   const change = (item: (typeof rows)[number]) => item.cells[1]?.change ?? "unchanged";
+  /** 两边都有得分时才算差，按界面显示的两位小数比较。 */
+  const scoreDelta = (item: (typeof rows)[number]) => {
+    const [left, right] = item.cells.map((cell) => cell?.score);
+    return left === undefined || right === undefined
+      ? undefined
+      : Math.round(right * 100) / 100 - Math.round(left * 100) / 100;
+  };
   const changed = rows.filter((item) => change(item) !== "unchanged");
   const regressed = rows.filter((item) => change(item) === "regressed");
   const improved = rows.filter((item) => change(item) === "improved");
-  const shown = filter === "all" ? rows : filter === "changed" ? changed : regressed;
+  const deltas = rows.map(scoreDelta);
+  const raised = deltas.filter((delta) => delta !== undefined && delta > 0.001).length;
+  const lowered = deltas.filter((delta) => delta !== undefined && delta < -0.001).length;
+  const filtered = {
+    all: rows,
+    changed,
+    scores: rows.filter((item) => Math.abs(scoreDelta(item) ?? 0) > 0.001),
+    regressed,
+  };
+  const shown = filtered[filter];
+  const revisionNumber = (column: typeof base) =>
+    revisions.data?.find((item) => item.batchId === column.batchId)?.revision;
   const badge = (column: typeof base) => {
-    const revision = revisions.data?.find((item) => item.batchId === column.batchId)?.revision;
+    const revision = revisionNumber(column);
     return revision === undefined ? null : (
       <VersionBadge
         revision={revision}
@@ -132,10 +149,12 @@ function SessionEvaluationComparePage({
       />
     );
   };
+  const columnLabel = (column: typeof base, fallback: string) => {
+    const revision = revisionNumber(column);
+    return revision === undefined ? fallback : t("versionN", revision);
+  };
   const revisionInfo = (column: typeof base) => {
-    const sequenceNumber = revisions.data?.find(
-      (item) => item.batchId === column.batchId,
-    )?.revision;
+    const sequenceNumber = revisionNumber(column);
     return sequenceNumber === undefined
       ? undefined
       : {
@@ -147,26 +166,40 @@ function SessionEvaluationComparePage({
   };
   const agentName = (definitionId: string) =>
     agents.data?.items.find((item) => item.definitionId === definitionId)?.displayName;
-  const names = [...new Set([base, other].map((c) => agentName(c.target.definitionId)))];
-  const card = (column: typeof base, label: string) => (
-    <section className="ev-card ev-compare-card" aria-label={label}>
-      <button type="button" onClick={() => onOpenBatch(column.target.definitionId, column.batchId)}>
-        <span className="ev-compare-head">
-          <span className="ev-pill">{label}</span> {badge(column)}
-          <RightOutlined aria-hidden="true" />
-        </span>
-        <span className="ev-big">
-          <strong>{column.passedCases}</strong>
-          <span>/ {t("evrCases", column.totalCases)}</span>
-        </span>
-        <ScoreBar
-          passed={column.passedCases}
-          failed={column.failedCases}
-          total={column.totalCases}
-        />
+  const acrossAgents = base.target.definitionId !== other.target.definitionId;
+  const side = (column: typeof base) => (
+    <>
+      {acrossAgents && <span>{agentName(column.target.definitionId)}</span>}
+      {badge(column)}
+    </>
+  );
+  const openBatch = (column: typeof base) =>
+    onOpenBatch(column.target.definitionId, column.batchId);
+  const draft = [other, base].find((column) => column.target.revisionStatus === "draft");
+  const passRate = (column: typeof base, label: string) => (
+    <button type="button" aria-label={label} onClick={() => openBatch(column)}>
+      <span className="ev-big">
+        {column.passRate === null ? (
+          <strong>—</strong>
+        ) : (
+          <>
+            <strong>{Math.round(column.passRate * 100)}</strong>
+            <span>%</span>
+          </>
+        )}
+      </span>
+      <small>
+        {t("evalCasesOf", column.passedCases, column.passedCases + column.failedCases)} ·{" "}
         <time dateTime={column.createdAt}>{formatRelativeAgentTime(column.createdAt, t)}</time>
-      </button>
-    </section>
+      </small>
+    </button>
+  );
+  const averageScore = (column: typeof base) => (
+    <span className="ev-big">
+      <strong>
+        {typeof column.averageScore === "number" ? column.averageScore.toFixed(2) : "—"}
+      </strong>
+    </span>
   );
   const drawerColumn = columns.find((column) => column?.batchId === open?.batchId);
 
@@ -179,91 +212,136 @@ function SessionEvaluationComparePage({
           </span>
           {suite.data.name} <RightOutlined />
         </button>
-        {names.map(
-          (name) =>
-            name && (
-              <span className="ev-pill" key={name}>
-                <AgentAvatar name={name} size="sm" /> {name}
-              </span>
-            ),
-        )}
+        {side(base)}
+        <span aria-hidden="true">→</span>
+        {side(other)}
         {other.suiteVersionDiffers && (
           <span className="ev-pill is-warning">{t("evrSuiteChanged")}</span>
         )}
         {other.reviewerConfigDiffers && (
           <span className="ev-pill is-warning">{t("evrReviewerChanged")}</span>
         )}
+        <span className="ev-spacer" />
+        <Button icon={<SwapOutlined />} onClick={onSwap}>
+          {t("evrSwap")}
+        </Button>
+        {draft && <Button onClick={() => openBatch(draft)}>{t("evalViewDraftResult")}</Button>}
       </div>
       <div className="ev-compare">
-        {card(base, t("evrBase"))}
-        <div className="ev-compare-middle">
-          <span className="ev-tag is-passed">▲ {t("evrImproved", improved.length)}</span>
-          <span className="ev-tag is-failed">▼ {t("evrRegressed", regressed.length)}</span>
-          <Button icon={<SwapOutlined />} onClick={onSwap}>
-            {t("evrSwap")}
-          </Button>
-        </div>
-        {card(other, t("evrCompare"))}
+        <section className="ev-card ev-compare-card" aria-label={t("evalPassRate")}>
+          <h3>{t("evalPassRate")}</h3>
+          <div className="ev-compare-values">
+            {passRate(base, t("evrBase"))}
+            <span aria-hidden="true">→</span>
+            {passRate(other, t("evrCompare"))}
+            <p>
+              <span>{t("evrImproved", improved.length)}</span>
+              <span>{t("evrRegressed", regressed.length)}</span>
+            </p>
+          </div>
+        </section>
+        {[base, other].some((column) => typeof column.averageScore === "number") && (
+          <section className="ev-card ev-compare-card" aria-label={t("evalAverageScore")}>
+            <h3>{t("evalAverageScore")}</h3>
+            <div className="ev-compare-values">
+              {averageScore(base)}
+              <span aria-hidden="true">→</span>
+              {averageScore(other)}
+              {deltas.some((delta) => delta !== undefined) && (
+                <p>
+                  <span>{t("evalScoreRaised", raised)}</span>
+                  <span>{t("evalScoreLowered", lowered)}</span>
+                </p>
+              )}
+            </div>
+          </section>
+        )}
       </div>
       <section className="ev-card">
         <Segmented
           value={filter}
           onChange={(value) => setFilter(value as typeof filter)}
           options={[
-            { value: "all", label: t("evrAll", rows.length) },
-            { value: "changed", label: t("evrOnlyChanged", changed.length) },
-            { value: "regressed", label: t("evrOnlyRegressed", regressed.length) },
+            { value: "all", label: t("evalFilterAll") },
+            { value: "changed", label: t("evalFilterPassChanged") },
+            { value: "scores", label: t("evalFilterScoreChanged") },
+            { value: "regressed", label: t("evrTurnedFailed") },
           ]}
         />
-        <table className="ev-table">
-          <thead>
-            <tr>
-              <th>{t("evrCase")}</th>
-              <th>{badge(base) ?? t("evrBase")}</th>
-              <th>{badge(other) ?? t("evrCompare")}</th>
-              <th>{t("evrChange")}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {shown.map((item) => (
-              <tr key={item.row.caseId}>
-                <th scope="row">{item.row.name}</th>
-                {item.cells.map((cell, index) => (
-                  <td key={batchIds[index]}>
-                    {cell && !cell.canOpenDetail && <OutcomeTag outcome={cell.outcome} />}
-                    {cell?.canOpenDetail && (
-                      <button
-                        type="button"
-                        onClick={() => setOpen({ batchId: cell.batchId, caseId: item.row.caseId })}
-                      >
-                        <OutcomeTag
-                          outcome={cell.outcome}
-                          waitingForScript={cell.waitingForScript}
-                        />
-                        <RightOutlined aria-hidden="true" />
-                      </button>
-                    )}
-                  </td>
-                ))}
-                <td>
-                  {change(item) === "improved" && (
-                    <span className="ev-tag is-passed">▲ {t("evrTurnedPassed")}</span>
-                  )}
-                  {change(item) === "regressed" && (
-                    <span className="ev-tag is-failed">▼ {t("evrTurnedFailed")}</span>
-                  )}
-                  {item.cells[1]?.changeReason === "passed_to_unknown" ? (
-                    <span className="ev-pill is-warning">{t("evaluationPassedToUnknown")}</span>
-                  ) : item.cells[1]?.changeReason === "coverage_change" ? (
-                    <span className="ev-pill">{t("coverageChange")}</span>
-                  ) : (
-                    change(item) === "changed" && <span className="ev-pill">{t("evrChanged")}</span>
-                  )}
-                </td>
+        <div className="ev-table-wrap">
+          <table className="ev-table ev-diff-table">
+            <thead>
+              <tr>
+                <th rowSpan={2}>{t("evrCase")}</th>
+                <th colSpan={2}>{t("passed")}</th>
+                <th colSpan={3} className="ev-split">
+                  {t("evrScore")}
+                </th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+              <tr>
+                <th>{columnLabel(base, t("evrBase"))}</th>
+                <th>{columnLabel(other, t("evrCompare"))}</th>
+                <th className="ev-num ev-split">{columnLabel(base, t("evrBase"))}</th>
+                <th className="ev-num">{columnLabel(other, t("evrCompare"))}</th>
+                <th className="ev-num">{t("evalScoreDelta")}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {shown.map((item) => {
+                const delta = scoreDelta(item);
+                const reason = item.cells[1]?.changeReason;
+                return (
+                  <tr key={item.row.caseId}>
+                    <th scope="row">
+                      {item.row.name}
+                      {reason === "passed_to_unknown" && (
+                        <span className="ev-pill is-warning">{t("evaluationPassedToUnknown")}</span>
+                      )}
+                      {reason === "coverage_change" && (
+                        <span className="ev-pill">{t("coverageChange")}</span>
+                      )}
+                    </th>
+                    {item.cells.map((cell, index) => (
+                      <td key={batchIds[index]}>
+                        {cell && !cell.canOpenDetail && <OutcomeTag outcome={cell.outcome} />}
+                        {cell?.canOpenDetail && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setOpen({ batchId: cell.batchId, caseId: item.row.caseId })
+                            }
+                          >
+                            <OutcomeTag
+                              outcome={cell.outcome}
+                              waitingForScript={cell.waitingForScript}
+                            />
+                          </button>
+                        )}
+                      </td>
+                    ))}
+                    {item.cells.map((cell, index) => (
+                      <td
+                        key={batchIds[index]}
+                        className={index === 0 ? "ev-num ev-split" : "ev-num"}
+                      >
+                        {cell?.score === undefined ? "—" : cell.score.toFixed(2)}
+                      </td>
+                    ))}
+                    <td className="ev-num ev-delta">
+                      {delta === undefined ? (
+                        "—"
+                      ) : Math.abs(delta) < 0.001 ? (
+                        <span>0</span>
+                      ) : (
+                        <strong>{`${delta > 0 ? "+" : "−"}${Math.abs(delta).toFixed(2)}`}</strong>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
       </section>
       {open && drawerColumn && (
         <CaseDrawer
@@ -284,6 +362,7 @@ function SessionEvaluationComparePage({
           onClose={() => setOpen(undefined)}
           onAccessRevoked={view.revoke}
           onOpenRun={onOpenRun}
+          onEditChecks={(caseId) => onOpenSuite(suiteId, caseId)}
         />
       )}
     </div>

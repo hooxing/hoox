@@ -88,5 +88,18 @@
   "回复没有按用户分组拆分，问题里要的贡献比例缺失。": "The reply did not split riders by group, so the requested share is missing.",
   "陈可": "Chen Ke",
   "整理成带月度趋势图的 Word 报告。": "Put it in a Word report with a monthly trend chart.",
-  "运营空间": "Operations"
+  "运营空间": "Operations",
+  "写明了两年的租借总量": "States the ride totals for both years",
+  "说明了对比覆盖哪几个月": "Says which months the comparison covers",
+  "口径说明是否清楚": "Is the counting method explained clearly",
+  "趋势图按月标出了两年数据": "The trend chart shows both years month by month",
+  "读者是运营团队；数字以提供的 CSV 为准。": "The readers are the operations team. Figures must match the provided CSV.",
+  "回复列出了两年各自的租借总量。": "The reply states the ride total for each year.",
+  "回复只给了增幅，没有写两年总量。": "The reply gives only the growth rate, not the yearly totals.",
+  "回复说明按 1–12 月逐月对比。": "The reply says it compares January to December month by month.",
+  "回复没有写覆盖哪些月份。": "The reply does not say which months are covered.",
+  "分组口径和计算方式都讲清楚了。": "The user groups and the calculation are both explained.",
+  "只说了用户增多，没讲按什么口径拆分。": "It only says riders increased, not how the split was counted.",
+  "图里按月画出了两年的数据。": "The chart plots both years month by month.",
+  "图里只有全年合计，看不到按月走势。": "The chart shows only yearly totals, not the monthly trend."
 }

@@ -1,10 +1,4 @@
 import { RightOutlined } from "@ant-design/icons";
-import { AgentAvatar } from "./agent-ui.js";
-import { adminNotice, errorNotice, useAdminNotice } from "./i18n/notice.js";
-import { displayError } from "./admin-error-message.js";
-import { agentOptionLabel, historyAgentOptions, toAgentOption } from "./agent-options.js";
-import { zh, useAdminCopy } from "./i18n/copy.js";
-import { WorkspacePageHead } from "./workspace-page-head.js";
 import type { EvaluationReviewerModelOption, EvaluationSuiteSummary } from "@hoox/protocol";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -22,6 +16,9 @@ import {
   Typography,
 } from "antd";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { displayError } from "./admin-error-message.js";
+import { agentOptionLabel, historyAgentOptions, toAgentOption } from "./agent-options.js";
+import { AgentAvatar } from "./agent-ui.js";
 import type {
   EvaluationRedesignAgentApiContract,
   EvaluationRedesignApiContract,
@@ -35,7 +32,10 @@ import {
   useEvaluationSessionIdentity,
   usePurgeEvaluationSession,
 } from "./evaluation-redesign-session.js";
+import { useAdminCopy, zh } from "./i18n/copy.js";
+import { adminNotice, errorNotice, useAdminNotice } from "./i18n/notice.js";
 import { PlatformDate } from "./platform-page.js";
+import { WorkspacePageHead } from "./workspace-page-head.js";
 
 export interface EvaluationSuitesPageProps {
   readonly api: EvaluationRedesignApiContract;
@@ -478,13 +478,17 @@ function CreateSuiteModal({
       const trimmedName = name.trim();
       if (!trimmedName) throw new Error(t("suiteNameMissing"));
       const matchedModel = models?.find((item) => reviewerModelKey(item) === selectedModelKey);
-      if (matchedModel && rubric.trim().length === 0) {
-        throw new Error(t("criteriaRequiredWithJudge"));
-      }
       return api.createSuite({
         name: trimmedName,
         description: description.trim(),
-        ...(matchedModel ? { reviewer: { model: matchedModel, rubric: rubric.trim() } } : {}),
+        ...(matchedModel
+          ? {
+              reviewer: {
+                model: matchedModel,
+                ...(rubric.trim() ? { rubric: rubric.trim() } : {}),
+              },
+            }
+          : {}),
       });
     },
     onSuccess: async (created) => {
@@ -533,9 +537,9 @@ function CreateSuiteModal({
         {models && (
           <>
             <div className="eval-field">
-              <span>{t("defaultJudgeModelOptional")}</span>
+              <span>{t("judgeModel")}</span>
               <Select
-                aria-label={t("newSuiteJudgeModel")}
+                aria-label={t("judgeModel")}
                 allowClear
                 placeholder={t("judgeModelNeededHint")}
                 value={selectedModelKey}
@@ -548,11 +552,11 @@ function CreateSuiteModal({
             </div>
             {selectedModelKey && (
               <div className="eval-field">
-                <span>{t("generalGradingCriteria")}</span>
+                <span>{t("judgeNotesOptional")}</span>
                 <Input.TextArea
-                  aria-label={t("newSuiteCriteria")}
+                  aria-label={t("judgeNotesOptional")}
                   rows={3}
-                  placeholder={t("newSuiteCriteriaPlaceholder")}
+                  placeholder={t("judgeNotesHint")}
                   value={rubric}
                   onChange={(event) => setRubric(event.target.value)}
                 />

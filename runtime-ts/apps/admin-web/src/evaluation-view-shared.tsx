@@ -196,6 +196,7 @@ export function CaseDrawer({
   onClose,
   onAccessRevoked,
   onOpenRun,
+  onEditChecks,
 }: {
   readonly api: EvaluationRedesignApiContract;
   readonly session: string;
@@ -213,6 +214,7 @@ export function CaseDrawer({
   readonly onClose: () => void;
   readonly onAccessRevoked: () => void;
   readonly onOpenRun?: ((tenantId: string, runId: string) => void) | undefined;
+  readonly onEditChecks?: ((caseId: string) => void) | undefined;
 }) {
   const index = caseIds.indexOf(caseId);
   const step = (delta: number) => {
@@ -241,6 +243,7 @@ export function CaseDrawer({
       onClose={onClose}
       onAccessRevoked={onAccessRevoked}
       {...(onOpenRun ? { onOpenRun } : {})}
+      {...(onEditChecks ? { onEditChecks: () => onEditChecks(caseId) } : {})}
     />
   );
 }

@@ -301,7 +301,9 @@ export function AgentPublishModal({
             />
           ) : targetRevisionBatch.status === "completed" &&
             targetRevisionBatch.totalCases > 0 &&
-            targetRevisionBatch.passedCases === targetRevisionBatch.totalCases ? (
+            targetRevisionBatch.passedCases + (targetRevisionBatch.scoredCases ?? 0) ===
+              targetRevisionBatch.totalCases &&
+            targetRevisionBatch.passedCases > 0 ? (
             <Alert
               type="success"
               showIcon

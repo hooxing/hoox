@@ -448,7 +448,11 @@ describe("评测改版前端安全行为（迁移 D5 与 #129 不变量）", () 
       );
       await settle();
 
-      act(() => button(page, "下载受保护副本").click());
+      act(() => page.querySelector<HTMLTableRowElement>("tbody tr.eval-case-row")?.click());
+      const drawer = document.body.querySelector<HTMLElement>(".eval-case-drawer");
+      if (!drawer) throw new Error("题目抽屉没有打开");
+      act(() => button(drawer, "附件1").click());
+      act(() => button(drawer, "下载受保护副本").click());
       const firstCall = downloadAttachment.mock.calls[0];
       expect(firstCall?.slice(0, 3)).toEqual(["suite_refund", "case_refund", "copy_fixture"]);
       expect(firstCall?.[3]?.aborted).toBe(false);
@@ -465,7 +469,7 @@ describe("评测改版前端安全行为（迁移 D5 与 #129 不变量）", () 
         pending.resolve(new Blob(["旧会话机密附件"]));
         await settle();
       } else {
-        act(() => button(page, "下载受保护副本").click());
+        act(() => button(drawer, "下载受保护副本").click());
         const secondSignal = downloadAttachment.mock.calls[1]?.[3];
         expect(secondSignal?.aborted).toBe(false);
         await act(async () => {
@@ -558,9 +562,9 @@ describe("评测改版前端安全行为（迁移 D5 与 #129 不变量）", () 
       );
       await flush(10);
 
-      const nameInputBefore = page.querySelector<HTMLTextAreaElement>(
-        '[aria-label="题目名称 测试退款请求"]',
-      );
+      act(() => page.querySelector<HTMLTableRowElement>("tbody tr.eval-case-row")?.click());
+      const nameSelector = '.eval-case-drawer input[aria-label="题目名称"]';
+      const nameInputBefore = document.body.querySelector(nameSelector);
       if (!nameInputBefore) throw new Error("未挂载题目输入框");
       expect(button(page, "从真实对话导入").disabled).toBe(false);
 
@@ -572,9 +576,7 @@ describe("评测改版前端安全行为（迁移 D5 与 #129 不变量）", () 
       expect(getImportSourceAccess).toHaveBeenCalledTimes(2);
 
       // 后台重拉在途期间，DOM 节点保持同一实例，绝不闪烁卸载
-      expect(page.querySelector<HTMLTextAreaElement>('[aria-label="题目名称 测试退款请求"]')).toBe(
-        nameInputBefore,
-      );
+      expect(document.body.querySelector(nameSelector)).toBe(nameInputBefore);
       expect(button(page, "从真实对话导入").disabled).toBe(false);
       expect(page.textContent).not.toContain("正在确认评测集权限");
 
@@ -584,9 +586,7 @@ describe("评测改版前端安全行为（迁移 D5 与 #129 不变量）", () 
       pendingCases.resolve(evaluationRedesignFixtures.casesVisible.data);
       pendingImportAccess.resolve({ contentAccess: true });
       await flush(10);
-      expect(page.querySelector<HTMLTextAreaElement>('[aria-label="题目名称 测试退款请求"]')).toBe(
-        nameInputBefore,
-      );
+      expect(document.body.querySelector(nameSelector)).toBe(nameInputBefore);
 
       // 再到「一次评测」页打开题目抽屉，验证抽屉后台降权立即隐藏
       const runPage = render(<EvaluationRunHarness api={api} />);

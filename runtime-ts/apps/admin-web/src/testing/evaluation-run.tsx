@@ -32,7 +32,8 @@ export function EvaluationRunHarness({
         onCase={setCaseId}
         onOpenBatch={() => {}}
         onOpenSuite={() => {}}
-        onOpenAgent={() => {}}
+        onRelaunch={() => {}}
+        onCompare={() => {}}
         onOpenRun={onOpenRun}
       />
     </MemoryRouter>

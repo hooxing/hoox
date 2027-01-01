@@ -1,3 +1,11 @@
+import {
+  CheckOutlined,
+  CloseOutlined,
+  LeftOutlined,
+  MinusOutlined,
+  QuestionOutlined,
+  RightOutlined,
+} from "@ant-design/icons";
 import { AssistantMarkdown } from "@hoox/chat-ui/markdown";
 import type {
   EvaluationMatrix,
@@ -23,7 +31,6 @@ import type {
   EvaluationTrajectoryP2Page,
 } from "./evaluation-redesign-api.js";
 import {
-  assertionKindLabel,
   assertionReasonCodeLabels,
   evaluationRedesignKey,
   evaluationRedesignReauthorize,
@@ -301,6 +308,88 @@ function FailedAssertionComparison({
   );
 }
 
+type CaseAssertion = EvaluationRedesignResponse<"getBatchCase">["data"]["assertions"][number];
+type CaseOutcome = EvaluationRedesignResponse<"getBatchCase">["data"]["outcome"];
+
+const formatPoints = (value: number) => String(Number(value.toFixed(2)));
+
+const verdictIcons: Partial<Record<CaseOutcome, typeof CheckOutlined>> = {
+  passed: CheckOutlined,
+  failed: CloseOutlined,
+  unknown: QuestionOutlined,
+};
+
+/** 裁判判断答「信息不足」时没有失败原因码；其余无法判定是平台或证据问题。 */
+function isInsufficient(
+  item: CaseAssertion,
+  assertion: EvaluationRedesignAssertion | undefined,
+): boolean {
+  return item.outcome === "unknown" && !item.reasonCode && assertion?.kind === "model_check";
+}
+
+function checkTitle(assertion: EvaluationRedesignAssertion, t: AdminTranslate): string {
+  if (assertion.kind === "model_score") {
+    return `${assertion.rubric ?? t("assertionJudgeScore")}${t("evalCheckMin", assertion.minimumScore)}`;
+  }
+  if (assertion.kind === "tool_called_args") {
+    return t("evalToolArgsTitle", assertion.toolName, JSON.stringify(assertion.expectedArgs));
+  }
+  return summarizeAssertion(assertion, t);
+}
+
+/** 得分与合计只用结果里记录的权重；历史结果没有权重时不推算。 */
+function summarizeScoring(
+  assertions: readonly CaseAssertion[],
+  configured: readonly EvaluationRedesignAssertion[] | undefined,
+  score: number | undefined,
+  t: AdminTranslate,
+) {
+  const weighted = assertions.some(
+    (item) => item.weight !== undefined || item.required !== undefined,
+  );
+  let weight = 0;
+  let points = 0;
+  let excluded = 0;
+  let insufficient = 0;
+  for (const item of assertions) {
+    const itemWeight = item.weight ?? 1;
+    if (itemWeight === 0) continue;
+    if (item.score === undefined) {
+      excluded += 1;
+      if (isInsufficient(item, configured?.[item.assertionIndex])) insufficient += 1;
+    } else {
+      weight += itemWeight;
+      points += item.score * itemWeight;
+    }
+  }
+  const notes: string[] = [];
+  // 只在能还原出后端得分时写出算式。
+  if (weighted && weight > 0 && score?.toFixed(2) === (points / weight).toFixed(2)) {
+    notes.push(t("evalFormula", formatPoints(points), formatPoints(weight)));
+  }
+  if (weighted && excluded > 0) {
+    notes.push(
+      t(insufficient === excluded ? "evalExcludedInsufficient" : "evalExcluded", excluded),
+    );
+  }
+  return { weighted, weight, points, note: notes.join(t("evalListSeparator")) };
+}
+
+function requiredNote(
+  assertions: readonly CaseAssertion[],
+  outcome: CaseOutcome,
+  t: AdminTranslate,
+): string {
+  if (outcome === "scored") return t("evalNoRequired");
+  const required = assertions.filter((item) => item.required === true);
+  if (required.length === 0) return "";
+  const failed = required.filter((item) => item.outcome === "failed").length;
+  if (failed > 0) return t("evalRequiredUnmet", required.length, failed);
+  const unknown = required.filter((item) => item.outcome === "unknown").length;
+  if (unknown > 0) return t("evalRequiredUnknown", required.length, unknown);
+  return outcome === "passed" ? t("evalRequiredMet", required.length) : "";
+}
+
 export interface EvaluationResultDrawerProps {
   readonly open: boolean;
   readonly api: EvaluationRedesignApiContract;
@@ -325,6 +414,8 @@ export interface EvaluationResultDrawerProps {
   readonly onClose: () => void;
   readonly onAccessRevoked: () => void;
   readonly onOpenRun?: ((tenantId: string, runId: string) => void) | undefined;
+  /** 去评测集里改这道题。 */
+  readonly onEditChecks?: (() => void) | undefined;
 }
 
 export function EvaluationResultDrawer({
@@ -349,6 +440,7 @@ export function EvaluationResultDrawer({
   onClose,
   onAccessRevoked,
   onOpenRun,
+  onEditChecks,
 }: EvaluationResultDrawerProps) {
   const { t } = useAdminCopy();
   const [selectedAttemptId, setSelectedAttemptId] = useState<string>();
@@ -517,64 +609,66 @@ export function EvaluationResultDrawer({
     return parts.join(" · ");
   };
 
+  const configured = detail?.contentAccess ? detail.content.assertions : undefined;
+  const scoring = detail
+    ? summarizeScoring(detail.assertions, configured, detail.score, t)
+    : undefined;
+  const VerdictIcon = detail ? (verdictIcons[detail.outcome] ?? MinusOutlined) : MinusOutlined;
+  const toolCalls = Array.isArray(p2Content?.actualToolCalls)
+    ? p2Content.actualToolCalls
+    : undefined;
+
   return (
     <Drawer
       open={open}
       onClose={onClose}
-      width="min(760px, 100vw)"
+      width="min(920px, 100vw)"
+      rootClassName="eval-result-drawer"
+      closable={{ placement: "end" }}
       title={
         detail ? (
-          <Space wrap size={8}>
+          <span className="eval-drawer-title">
             <span>{detail.name}</span>
-            <Tag
-              color={
-                detail.outcome === "passed"
-                  ? "default"
-                  : detail.outcome === "failed"
-                    ? "error"
-                    : detail.outcome === "unknown"
-                      ? "warning"
-                      : "default"
-              }
-            >
-              {outcomeLabels(t)[detail.outcome]}
-            </Tag>
-            {detail.score !== undefined && (
-              <Tag className="eval-mono">{t("scoreN", detail.score.toFixed(2))}</Tag>
-            )}
-            {detail.turnCount !== undefined && (
-              <Tag>{t("evalMultiTurnTurnsTag", detail.turnCount)}</Tag>
-            )}
-          </Space>
+            <small>
+              {agentName ??
+                (t === zh ? (column?.target.definitionId ?? "—") : t("agentNameUnavailable"))}
+              {column && (
+                <>
+                  {" · "}
+                  <RevisionLabel
+                    revisionId={column.target.revisionId}
+                    info={revisionInfo}
+                    fallbackStatus={column.target.revisionStatus}
+                    batchId={detail.batchId}
+                  />
+                </>
+              )}
+            </small>
+          </span>
         ) : (
           t("evaluationResultDetails")
         )
       }
       extra={
-        detail?.run && runTenantId && onOpenRun ? (
-          <Button
-            size="small"
-            onClick={() => {
-              onOpenRun(runTenantId, detail.run?.runId ?? "");
-            }}
-          >
-            {t("debugInRuns")}
+        <div className="eval-drawer-steps">
+          {repeatInfo && repeatInfo.total > 1 && <span>{t("evrNth", repeatInfo.index)}</span>}
+          <Button icon={<LeftOutlined />} disabled={!canPrev} onClick={onPrev}>
+            {t("previousCase")}
           </Button>
-        ) : null
+          <Button icon={<RightOutlined />} iconPlacement="end" disabled={!canNext} onClick={onNext}>
+            {t("nextCase")}
+          </Button>
+        </div>
       }
       footer={
         <div className="eval-drawer-footer">
-          <Space>
-            <Button size="small" disabled={!canPrev} onClick={onPrev}>
-              {t("previousCase")}
+          {onEditChecks && <Button onClick={onEditChecks}>{t("evalEditChecks")}</Button>}
+          <span className="eval-drawer-spacer" />
+          {detail?.run && runTenantId && onOpenRun && (
+            <Button onClick={() => onOpenRun(runTenantId, detail.run?.runId ?? "")}>
+              {t("debugInRuns")}
             </Button>
-            <Button size="small" disabled={!canNext} onClick={onNext}>
-              {t("nextCase")}
-            </Button>
-          </Space>
-          <Space>
-            <Button onClick={onClose}>{t("close")}</Button>
-          </Space>
+          )}
         </div>
       }
     >
@@ -585,84 +679,29 @@ export function EvaluationResultDrawer({
           title={displayError(detailQuery.error, t)}
           action={<Button onClick={() => void detailQuery.refetch()}>{t("retry")}</Button>}
         />
-      ) : !detail ? (
+      ) : !detail || !scoring ? (
         <div className="eval-redesign-state">
           <Spin aria-label={t("loadingCaseResult")} />
         </div>
       ) : (
-        <Space
-          className="eval-drawer-body-stack"
-          orientation="vertical"
-          style={{ width: "100%" }}
-          size={16}
-        >
-          <div className="eval-drawer-meta">
-            <span className="eval-target-inline">
-              {t("targetColon")}
-              <strong>
-                {agentName ??
-                  (t === zh ? (column?.target.definitionId ?? "—") : t("agentNameUnavailable"))}
-              </strong>
-              {column ? (
-                <>
-                  <span>·</span>
-                  <RevisionLabel
-                    revisionId={column.target.revisionId}
-                    info={revisionInfo}
-                    fallbackStatus={column.target.revisionStatus}
-                    batchId={detail.batchId}
-                  />
-                </>
-              ) : null}
-              {repeatInfo && repeatInfo.total > 1 ? (
-                <>
-                  <span>·</span>
-                  <span>{t("evalMultiTurnRepeatOf", repeatInfo.index, repeatInfo.total)}</span>
-                </>
-              ) : null}
-            </span>
+        <div className="eval-result-body">
+          <div className="eval-verdicts">
+            <dl>
+              <dt>{t("passed")}</dt>
+              <dd className={`eval-verdict is-${detail.outcome}`}>
+                <VerdictIcon aria-hidden="true" />
+                {detail.outcome === "failed" ? t("evrNotPassed") : outcomeLabels(t)[detail.outcome]}
+              </dd>
+              <dd>{requiredNote(detail.assertions, detail.outcome, t)}</dd>
+            </dl>
+            {detail.score !== undefined && (
+              <dl>
+                <dt>{t("evrScore")}</dt>
+                <dd className="eval-verdict">{detail.score.toFixed(2)}</dd>
+                <dd>{scoring.note}</dd>
+              </dl>
+            )}
           </div>
-
-          <section className="eval-kv-strip" aria-label={t("caseRunAndJudgeMetrics")}>
-            <div className="eval-kv-item">
-              <small>{isMultiTurn ? t("evalMultiTurnAverageLatency") : t("averageLatency")}</small>
-              <strong className="eval-mono">
-                {formatLatencyMs(detail.metrics.averageLatencyMs)}
-              </strong>
-              <span>
-                {detail.turnCount !== undefined
-                  ? t("evalMultiTurnTurnsAverage", detail.turnCount)
-                  : formatCoverageBadge(detail.metrics.latencyCoverage, t)}
-              </span>
-            </div>
-            <div className="eval-kv-item">
-              <small>{t("modelGenerationTime")}</small>
-              <strong className="eval-mono">
-                {formatLatencyMs(detail.run?.modelGenerationMs ?? null)}
-              </strong>
-              {detail.turnCount !== undefined && (
-                <span>{t("evalMultiTurnTurnsTotal", detail.turnCount)}</span>
-              )}
-            </div>
-            <div className="eval-kv-item">
-              <small>{t("runTokens")}</small>
-              <strong className="eval-mono">{formatUsageTokens(detail.metrics.runUsage, t)}</strong>
-              <span>{formatUsageCosts(detail.metrics.runUsage, t)}</span>
-            </div>
-            <div className="eval-kv-item">
-              <small>{t("judgeTokensAndCost")}</small>
-              <strong className="eval-mono">
-                {formatUsageTokens(detail.metrics.reviewUsage, t)}
-              </strong>
-              <span>
-                {isMultiTurn
-                  ? formatUsageCosts(detail.metrics.reviewUsage, t) === "—"
-                    ? t("evalMultiTurnIncludesSimulation")
-                    : `${formatUsageCosts(detail.metrics.reviewUsage, t)} · ${t("evalMultiTurnIncludesSimulation")}`
-                  : formatUsageCosts(detail.metrics.reviewUsage, t)}
-              </span>
-            </div>
-          </section>
 
           {detail.stopReason && (
             <section
@@ -706,97 +745,85 @@ export function EvaluationResultDrawer({
           )}
 
           <section aria-label={t("assertionResults")}>
-            <div className="eval-drawer-section-head">
-              <Typography.Title level={5} style={{ margin: 0 }}>
-                {t("assertionResultsCount", detail.assertions.length)}
-              </Typography.Title>
-              {isMultiTurn && (
-                <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                  {t("evalMultiTurnAssertionScopeShort")}
-                </Typography.Text>
-              )}
-            </div>
+            {isMultiTurn && (
+              <p className="eval-check-scope">{t("evalMultiTurnAssertionScopeShort")}</p>
+            )}
+            {!detail.contentAccess && (
+              <div className="eval-redacted-box">{t("assertionDetailsRedacted")}</div>
+            )}
             {detail.assertions.length === 0 ? (
               <Typography.Text type="secondary">{t("noAssertionsConfigured")}</Typography.Text>
             ) : (
-              <Space orientation="vertical" style={{ width: "100%", marginTop: 10 }} size={10}>
-                {detail.assertions.map((item) => {
-                  const snapshotAssertion = detail.contentAccess
-                    ? detail.content.assertions[item.assertionIndex]
-                    : undefined;
-                  const explanation = detail.contentAccess
-                    ? detail.content.explanations.find(
-                        (entry) => entry.assertionIndex === item.assertionIndex,
-                      )
-                    : undefined;
-                  return (
-                    <div
-                      key={item.assertionIndex}
-                      className={`eval-assertion-card is-${item.outcome}`}
-                    >
-                      <div className="eval-assertion-head">
-                        <Space wrap size={6}>
-                          <Tag className="eval-mono">#{item.assertionIndex + 1}</Tag>
-                          <Tag
-                            color={
-                              item.outcome === "passed"
-                                ? "default"
+              <table className="eval-result-checks">
+                <thead>
+                  <tr>
+                    <th className="eval-col-judgment">{t("evalJudgment")}</th>
+                    <th>{t("evalCheckAndReason")}</th>
+                    {scoring.weighted && (
+                      <>
+                        <th className="eval-col-required">{t("checkRequired")}</th>
+                        <th className="eval-col-number">{t("checkWeight")}</th>
+                        <th className="eval-col-points">{t("evalPoints")}</th>
+                      </>
+                    )}
+                  </tr>
+                </thead>
+                <tbody>
+                  {detail.assertions.map((item) => {
+                    const snapshotAssertion = detail.contentAccess
+                      ? detail.content.assertions[item.assertionIndex]
+                      : undefined;
+                    const explanation = detail.contentAccess
+                      ? detail.content.explanations.find(
+                          (entry) => entry.assertionIndex === item.assertionIndex,
+                        )
+                      : undefined;
+                    const Icon = verdictIcons[item.outcome] ?? MinusOutlined;
+                    const weight = item.weight ?? 1;
+                    const scoredByJudge =
+                      snapshotAssertion?.kind === "model_score" && item.score !== undefined;
+                    return (
+                      <tr key={item.assertionIndex}>
+                        <td className={`eval-judgment is-${item.outcome}`}>
+                          <Icon aria-hidden="true" />{" "}
+                          {scoredByJudge
+                            ? t("evalScoredN", item.score?.toFixed(2) ?? "")
+                            : isInsufficient(item, snapshotAssertion)
+                              ? t("evalInsufficient")
+                              : item.outcome === "passed"
+                                ? t("evalMet")
                                 : item.outcome === "failed"
-                                  ? "error"
-                                  : "warning"
-                            }
-                          >
-                            {outcomeLabels(t)[item.outcome]}
-                          </Tag>
+                                  ? t("evalUnmet")
+                                  : t("evaluationOutcomeUnknown")}
+                        </td>
+                        <td>
                           {snapshotAssertion && (
-                            <Tag>{assertionKindLabel(snapshotAssertion, t)}</Tag>
+                            <strong className="eval-check-title">
+                              {checkTitle(snapshotAssertion, t)}
+                            </strong>
                           )}
-                          {item.score !== undefined && (
-                            <span className="eval-mono">{t("scoreN", item.score.toFixed(2))}</span>
+                          {item.reasonCode && (
+                            <span className={`eval-check-code is-${item.outcome}`}>
+                              {assertionReasonCodeLabels(t)[item.reasonCode]}
+                            </span>
                           )}
-                        </Space>
-                        {item.reasonCode && (
-                          <Tag color={item.outcome === "failed" ? "error" : "warning"}>
-                            {assertionReasonCodeLabels(t)[item.reasonCode]}
-                          </Tag>
-                        )}
-                      </div>
-
-                      {item.reasonCode === "local_grader_pending" && (
-                        <div className="eval-grader-command-box">
-                          <div className="eval-grader-command-head">
-                            <span>{t("scriptGraderCommandHint")}</span>
-                            <CopyIdButton
-                              value={`hoox eval run ${detail.suiteId} --batch ${detail.batchId} -- node ./evals/grader.mjs`}
-                              label={t("copyCommand")}
-                              showLabel
-                            />
-                          </div>
-                          <pre className="eval-json-pre eval-grader-command">
-                            {`hoox eval run ${detail.suiteId} --batch ${detail.batchId} -- node ./evals/grader.mjs`}
-                          </pre>
-                        </div>
-                      )}
-
-                      {detail.contentAccess ? (
-                        <>
-                          {snapshotAssertion && snapshotAssertion.kind !== "local_grader" && (
-                            <div className="eval-assertion-summary">
-                              {summarizeAssertion(snapshotAssertion, t)}
-                              {item.outcome !== "failed" &&
-                                snapshotAssertion.kind === "tool_called_args" && (
-                                  <pre className="eval-json-pre">
-                                    {JSON.stringify(snapshotAssertion.expectedArgs, null, 2)}
-                                  </pre>
-                                )}
+                          {explanation && <p className="eval-check-reason">{explanation.reason}</p>}
+                          {item.reasonCode === "local_grader_pending" && (
+                            <div className="eval-grader-command-box">
+                              <div className="eval-grader-command-head">
+                                <span>{t("scriptGraderCommandHint")}</span>
+                                <CopyIdButton
+                                  value={`hoox eval run ${detail.suiteId} --batch ${detail.batchId} -- node ./evals/grader.mjs`}
+                                  label={t("copyCommand")}
+                                  showLabel
+                                />
+                              </div>
+                              <pre className="eval-json-pre eval-grader-command">
+                                {`hoox eval run ${detail.suiteId} --batch ${detail.batchId} -- node ./evals/grader.mjs`}
+                              </pre>
                             </div>
                           )}
-                          {explanation && (
-                            <div className="eval-reason-box">
-                              <strong>{t("reasonColon")}</strong>
-                              {explanation.reason}
-                            </div>
-                          )}
+
                           {(item.outcome === "failed" ||
                             (item.outcome === "unknown" &&
                               snapshotAssertion?.kind === "tool_called" &&
@@ -824,31 +851,45 @@ export function EvaluationResultDrawer({
                                 }
                               />
                             )}
-                        </>
-                      ) : (
-                        <div className="eval-redacted-box">{t("assertionDetailsRedacted")}</div>
-                      )}
-                    </div>
-                  );
-                })}
-              </Space>
+                        </td>
+                        {scoring.weighted && (
+                          <>
+                            <td className="eval-col-required">
+                              {item.required === false ? "—" : t("evalYes")}
+                            </td>
+                            <td className="eval-col-number">{weight}</td>
+                            <td className="eval-col-points">
+                              {weight > 0 && item.score !== undefined ? (
+                                formatPoints(item.score * weight)
+                              ) : (
+                                <span>{t("evalNotCounted")}</span>
+                              )}
+                            </td>
+                          </>
+                        )}
+                      </tr>
+                    );
+                  })}
+                </tbody>
+                {scoring.weighted && scoring.weight > 0 && (
+                  <tfoot>
+                    <tr>
+                      <th scope="row" colSpan={3}>
+                        {t("evalTotal")}
+                      </th>
+                      <td className="eval-col-number">{formatPoints(scoring.weight)}</td>
+                      <td className="eval-col-points">{formatPoints(scoring.points)}</td>
+                    </tr>
+                  </tfoot>
+                )}
+              </table>
             )}
           </section>
 
-          <section
-            aria-label={
-              detail.contentAccess && multiTurnTurns && multiTurnTurns.length > 0
-                ? t("evalMultiTurnConversation")
-                : t("inputAndFinalReply")
-            }
-          >
-            <Typography.Title level={5} style={{ marginTop: 0 }}>
-              {detail.contentAccess && multiTurnTurns && multiTurnTurns.length > 0
-                ? t("evalMultiTurnConversation")
-                : t("inputAttachmentsFinalReply")}
-            </Typography.Title>
+          <details className="eval-fold">
+            <summary>{t("evalInputAndReply")}</summary>
             {detail.contentAccess ? (
-              <Space orientation="vertical" style={{ width: "100%" }} size={10}>
+              <div className="eval-fold-body">
                 {detail.content.source && (
                   <Tag>
                     {t(
@@ -1048,17 +1089,34 @@ export function EvaluationResultDrawer({
                     </div>
                   </>
                 )}
-              </Space>
+              </div>
             ) : (
               <div className="eval-redacted-box">{t("contentHiddenNoAccess")}</div>
             )}
-          </section>
+          </details>
+
+          {toolCalls && (
+            <details className="eval-fold">
+              <summary>{t("evalToolCalls", toolCalls.length)}</summary>
+              <ol className="eval-fold-body eval-tool-calls">
+                {toolCalls.map((call, index) => (
+                  // biome-ignore lint/suspicious/noArrayIndexKey: 调用记录只读且顺序固定。
+                  <li key={index}>
+                    <strong className="eval-mono">{formatTurnToolCall(call)}</strong>
+                    {call.arguments && (
+                      <pre className="eval-json-pre">{JSON.stringify(call.arguments, null, 2)}</pre>
+                    )}
+                  </li>
+                ))}
+              </ol>
+            </details>
+          )}
 
           {!hideEmptyMultiTurnTrace && (
             <section aria-label={t("executionTrace")}>
               {/* 证据不全或读取失败时直接展开，避免提示被折叠藏住。 */}
               <details
-                className="ev-trace"
+                className="eval-fold"
                 open={
                   trajectoryQuery.isError ||
                   (trajectory !== undefined && trajectory.evidenceStatus !== "available")
@@ -1295,7 +1353,55 @@ export function EvaluationResultDrawer({
               </details>
             </section>
           )}
-        </Space>
+
+          <details className="eval-fold">
+            <summary>{t("evrUsage")}</summary>
+            <section className="eval-kv-strip" aria-label={t("caseRunAndJudgeMetrics")}>
+              <div className="eval-kv-item">
+                <small>
+                  {isMultiTurn ? t("evalMultiTurnAverageLatency") : t("averageLatency")}
+                </small>
+                <strong className="eval-mono">
+                  {formatLatencyMs(detail.metrics.averageLatencyMs)}
+                </strong>
+                <span>
+                  {detail.turnCount !== undefined
+                    ? t("evalMultiTurnTurnsAverage", detail.turnCount)
+                    : formatCoverageBadge(detail.metrics.latencyCoverage, t)}
+                </span>
+              </div>
+              <div className="eval-kv-item">
+                <small>{t("modelGenerationTime")}</small>
+                <strong className="eval-mono">
+                  {formatLatencyMs(detail.run?.modelGenerationMs ?? null)}
+                </strong>
+                {detail.turnCount !== undefined && (
+                  <span>{t("evalMultiTurnTurnsTotal", detail.turnCount)}</span>
+                )}
+              </div>
+              <div className="eval-kv-item">
+                <small>{t("runTokens")}</small>
+                <strong className="eval-mono">
+                  {formatUsageTokens(detail.metrics.runUsage, t)}
+                </strong>
+                <span>{formatUsageCosts(detail.metrics.runUsage, t)}</span>
+              </div>
+              <div className="eval-kv-item">
+                <small>{t("judgeTokensAndCost")}</small>
+                <strong className="eval-mono">
+                  {formatUsageTokens(detail.metrics.reviewUsage, t)}
+                </strong>
+                <span>
+                  {isMultiTurn
+                    ? formatUsageCosts(detail.metrics.reviewUsage, t) === "—"
+                      ? t("evalMultiTurnIncludesSimulation")
+                      : `${formatUsageCosts(detail.metrics.reviewUsage, t)} · ${t("evalMultiTurnIncludesSimulation")}`
+                    : formatUsageCosts(detail.metrics.reviewUsage, t)}
+                </span>
+              </div>
+            </section>
+          </details>
+        </div>
       )}
     </Drawer>
   );

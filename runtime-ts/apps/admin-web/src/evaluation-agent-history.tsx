@@ -82,8 +82,9 @@ export function computeComparisonChange(
     draft.totalCases === 0 ||
     online.suiteVersion !== draft.suiteVersion ||
     online.totalCases !== draft.totalCases ||
-    online.passedCases + online.failedCases !== online.totalCases ||
-    draft.passedCases + draft.failedCases !== draft.totalCases ||
+    (online.scoredCases ?? 0) !== (draft.scoredCases ?? 0) ||
+    online.passedCases + online.failedCases + (online.scoredCases ?? 0) !== online.totalCases ||
+    draft.passedCases + draft.failedCases + (draft.scoredCases ?? 0) !== draft.totalCases ||
     !online.caseSetDigest ||
     !draft.caseSetDigest ||
     online.caseSetDigest !== draft.caseSetDigest
@@ -283,6 +284,12 @@ function SessionAgentEvaluationHistory({
     (relatedSuites.data?.items ?? []).map((suite) => [suite.suiteId, suite]),
   );
   const historyItems = history.data?.pages.flatMap((page) => page.items) ?? [];
+  // 重复跑的样本摘要没有未通过数，通过数的分母要回到同一批已读到的记录里取。
+  const loaded = new Map(
+    [...historyItems, ...(onlineLatest.data?.items ?? []), ...(draftLatest.data?.items ?? [])].map(
+      (item) => [item.batchId, item],
+    ),
+  );
 
   const comparisonRows = [
     ...new Set<string>([...draftBySuite.keys(), ...onlineBySuite.keys(), ...suitesById.keys()]),
@@ -491,6 +498,7 @@ function SessionAgentEvaluationHistory({
                     {onlineRevision && (
                       <td>
                         <ResultCell
+                          loaded={loaded}
                           batch={row.online}
                           failed={onlineFailed}
                           onRetry={() => void onlineLatest.refetch()}
@@ -502,6 +510,7 @@ function SessionAgentEvaluationHistory({
                     {draftRevision && (
                       <td>
                         <ResultCell
+                          loaded={loaded}
                           batch={row.draft}
                           failed={draftFailed}
                           onRetry={() => void draftLatest.refetch()}
@@ -767,7 +776,7 @@ function SessionAgentEvaluationHistory({
                         </td>
                         <td className="ev-col-result">
                           <div className="ev-history-result-wrap">
-                            <BatchResultSummary batch={batch} t={t} inline />
+                            <BatchResultSummary batch={batch} loaded={loaded} t={t} inline />
                             {!compareMode && batch.canCancel && (
                               <Button
                                 size="small"
@@ -841,13 +850,19 @@ function BatchResultSummary({
   t,
   inline,
   footer,
+  loaded,
 }: {
+  readonly loaded: ReadonlyMap<string, HistoryBatch>;
   readonly batch: HistoryBatch;
   readonly t: AdminTranslate;
   readonly inline?: boolean;
   readonly footer?: React.ReactNode;
 }) {
-  const done = batch.passedCases + batch.failedCases + batch.unknownCases;
+  const scored = batch.scoredCases ?? 0;
+  const done = batch.passedCases + batch.failedCases + batch.unknownCases + scored;
+  // 只计分和无法判定的题不进通过数的分母。
+  const judged = batch.passedCases + batch.failedCases;
+  const ratio = judged > 0 ? t("evrPassedRatio", batch.passedCases, judged) : "—";
   const samples = !inline ? repeatSamples(batch) : undefined;
   let main: React.ReactNode;
   let bar: React.ReactNode = null;
@@ -855,12 +870,22 @@ function BatchResultSummary({
   const status = samples ? groupStatus(batch) : batch.status;
 
   if (samples && !isBatchActive(status)) {
-    const scores = samples.map((sample) =>
-      sample.status === "completed" ? sample.passedCases : batchStatusLabels(t)[sample.status],
-    );
+    const total = samples[0]?.totalCases ?? batch.totalCases;
+    const scores = samples.map((sample) => {
+      if (sample.status !== "completed") {
+        return { passed: batchStatusLabels(t)[sample.status], of: total };
+      }
+      const item = loaded.get(sample.batchId);
+      return {
+        passed: sample.passedCases,
+        of: item ? item.passedCases + item.failedCases : sample.totalCases,
+      };
+    });
     main = (
       <span className="ev-repeat-scores">
-        {t("evrRepeatScores", scores.join(" · "), samples[0]?.totalCases ?? batch.totalCases)}
+        {scores.every((score) => score.of === total)
+          ? t("evrRepeatScores", scores.map((score) => score.passed).join(" · "), total)
+          : t("evrRepeatRatios", scores.map((score) => `${score.passed}/${score.of}`).join(" · "))}
       </span>
     );
   } else if (status === "running") {
@@ -884,7 +909,7 @@ function BatchResultSummary({
   } else if (batch.unknownCases > 0) {
     main = (
       <span className="ev-result-main">
-        <span>{t("evrPassedRatio", batch.passedCases, batch.totalCases)}</span>
+        <span>{ratio}</span>
         <span className="ev-result-warn">
           {inline
             ? t("evrUnknownCount", batch.unknownCases)
@@ -898,22 +923,18 @@ function BatchResultSummary({
           passed={batch.passedCases}
           failed={batch.failedCases}
           unknown={batch.unknownCases}
-          total={batch.totalCases}
+          total={batch.totalCases - scored}
           className="ev-mini-bar"
         />
       );
     }
   } else {
-    main = (
-      <span className="ev-result-main">
-        {t("evrPassedRatio", batch.passedCases, batch.totalCases)}
-      </span>
-    );
+    main = <span className="ev-result-main">{ratio}</span>;
     bar = (
       <ScoreBar
         passed={batch.passedCases}
         failed={batch.failedCases}
-        total={batch.totalCases}
+        total={batch.totalCases - scored}
         className="ev-mini-bar"
       />
     );
@@ -936,12 +957,14 @@ function BatchResultSummary({
 }
 
 function ResultCell({
+  loaded,
   batch,
   failed,
   onRetry,
   suiteName,
   onOpen,
 }: {
+  readonly loaded: ReadonlyMap<string, HistoryBatch>;
   readonly batch: HistoryBatch | undefined;
   readonly failed: boolean;
   readonly onRetry: () => void;
@@ -971,6 +994,7 @@ function ResultCell({
     >
       <BatchResultSummary
         batch={batch}
+        loaded={loaded}
         t={t}
         footer={
           <time dateTime={batch.createdAt}>{formatRelativeAgentTime(batch.createdAt, t)}</time>

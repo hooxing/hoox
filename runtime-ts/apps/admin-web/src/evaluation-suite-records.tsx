@@ -187,11 +187,18 @@ export function EvaluationSuiteRecords({
                   <td>
                     {latest && (
                       <>
-                        <Score passed={latest.passedCases} total={latest.totalCases} />{" "}
+                        {latest.passedCases + latest.failedCases > 0 ? (
+                          <Score
+                            passed={latest.passedCases}
+                            total={latest.passedCases + latest.failedCases}
+                          />
+                        ) : (
+                          "—"
+                        )}{" "}
                         <ScoreBar
                           passed={latest.passedCases}
                           failed={latest.failedCases}
-                          total={latest.totalCases}
+                          total={latest.totalCases - (latest.scoredCases ?? 0)}
                         />
                       </>
                     )}

@@ -1,3 +1,5 @@
+import { demoText, noWrite } from "@hoox/landing-demo/frame";
+import { date, deliver, docxName, docxType, input, summary } from "@hoox/landing-demo/story";
 import type {
   AdminAgentDefinitionList,
   AdminAgentRevisionHistory,
@@ -6,12 +8,10 @@ import type {
   PiModelCatalogProviderDto,
 } from "@hoox/protocol";
 import type { AgentDefinitionApiContract } from "../control-api.js";
-import type { ModelConfigWorkspaceProps } from "../model-config-workspace.js";
 import type { EvaluationRedesignApiContract } from "../evaluation-redesign-api.js";
+import type { ModelConfigWorkspaceProps } from "../model-config-workspace.js";
 import type { RunExplorerApiContract } from "../run-explorer-api.js";
 import type { UserAppSettingsDto } from "../user-app-api.js";
-import { date, deliver, docxName, docxType, input, summary } from "@hoox/landing-demo/story";
-import { noWrite, demoText } from "@hoox/landing-demo/frame";
 
 export const modelName = "DeepSeek V4 Pro";
 const deepseek = {
@@ -288,7 +288,11 @@ const suite = {
   updatedAt: date,
   contentAccess: true,
   permissions: { canWrite: false, canExport: false, canLaunch: true },
-  reviewer: null,
+  reviewer: {
+    model: { ...modelRef, providerDigest: "0".repeat(64) },
+    rubric: demoText("读者是运营团队；数字以提供的 CSV 为准。"),
+    includeToolResults: false,
+  },
 };
 const coverage = { state: "complete", samples: 3, population: 3 };
 const noCoverage = { state: "missing", samples: 0, population: 3 };
@@ -303,6 +307,113 @@ const metrics = {
   averageLatencyMs: 18260,
   latencyCoverage: coverage,
 };
+const cases = [
+  demoText("年度租借量与同比增幅"),
+  demoText("注册用户对增量的贡献"),
+  demoText("含月度趋势图的 Word 交付"),
+];
+// 每题的检查项；`current`、`previous` 是两版各自的得分（无得分表示信息不足）和理由。
+const checks = [
+  [
+    {
+      assertion: { kind: "text_contains", value: "64.9%", weight: 2, required: true },
+      current: [1, demoText("报告已包含该项结果。")],
+      previous: [1, demoText("报告已包含该项结果。")],
+    },
+    {
+      assertion: {
+        kind: "model_check",
+        statement: demoText("写明了两年的租借总量"),
+        weight: 1,
+        required: false,
+      },
+      current: [1, demoText("回复列出了两年各自的租借总量。")],
+      previous: [1, demoText("回复列出了两年各自的租借总量。")],
+    },
+  ],
+  [
+    {
+      assertion: {
+        kind: "text_contains",
+        value: demoText("84 次来自注册用户"),
+        weight: 2,
+        required: true,
+      },
+      current: [1, demoText("报告已包含该项结果。")],
+      previous: [0, demoText("这一版没有给出注册用户对增量的贡献比例。")],
+    },
+    {
+      assertion: {
+        kind: "model_score",
+        rubric: demoText("口径说明是否清楚"),
+        minimumScore: 0.5,
+        weight: 1,
+        required: false,
+      },
+      current: [0.75, demoText("分组口径和计算方式都讲清楚了。")],
+      previous: [0.5, demoText("只说了用户增多，没讲按什么口径拆分。")],
+    },
+    {
+      assertion: {
+        kind: "model_check",
+        statement: demoText("说明了对比覆盖哪几个月"),
+        weight: 1,
+        required: false,
+      },
+      current: [1, demoText("回复说明按 1–12 月逐月对比。")],
+      previous: [undefined, demoText("回复没有写覆盖哪些月份。")],
+    },
+  ],
+  [
+    {
+      assertion: {
+        kind: "artifact_exists",
+        name: docxName,
+        type: docxType,
+        weight: 2,
+        required: true,
+      },
+      current: [1, demoText("报告已包含该项结果。")],
+      previous: [1, demoText("报告已包含该项结果。")],
+    },
+    {
+      assertion: {
+        kind: "model_check",
+        statement: demoText("趋势图按月标出了两年数据"),
+        weight: 1,
+        required: false,
+      },
+      current: [1, demoText("图里按月画出了两年的数据。")],
+      previous: [0, demoText("图里只有全年合计，看不到按月走势。")],
+    },
+  ],
+] as const;
+const versionKeys = ["current", "previous"] as const;
+/** 按检查项算出一题在某一版上的结果，口径与后端约定一致。 */
+function caseResult(caseIndex: number, versionIndex: number) {
+  const items = checks[caseIndex]!.map((check, assertionIndex) => {
+    const [score, reason] = check[versionKeys[versionIndex]!];
+    const { weight, required } = check.assertion;
+    const minimum = "minimumScore" in check.assertion ? check.assertion.minimumScore : 1;
+    const outcome = score === undefined ? "unknown" : score >= minimum ? "passed" : "failed";
+    return {
+      reason,
+      result: {
+        assertionIndex,
+        outcome,
+        ...(score === undefined ? {} : { score }),
+        weight,
+        required,
+      },
+    };
+  });
+  const scored = items.flatMap(({ result }) => ("score" in result ? [result] : []));
+  const score =
+    scored.reduce((sum, item) => sum + item.score! * item.weight, 0) /
+    scored.reduce((sum, item) => sum + item.weight, 0);
+  const passed = items.every(({ result }) => !result.required || result.outcome === "passed");
+  return { items, score, outcome: passed ? "passed" : "failed" };
+}
 const batches = versions.slice(0, 2).map((revision, index) => ({
   batchId: demoText("复盘核验 · 第 {version} 版").replace("{version}", String(revision.revision)),
   suiteId: suite.suiteId,
@@ -314,6 +425,7 @@ const batches = versions.slice(0, 2).map((revision, index) => ({
   target: { definitionId: agentId, revisionId: revision.id, revisionStatus: revision.status },
   suiteVersion: suite.contentVersion,
   passRate: index === 0 ? 1 : 2 / 3,
+  averageScore: cases.reduce((sum, _, item) => sum + caseResult(item, index).score, 0) / 3,
   totalCases: 3,
   passedCases: index === 0 ? 3 : 2,
   failedCases: index === 0 ? 0 : 1,
@@ -324,19 +436,6 @@ const batches = versions.slice(0, 2).map((revision, index) => ({
   caseSetDigest: "sample_report_checks_v2",
   metrics,
 }));
-const cases = [
-  demoText("年度租借量与同比增幅"),
-  demoText("注册用户对增量的贡献"),
-  demoText("含月度趋势图的 Word 交付"),
-];
-const assertions = [
-  { kind: "text_contains", value: "64.9%" },
-  { kind: "text_contains", value: demoText("84 次来自注册用户") },
-  { kind: "artifact_exists", name: docxName, type: docxType },
-];
-function passed(caseName: string, batchId: string) {
-  return caseName !== cases[1] || batchId !== batches[1]?.batchId;
-}
 export const exampleCases = cases.map((name, index) => ({
   caseId: name,
   name,
@@ -347,7 +446,7 @@ export const exampleCases = cases.map((name, index) => ({
       demoText("今年的增长里，注册用户贡献了多少？"),
       demoText("整理成带月度趋势图的 Word 报告。"),
     ][index]!,
-    assertions: [assertions[index]!],
+    assertions: checks[index]!.map((check) => check.assertion),
     attachments: [],
   },
 }));
@@ -372,6 +471,7 @@ export const evaluationApi = {
       ...batch,
       comparedCases: i === 0 ? cases.length : null,
       passRateDelta: i === 0 ? 1 / 3 : null,
+      averageScoreDelta: i === 0 ? batch.averageScore - batches[1]!.averageScore : null,
       passedToUnknownCases: 0,
       suiteVersionDiffers: false,
       reviewerConfigDiffers: false,
@@ -382,7 +482,8 @@ export const evaluationApi = {
       imported: false,
       cells: batches.map((batch, i) => ({
         batchId: batch.batchId,
-        outcome: passed(name, batch.batchId) ? "passed" : "failed",
+        outcome: caseResult(rowIndex, i).outcome,
+        score: caseResult(rowIndex, i).score,
         change: i === 0 && rowIndex === 1 ? "improved" : "unchanged",
         canOpenDetail: true,
       })),
@@ -396,7 +497,9 @@ export const evaluationApi = {
     missingTools: [],
   }),
   getBatchCase: async (suiteId: string, batchId: string, caseId: string) => {
-    const outcome = passed(caseId, batchId) ? "passed" : "failed";
+    const caseIndex = cases.indexOf(caseId);
+    const versionIndex = batches.findIndex((batch) => batch.batchId === batchId);
+    const { items, score, outcome } = caseResult(caseIndex, versionIndex);
     return {
       contentAccess: true,
       suiteId,
@@ -407,23 +510,23 @@ export const evaluationApi = {
       outcome,
       evidenceStatus: "available",
       metrics,
-      assertions: [{ assertionIndex: 0, outcome }],
+      score,
+      assertions: items.map((item) => item.result),
       content: {
         inputText: input,
-        assertions: [assertions[cases.indexOf(caseId)]],
+        assertions: checks[caseIndex]!.map((check) => check.assertion),
         attachments: [],
         finalReply:
           outcome === "passed"
             ? summary.replaceAll("**", "") + "\n\n" + deliver
             : demoText("2011 年租借 124.3 万次，2012 年 205.0 万次，同比增长 64.9%。") + deliver,
-        explanations: [
-          {
-            assertionIndex: 0,
-            reason:
-              outcome === "passed"
-                ? demoText("报告已包含该项结果。")
-                : demoText("这一版没有给出注册用户对增量的贡献比例。"),
-          },
+        explanations: items.map(({ result, reason }) => ({
+          assertionIndex: result.assertionIndex,
+          reason,
+        })),
+        actualToolCalls: [
+          { toolName: "exec_command", status: "succeeded" },
+          { toolName: "deliver_file", status: "succeeded" },
         ],
         actualArtifacts: [{ name: docxName, mediaType: docxType }],
       },

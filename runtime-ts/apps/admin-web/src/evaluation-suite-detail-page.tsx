@@ -1,6 +1,6 @@
 import type { EvaluationReviewerModelOption, EvaluationSuiteDetail } from "@hoox/protocol";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Alert, Button, Input, Modal, Select, Space, Spin, Tabs, Tooltip } from "antd";
+import { Alert, Button, Input, Modal, Select, Space, Spin, Switch, Tabs, Tooltip } from "antd";
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { displayError } from "./admin-error-message.js";
 import { EvaluationCasesPanel } from "./evaluation-cases-panel.js";
@@ -27,6 +27,8 @@ export interface EvaluationSuiteDetailPageProps {
   readonly agents: EvaluationRedesignAgentApiContract;
   readonly suiteId: string;
   readonly tab?: "cases" | "records";
+  /** 直接打开这道题的编辑抽屉。 */
+  readonly openCaseId?: string | undefined;
   readonly contentAccess?: boolean;
   readonly onBack: () => void;
   readonly onOpenLaunch: (suiteId: string) => void;
@@ -53,6 +55,7 @@ function SessionSuiteDetail({
   agents,
   suiteId,
   tab = "cases",
+  openCaseId,
   contentAccess: forcedContentAccess,
   session,
   sessionToken,
@@ -192,12 +195,12 @@ function SessionSuiteDetail({
         parent={{ label: t("evaluationSuites"), onBack }}
         description={
           <span className="ev-meta">
-            <span className="ev-pill">{t("evrCaseCount", suite.caseCount)}</span>
+            <strong>{t("evrCaseCount", suite.caseCount)}</strong>
             {suite.status === "archived" && <span className="ev-pill">{t("archived")}</span>}
             {suite.contentAccess && suite.reviewer && (
-              <span className="ev-pill" title={t("gradingCriteria", suite.reviewer.rubric)}>
+              <strong title={suite.reviewer.rubric}>
                 {t("evrReviewer", suite.reviewer.model.modelId)}
-              </span>
+              </strong>
             )}
             {suite.description}
           </span>
@@ -210,7 +213,7 @@ function SessionSuiteDetail({
               </Tooltip>
             )}
             {suite.permissions.canWrite && suite.status === "active" && (
-              <Button onClick={() => setEditMetaOpen(true)}>{t("editEvaluationSuite")}</Button>
+              <Button onClick={() => setEditMetaOpen(true)}>{t("suiteSettings")}</Button>
             )}
             {suite.permissions.canLaunch && suite.status === "active" && (
               <Button
@@ -260,6 +263,7 @@ function SessionSuiteDetail({
                   });
                 }}
                 onOpenRun={onOpenRun}
+                openCaseId={openCaseId}
               />
             ),
           },
@@ -285,7 +289,7 @@ function SessionSuiteDetail({
       />
 
       {editMetaOpen && suite.contentAccess && (
-        <EditSuiteMetaModal
+        <SuiteSettingsModal
           api={api}
           session={session}
           suite={suite}
@@ -305,7 +309,7 @@ function SessionSuiteDetail({
   );
 }
 
-function EditSuiteMetaModal({
+function SuiteSettingsModal({
   api,
   session,
   suite,
@@ -328,6 +332,9 @@ function EditSuiteMetaModal({
   const initialModelKey = suite.reviewer ? reviewerModelKey(suite.reviewer.model) : undefined;
   const [selectedModelKey, setSelectedModelKey] = useState<string | undefined>(initialModelKey);
   const [rubric, setRubric] = useState(suite.reviewer?.rubric ?? "");
+  const [includeToolResults, setIncludeToolResults] = useState(
+    suite.reviewer?.includeToolResults ?? false,
+  );
   const [expectedVersion, setExpectedVersion] = useState(suite.contentVersion);
   const [conflictVersion, setConflictVersion] = useState<number>();
   const [error, setError] = useAdminNotice();
@@ -362,6 +369,8 @@ function EditSuiteMetaModal({
     return entries;
   }, [models, suite.reviewer, initialModelKey, t]);
 
+  const selectedModel = modelOptions.find((item) => item.key === selectedModelKey)?.model;
+
   const updateMutation = useMutation({
     gcTime: 0,
     mutationKey: evaluationRedesignKey(session, "update-suite-meta", suite.suiteId),
@@ -369,15 +378,18 @@ function EditSuiteMetaModal({
       const trimmedName = name.trim();
       if (!trimmedName) throw new Error(t("suiteNameRequired"));
       const matchedModel = modelOptions.find((item) => item.key === selectedModelKey)?.model;
-      if (matchedModel && rubric.trim().length === 0) {
-        throw new Error(t("criteriaRequiredWithJudge"));
-      }
       return api.updateSuite(suite.suiteId, {
         expectedContentVersion: expectedVersion,
         changes: {
           name: trimmedName,
           description: description.trim(),
-          reviewer: matchedModel ? { model: matchedModel, rubric: rubric.trim() } : null,
+          reviewer: matchedModel
+            ? {
+                model: matchedModel,
+                ...(rubric.trim() ? { rubric: rubric.trim() } : {}),
+                includeToolResults,
+              }
+            : null,
         },
       });
     },
@@ -401,8 +413,9 @@ function EditSuiteMetaModal({
   return (
     <Modal
       open
-      title={t("editSuiteAndJudgeConfig")}
-      okText={t("saveUpdate")}
+      title={t("suiteSettings")}
+      width={600}
+      okText={t("save")}
       cancelText={t("cancel")}
       confirmLoading={updateMutation.isPending}
       onCancel={() => {
@@ -432,9 +445,9 @@ function EditSuiteMetaModal({
           />
         </div>
         <div className="eval-field">
-          <span>{t("defaultJudgeModel")}</span>
+          <span>{t("judgeModel")}</span>
           <Select
-            aria-label={t("editJudgeModel")}
+            aria-label={t("judgeModel")}
             allowClear
             placeholder={t("noJudgeModel")}
             value={selectedModelKey}
@@ -445,16 +458,30 @@ function EditSuiteMetaModal({
             }))}
           />
         </div>
-        {selectedModelKey && (
-          <div className="eval-field">
-            <span>{t("generalGradingCriteria")}</span>
-            <Input.TextArea
-              aria-label={t("editGradingCriteria")}
-              rows={3}
-              value={rubric}
-              onChange={(event) => setRubric(event.target.value)}
-            />
-          </div>
+        {selectedModel && (
+          <>
+            <div className="eval-field">
+              <span>{t("judgeNotesOptional")}</span>
+              <Input.TextArea
+                aria-label={t("judgeNotesOptional")}
+                autoSize={{ minRows: 3, maxRows: 8 }}
+                placeholder={t("judgeNotesHint")}
+                value={rubric}
+                onChange={(event) => setRubric(event.target.value)}
+              />
+            </div>
+            <div className="eval-switch-row">
+              <Switch
+                aria-label={t("judgeSeesToolResults")}
+                checked={includeToolResults}
+                onChange={setIncludeToolResults}
+              />
+              <span>
+                <strong>{t("judgeSeesToolResults")}</strong>
+                <small>{t("judgeSeesToolResultsNote", selectedModel.providerKey)}</small>
+              </span>
+            </div>
+          </>
         )}
         {conflictVersion !== undefined && (
           <Alert

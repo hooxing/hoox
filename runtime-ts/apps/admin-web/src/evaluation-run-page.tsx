@@ -1,6 +1,6 @@
 import {
-  CheckOutlined,
-  ClockCircleOutlined,
+  CaretDownOutlined,
+  CaretRightOutlined,
   CopyOutlined,
   FileDoneOutlined,
   LoadingOutlined,
@@ -9,8 +9,9 @@ import {
 } from "@ant-design/icons";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Alert, Button, Spin } from "antd";
+import { useState } from "react";
 import { displayError } from "./admin-error-message.js";
-import { AgentAvatar, formatRelativeAgentTime, VersionBadge, versionKindFor } from "./agent-ui.js";
+import { formatRelativeAgentTime, VersionBadge, versionKindFor } from "./agent-ui.js";
 import { stopReasonShortLabel } from "./evaluation-multiturn.js";
 import type { EvaluationRedesignApiContract } from "./evaluation-redesign-api.js";
 import {
@@ -34,8 +35,6 @@ import {
   type MatrixRow,
   OutcomeTag,
   RevokedNotice,
-  Score,
-  ScoreBar,
   useBatchMatrix,
   useEvaluationView,
   useRevokeOnDenied,
@@ -43,17 +42,17 @@ import {
 } from "./evaluation-view-shared.js";
 import { useAdminCopy } from "./i18n/copy.js";
 
-/** 未通过排最前，其次是没有结论的，最后是通过。 */
+/** 未通过排最前，其次是没有结论和只计分的，最后是通过。 */
 const outcomeRank = {
   failed: 0,
   unknown: 1,
-  cancelled: 2,
-  running: 3,
-  queued: 4,
-  pending: 4,
-  not_in_batch: 4,
-  scored: 5,
-  passed: 5,
+  scored: 2,
+  cancelled: 3,
+  running: 4,
+  queued: 5,
+  pending: 5,
+  not_in_batch: 5,
+  passed: 6,
 } as const;
 
 export interface EvaluationRunPageProps {
@@ -67,8 +66,10 @@ export interface EvaluationRunPageProps {
   readonly caseId: string | undefined;
   readonly onCase: (caseId: string | undefined) => void;
   readonly onOpenBatch: (batchId: string) => void;
-  readonly onOpenSuite: (suiteId: string) => void;
-  readonly onOpenAgent: () => void;
+  readonly onOpenSuite: (suiteId: string, caseId?: string) => void;
+  /** 用同一评测集和版本重新发起。 */
+  readonly onRelaunch: (revisionId: string) => void;
+  readonly onCompare: (baseBatchId: string) => void;
   readonly onPublish?: ((revisionId: string) => void) | undefined;
   readonly onOpenRun?: ((tenantId: string, runId: string) => void) | undefined;
 }
@@ -91,7 +92,8 @@ function SessionEvaluationRunPage({
   onCase,
   onOpenBatch,
   onOpenSuite,
-  onOpenAgent,
+  onRelaunch,
+  onCompare,
   onPublish,
   onOpenRun,
 }: EvaluationRunPageProps) {
@@ -133,13 +135,46 @@ function SessionEvaluationRunPage({
       ? (samples?.map((item) => item.batchId) ?? [batchId])
       : [],
   );
+  const comparable =
+    onlineRevisionId !== undefined &&
+    batch.data?.status === "completed" &&
+    batch.data.target.revisionId !== onlineRevisionId;
+  const online = useQuery({
+    ...options,
+    queryKey: evaluationRedesignKey(
+      view.session,
+      "online-batch",
+      definitionId,
+      suiteId,
+      onlineRevisionId ?? "",
+    ),
+    enabled: !view.revoked && comparable,
+    queryFn: () =>
+      api.listAgentBatches({
+        definitionId,
+        suiteId,
+        ...(onlineRevisionId ? { revisionId: onlineRevisionId } : {}),
+        limit: 20,
+      }),
+  });
+  const onlineBatchId = comparable
+    ? online.data?.items.find((item) => item.status === "completed")?.batchId
+    : undefined;
+  const [usageOpen, setUsageOpen] = useState(false);
   const cancel = useMutation({
     mutationKey: evaluationRedesignKey(view.session, "cancel-batch"),
     mutationFn: () => api.cancelBatch(suiteId, batchId),
     onSettled: () => batch.refetch(),
   });
   useRevokeOnDowngrade(view.revoke, suite.data?.contentAccess);
-  useRevokeOnDenied(view.revoke, suite.error, batch.error, history.error, matrix.error);
+  useRevokeOnDenied(
+    view.revoke,
+    suite.error,
+    batch.error,
+    history.error,
+    matrix.error,
+    online.error,
+  );
 
   if (view.revoked) return <RevokedNotice />;
   const failure = batch.error ?? suite.error ?? matrix.error ?? cancel.error;
@@ -176,11 +211,45 @@ function SessionEvaluationRunPage({
   const contentChanged = suite.data.contentVersion !== run.suiteVersion;
   const usage = run.metrics.runUsage;
 
+  const decided = run.passedCases + run.failedCases;
+  const scoredCases = run.scoredCases ?? 0;
+  const pending = run.totalCases - decided - run.unknownCases - scoredCases - run.cancelledCases;
+  const passNote = [
+    decided > 0 ? t("evalCasesOf", run.passedCases, decided) : "",
+    run.unknownCases > 0 ? t("evrUnknownCount", run.unknownCases) : "",
+    scoredCases > 0 ? t("evalScoredCount", scoredCases) : "",
+    run.cancelledCases > 0 ? t("evrCancelled", run.cancelledCases) : "",
+    pending > 0 ? t("evalPendingCount", pending) : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const metricTitle = (label: string) =>
+    sampleIndex >= 0 ? t("evalMetricNth", label, sampleIndex + 1) : label;
+  const group = run.sampleGroup;
+  const repeatMetrics =
+    group && group.repeatCount > 1 && group.requiredCases > 0
+      ? [
+          {
+            label: t("evalAtLeastOnce"),
+            cases: group.passedAtLeastOnceCases,
+            note: `pass@${group.repeatCount}`,
+          },
+          {
+            label: t("evalEveryTime"),
+            cases: group.passedEveryTimeCases,
+            note: `pass^${group.repeatCount}`,
+          },
+        ]
+      : [];
+
   return (
     <div className="ev-page">
       <div className="ev-crumbs">
-        <button type="button" className="ev-link-chip" onClick={onOpenAgent}>
-          <AgentAvatar name={agentName} size="sm" /> {agentName} <RightOutlined />
+        <button type="button" className="ev-link-chip" onClick={() => onOpenSuite(suiteId)}>
+          <span className="ev-suite-icon" aria-hidden="true">
+            <FileDoneOutlined />
+          </span>
+          {suite.data.name} <RightOutlined />
         </button>
         {revision !== undefined && (
           <VersionBadge
@@ -191,12 +260,26 @@ function SessionEvaluationRunPage({
             )}
           />
         )}
-        <button type="button" className="ev-link-chip" onClick={() => onOpenSuite(suiteId)}>
-          <span className="ev-suite-icon" aria-hidden="true">
-            <FileDoneOutlined />
+        <span className="ev-when">
+          <time dateTime={run.createdAt}>{formatRelativeAgentTime(run.createdAt, t)}</time>
+          {samples && ` · ${t("evalRanTimes", samples.length)}`}
+        </span>
+        {run.status !== "completed" && (
+          <span className="ev-pill">
+            {isBatchActive(run.status) && <LoadingOutlined aria-hidden="true" />}
+            {run.status === "cancelled" && <StopOutlined aria-hidden="true" />}
+            {batchStatusLabels(t)[run.status]}
           </span>
-          {suite.data.name} <RightOutlined />
-        </button>
+        )}
+        {contentChanged && <span className="ev-pill is-warning">{t("evrSuiteChanged")}</span>}
+        <Button
+          type="text"
+          size="small"
+          icon={<CopyOutlined />}
+          aria-label={t("evrCopyBatchId")}
+          onClick={() => void navigator.clipboard?.writeText(batchId).catch(() => undefined)}
+        />
+        {run.waitReason && <span role="status">{batchWaitText(run, t)}</span>}
         <span className="ev-spacer" />
         {run.canCancel && (
           <Button
@@ -207,98 +290,112 @@ function SessionEvaluationRunPage({
             {t("evrCancel")}
           </Button>
         )}
+        {onlineBatchId && (
+          <Button onClick={() => onCompare(onlineBatchId)}>{t("evalCompareOnline")}</Button>
+        )}
+        {suite.data.status === "active" &&
+          revisionStatus !== "revoked" &&
+          !isBatchActive(run.status) && (
+            <Button onClick={() => onRelaunch(run.target.revisionId)}>{t("evrRerun")}</Button>
+          )}
         {onPublish && revisionStatus === "draft" && run.status === "completed" && (
           <Button onClick={() => onPublish(run.target.revisionId)}>{t("evrPublish")}</Button>
         )}
       </div>
-      <div className="ev-meta">
-        <span className="ev-pill">
-          {run.status === "completed" && <CheckOutlined aria-hidden="true" />}
-          {isBatchActive(run.status) && <LoadingOutlined aria-hidden="true" />}
-          {run.status === "cancelled" && <StopOutlined aria-hidden="true" />}
-          {batchStatusLabels(t)[run.status]}
-        </span>
-        <time className="ev-pill" dateTime={run.createdAt}>
-          <ClockCircleOutlined aria-hidden="true" />
-          {formatRelativeAgentTime(run.createdAt, t)}
-        </time>
-        {contentChanged && <span className="ev-pill is-warning">{t("evrSuiteChanged")}</span>}
-        <Button
-          type="text"
-          size="small"
-          icon={<CopyOutlined />}
-          aria-label={t("evrCopyBatchId")}
-          onClick={() => void navigator.clipboard?.writeText(batchId).catch(() => undefined)}
-        />
-        {run.waitReason && <span role="status">{batchWaitText(run, t)}</span>}
-      </div>
       {failure && <Alert type="error" showIcon title={displayError(failure, t)} />}
 
       <section className="ev-card ev-summary" aria-label={t("evrResult")}>
-        <p className="ev-big">
-          <strong>{run.passedCases}</strong>
-          <span>/ {t("evrCases", run.totalCases)}</span>
-        </p>
-        <div className="ev-summary-bar">
-          <ScoreBar passed={run.passedCases} failed={run.failedCases} total={run.totalCases} />
-          <div>
-            <span className="ev-tag is-passed">{t("evrPassed", run.passedCases)}</span>
-            {run.failedCases > 0 && (
-              <span className="ev-tag is-failed">{t("evrFailed", run.failedCases)}</span>
-            )}
-            {run.unknownCases > 0 && (
-              <span className="ev-tag is-unknown">{t("evrUnknownCount", run.unknownCases)}</span>
-            )}
-            {run.cancelledCases > 0 && (
-              <span className="ev-tag is-cancelled">{t("evrCancelled", run.cancelledCases)}</span>
-            )}
-          </div>
-        </div>
-        {samples && (
-          <ul className="ev-samples" aria-label={t("evrRepeat")}>
-            {samples.map((sample, index) => (
-              <li key={sample.batchId}>
-                <button
-                  type="button"
-                  aria-current={sample.batchId === batchId}
-                  onClick={() => onOpenBatch(sample.batchId)}
-                >
-                  <span className="ev-sample-head">
-                    {t("evrNth", index + 1)}
-                    {sample.batchId === batchId ? (
-                      <small>{t("evrViewing")}</small>
-                    ) : (
-                      <RightOutlined aria-hidden="true" />
-                    )}
-                  </span>
-                  <Score passed={sample.passedCases} total={sample.totalCases} />
-                  <ScoreBar
-                    passed={sample.passedCases}
-                    // 样本摘要没有未通过数；运行中、取消和无法判定的题不能算进去。
-                    failed={
-                      history.data?.items.find((item) => item.batchId === sample.batchId)
-                        ?.failedCases ?? 0
-                    }
-                    total={sample.totalCases}
-                  />
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-        <details>
-          <summary>{t("evrUsage")}</summary>
-          <dl>
-            <dt>{t("evrAverageDuration")}</dt>
-            <dd>{formatLatencyMs(run.metrics.averageLatencyMs)}</dd>
-            <dt>Token</dt>
-            <dd>{formatUsageTokens(usage, t)}</dd>
-            <dt>{t("evrCost")}</dt>
-            <dd>{formatUsageCosts(usage, t)}</dd>
-            <dt>{t("evrReviewUsage")}</dt>
-            <dd>{formatUsageTokens(run.metrics.reviewUsage, t)}</dd>
+        <div className="ev-metrics">
+          <dl className="ev-metric">
+            <dt>{metricTitle(t("evalPassRate"))}</dt>
+            <dd className="ev-big">
+              {run.passRate === null ? (
+                <strong>—</strong>
+              ) : (
+                <>
+                  <strong>{Math.round(run.passRate * 100)}</strong>
+                  <span>%</span>
+                </>
+              )}
+            </dd>
+            <dd>{passNote}</dd>
           </dl>
-        </details>
+          {typeof run.averageScore === "number" && (
+            <dl className="ev-metric">
+              <dt>{metricTitle(t("evalAverageScore"))}</dt>
+              <dd className="ev-big">
+                <strong>{run.averageScore.toFixed(2)}</strong>
+              </dd>
+            </dl>
+          )}
+          {repeatMetrics.map((metric, index) => (
+            <dl
+              key={metric.note}
+              className={index === 0 ? "ev-metric is-repeat is-first" : "ev-metric is-repeat"}
+            >
+              <dt>{metric.label}</dt>
+              <dd className="ev-big">
+                <strong>{metric.cases}</strong>
+                <span>/{t("evrCases", group?.requiredCases ?? 0)}</span>
+              </dd>
+              <dd>{metric.note}</dd>
+            </dl>
+          ))}
+        </div>
+        <div className="ev-summary-foot">
+          {samples && (
+            <ul className="ev-samples" aria-label={t("evrRepeat")}>
+              {samples.map((sample, index) => {
+                // 样本摘要没有未通过数，从同一次历史读取里取；分母与通过率一致。
+                const failed = history.data?.items.find(
+                  (item) => item.batchId === sample.batchId,
+                )?.failedCases;
+                const judged = sample.passedCases + (failed ?? 0);
+                return (
+                  <li key={sample.batchId}>
+                    <button
+                      type="button"
+                      aria-current={sample.batchId === batchId}
+                      onClick={() => onOpenBatch(sample.batchId)}
+                    >
+                      {t("evrNth", index + 1)}
+                      <span>{judged > 0 ? `${sample.passedCases}/${judged}` : "—"}</span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+          <span className="ev-spacer" />
+          <Button
+            type="text"
+            aria-expanded={usageOpen}
+            icon={usageOpen ? <CaretDownOutlined /> : <CaretRightOutlined />}
+            onClick={() => setUsageOpen(!usageOpen)}
+          >
+            {t("evrUsage")}
+          </Button>
+        </div>
+        {usageOpen && (
+          <dl className="ev-usage">
+            <div>
+              <dt>{t("evrAverageDuration")}</dt>
+              <dd>{formatLatencyMs(run.metrics.averageLatencyMs)}</dd>
+            </div>
+            <div>
+              <dt>Token</dt>
+              <dd>{formatUsageTokens(usage, t)}</dd>
+            </div>
+            <div>
+              <dt>{t("evrCost")}</dt>
+              <dd>{formatUsageCosts(usage, t)}</dd>
+            </div>
+            <div>
+              <dt>{t("evrReviewUsage")}</dt>
+              <dd>{formatUsageTokens(run.metrics.reviewUsage, t)}</dd>
+            </div>
+          </dl>
+        )}
       </section>
 
       <section className="ev-card">
@@ -308,11 +405,11 @@ function SessionEvaluationRunPage({
           <table className="ev-table">
             <thead>
               <tr>
-                <th>{t("evrResult")}</th>
+                <th>{t("evalThisResult")}</th>
                 <th>{t("evrCase")}</th>
                 {multiTurn && <th>{t("evrMultiTurn")}</th>}
                 {samples && <th>{t("evrRepeats", samples.length)}</th>}
-                <th>{t("evrScore")}</th>
+                <th className="ev-num">{t("evrScore")}</th>
                 <td />
               </tr>
             </thead>
@@ -347,15 +444,24 @@ function SessionEvaluationRunPage({
                     )}
                     {samples && (
                       <td>
-                        <span className="ev-dots" aria-hidden="true">
-                          {row.cells.map((item) => (
-                            <i key={item.batchId} className={`is-${item.outcome}`} />
-                          ))}
-                        </span>{" "}
-                        {passed}/{row.cells.length}
+                        {row.cells.every((item) => item.outcome === "scored") ? (
+                          "—"
+                        ) : (
+                          <span
+                            className="ev-dots"
+                            role="img"
+                            aria-label={t("evalRepeatPassed", passed, row.cells.length)}
+                          >
+                            {row.cells.map((item) => (
+                              <i key={item.batchId} className={`is-${item.outcome}`} />
+                            ))}
+                          </span>
+                        )}
                       </td>
                     )}
-                    <td>{cell?.score === undefined ? "" : cell.score.toFixed(2)}</td>
+                    <td className="ev-num">
+                      {cell?.score === undefined ? "—" : cell.score.toFixed(2)}
+                    </td>
                     <td className="ev-row-chevron" aria-hidden="true">
                       <RightOutlined />
                     </td>
@@ -389,6 +495,7 @@ function SessionEvaluationRunPage({
           onClose={() => onCase(undefined)}
           onAccessRevoked={view.revoke}
           onOpenRun={onOpenRun}
+          onEditChecks={(target) => onOpenSuite(suiteId, target)}
         />
       )}
     </div>

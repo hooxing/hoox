@@ -1,39 +1,28 @@
-import type {
-  EvaluationCasesUpdate,
-  EvaluationRedesignAssertion,
-  EvaluationRedesignResponse,
-  EvaluationSuiteDetail,
-} from "@hoox/protocol";
+import type { EvaluationCasesUpdate, EvaluationSuiteDetail } from "@hoox/protocol";
 import { evaluationCaseFileLimits } from "@hoox/protocol";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Alert,
   Button,
-  Checkbox,
   Empty,
   Input,
-  InputNumber,
   Modal,
   Segmented,
-  Select,
   Space,
   Spin,
   Tag,
   Tooltip,
   Typography,
 } from "antd";
-import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { displayError } from "./admin-error-message.js";
 import {
-  EVALUATION_GOAL_MAX_LENGTH,
-  EVALUATION_MAX_TURNS_DEFAULT,
-  EVALUATION_MAX_TURNS_MAX,
-  EVALUATION_MAX_TURNS_MIN,
-} from "./evaluation-multiturn.js";
+  type CaseValue,
+  EvaluationCaseDrawer,
+  type VisibleCaseItem,
+} from "./evaluation-case-drawer.js";
 import type { EvaluationRedesignApiContract } from "./evaluation-redesign-api.js";
 import {
-  assertionKindLabel,
-  assertionKindLabels,
   caseFileIssueCodeLabels,
   evaluationRedesignKey,
   evaluationRedesignReauthorize,
@@ -41,73 +30,25 @@ import {
   isAuthDenied,
   isContentVersionConflict,
   isInvalidCaseFileError,
-  summarizeAssertion,
   triggerBlobDownload,
   useProtectedDownloadGuard,
 } from "./evaluation-redesign-session.js";
 import { EvaluationRedesignThreadImportModal } from "./evaluation-redesign-thread-import-modal.js";
-import { EvaluationToolResponses } from "./evaluation-tool-responses.js";
-import { type AdminTranslate, useAdminCopy, zh } from "./i18n/copy.js";
+import { useAdminCopy } from "./i18n/copy.js";
 import { adminNotice, errorNotice, useAdminNotice } from "./i18n/notice.js";
 
-type CasesPageData = EvaluationRedesignResponse<"listCases">["data"];
-type VisibleCaseItem = Extract<CasesPageData, { readonly contentAccess: true }>["items"][number];
 type UpdateOperation = EvaluationCasesUpdate["operations"][number];
 type AttachmentWriteItem = Extract<
   UpdateOperation,
   { readonly op: "update" }
 >["changes"]["attachments"];
+type CaseAttachment = VisibleCaseItem["content"]["attachments"][number];
 
-interface CaseDraft {
-  readonly name: string;
-  readonly inputText: string;
-  readonly multiTurn: boolean;
-  readonly goal: string;
-  readonly maxTurns: number;
-  readonly assertions: readonly EvaluationRedesignAssertion[];
-  readonly attachments: VisibleCaseItem["content"]["attachments"];
-}
-
-interface AddedCaseDraft {
-  readonly tempId: string;
-  readonly name: string;
-  readonly inputText: string;
-  readonly multiTurn: boolean;
-  readonly goal: string;
-  readonly maxTurns: number;
-  readonly assertions: readonly EvaluationRedesignAssertion[];
-}
-
-const FORBIDDEN_ARG_KEYS = new Set(["__proto__", "constructor", "prototype"]);
-
-function parseExpectedArgsJson(
-  raw: string,
-  t: AdminTranslate = zh,
-):
-  | { readonly ok: true; readonly value: Record<string, unknown> }
-  | { readonly ok: false; readonly message: string } {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    return { ok: false, message: t("expectedArgsInvalidJson") };
-  }
-  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-    return { ok: false, message: t("expectedArgsNotEmpty") };
-  }
-  const entries = Object.entries(parsed as Record<string, unknown>);
-  if (entries.length === 0) return { ok: false, message: t("expectedArgsNeedsKey") };
-  if (entries.length > 32) return { ok: false, message: t("expectedArgsTooManyKeys") };
-  for (const [key] of entries) {
-    if (FORBIDDEN_ARG_KEYS.has(key)) {
-      return { ok: false, message: t("expectedArgsReservedKey", key) };
-    }
-  }
-  return { ok: true, value: parsed as Record<string, unknown> };
-}
+/** 打开抽屉时记下内容版本，保存时据此发现别人改过。 */
+type Editing = { readonly item: VisibleCaseItem | undefined };
 
 function serializeUpdateAttachments(
-  attachments: VisibleCaseItem["content"]["attachments"],
+  attachments: readonly CaseAttachment[],
 ): NonNullable<AttachmentWriteItem> {
   return attachments.map((att) => {
     if (att.kind === "protected_copy") {
@@ -120,38 +61,30 @@ function serializeUpdateAttachments(
   });
 }
 
-function assertionTagKey(
-  prefix: string,
-  assertions: readonly EvaluationRedesignAssertion[],
-  target: EvaluationRedesignAssertion,
-): string {
-  const position = assertions.indexOf(target);
-  const sameBefore = assertions
-    .slice(0, position)
-    .filter((item) => item.kind === target.kind).length;
-  return `${prefix}-${target.kind}-${sameBefore}`;
-}
-
-function defaultAssertionForKind(
-  kind: EvaluationRedesignAssertion["kind"],
-): EvaluationRedesignAssertion {
-  switch (kind) {
-    case "text_contains":
-      return { kind, value: "" };
-    case "text_regex":
-      return { kind, pattern: "" };
-    case "tool_called":
-      return { kind, toolName: "" };
-    case "tool_called_args":
-      return { kind, toolName: "", expectedArgs: { key: "value" } };
-    case "local_grader":
-    case "artifact_exists":
-      return { kind };
-    case "model_score":
-      return { kind, minimumScore: 0.8 };
-    case "model_check":
-      return { kind, statement: "" };
+function saveOperation(item: VisibleCaseItem | undefined, value: CaseValue): UpdateOperation {
+  const { goal, maxTurns, toolResponses, attachments, ...base } = value;
+  const dialogue = goal === undefined ? {} : { goal, maxTurns };
+  if (!item) {
+    return {
+      op: "add",
+      value: {
+        ...base,
+        ...dialogue,
+        ...(toolResponses.length > 0 ? { toolResponses } : {}),
+        attachments: [],
+      },
+    };
   }
+  return {
+    op: "update",
+    caseId: item.caseId,
+    changes: {
+      ...base,
+      ...(goal === undefined && item.content.goal !== undefined ? { goal: null } : dialogue),
+      ...(toolResponses.length > 0 || item.content.toolResponses ? { toolResponses } : {}),
+      attachments: serializeUpdateAttachments(attachments),
+    },
+  };
 }
 
 export interface EvaluationCasesPanelProps {
@@ -163,6 +96,8 @@ export interface EvaluationCasesPanelProps {
   readonly onAccessRevoked: () => void;
   readonly onSuiteMutated: () => Promise<void>;
   readonly onOpenRun?: ((tenantId: string, runId: string) => void) | undefined;
+  /** 从结果页「改这题的检查项」进来时直接打开这一题。 */
+  readonly openCaseId?: string | undefined;
 }
 
 export function EvaluationCasesPanel({
@@ -174,22 +109,18 @@ export function EvaluationCasesPanel({
   onAccessRevoked,
   onSuiteMutated,
   onOpenRun,
+  openCaseId,
 }: EvaluationCasesPanelProps) {
   const { t } = useAdminCopy();
   const queryClient = useQueryClient();
   const [cursorHistory, setCursorHistory] = useState<(string | undefined)[]>([undefined]);
   const [pinnedVersion, setPinnedVersion] = useState<number | undefined>(undefined);
   const [searchFilter, setSearchFilter] = useState("");
-  const [expandedRowId, setExpandedRowId] = useState<string>();
-  const [draftUpdates, setDraftUpdates] = useState<Record<string, CaseDraft>>({});
-  const [addedDrafts, setAddedDrafts] = useState<readonly AddedCaseDraft[]>([]);
-  const [retiredIds, setRetiredIds] = useState<ReadonlySet<string>>(new Set());
+  const [editing, setEditing] = useState<Editing>();
   const [expectedVersion, setExpectedVersion] = useState(suite.contentVersion);
   const [versionConflict, setVersionConflict] = useState<{
     readonly currentContentVersion: number;
   }>();
-  const [argsErrors, setArgsErrors] = useState<Record<string, string>>({});
-  const [rawArgsText, setRawArgsText] = useState<Record<string, string>>({});
   const [notice, setNotice] = useAdminNotice();
   const [errorMessage, setErrorMessage] = useAdminNotice();
   const [threadImportOpen, setThreadImportOpen] = useState(false);
@@ -231,14 +162,30 @@ export function EvaluationCasesPanel({
   const casesConfirmed = casesQuery.isSuccess && casesQuery.isFetchedAfterMount;
   const casesData = casesConfirmed ? casesQuery.data : undefined;
 
-  // 没有未提交改动且未发生版本冲突时，自动同步最新内容版本。
-  const dirtyCount = Object.keys(draftUpdates).length + addedDrafts.length + retiredIds.size;
-
+  // 抽屉没开时跟随最新内容版本；打开后固定，避免覆盖别人的修改。
   useEffect(() => {
-    if (casesData && dirtyCount === 0 && versionConflict === undefined) {
-      setExpectedVersion(casesData.contentVersion);
-    }
-  }, [casesData, dirtyCount, versionConflict]);
+    if (casesData && !editing) setExpectedVersion(casesData.contentVersion);
+  }, [casesData, editing]);
+
+  const closeEditor = () => {
+    setEditing(undefined);
+    setVersionConflict(undefined);
+    setErrorMessage(undefined);
+  };
+
+  const requestedCase = useRef(openCaseId);
+  useEffect(() => {
+    const wanted = requestedCase.current;
+    if (!wanted || !casesData?.contentAccess) return;
+    const found = casesData.items.find((item) => item.caseId === wanted);
+    if (found) {
+      requestedCase.current = undefined;
+      setEditing({ item: found });
+    } else if (casesData.nextCursor) {
+      setPinnedVersion(casesData.contentVersion);
+      setCursorHistory((history) => [...history, casesData.nextCursor]);
+    } else requestedCase.current = undefined;
+  }, [casesData]);
 
   const canImportFromThread =
     canEdit &&
@@ -279,9 +226,7 @@ export function EvaluationCasesPanel({
       setThreadImportOpen(false);
       setFileImportOpen(false);
       setExportConfirm(undefined);
-      setDraftUpdates({});
-      setAddedDrafts([]);
-      setRetiredIds(new Set());
+      setEditing(undefined);
       onAccessRevoked();
     }
   }, [authRejected, abortAll, onAccessRevoked]);
@@ -291,11 +236,7 @@ export function EvaluationCasesPanel({
     mutationKey: evaluationRedesignKey(session, "update-cases", suite.suiteId),
     mutationFn: (payload: EvaluationCasesUpdate) => api.updateCases(suite.suiteId, payload),
     onSuccess: async (result) => {
-      setDraftUpdates({});
-      setAddedDrafts([]);
-      setRetiredIds(new Set());
-      setArgsErrors({});
-      setRawArgsText({});
+      setEditing(undefined);
       setVersionConflict(undefined);
       setErrorMessage(undefined);
       setPinnedVersion(undefined);
@@ -324,152 +265,9 @@ export function EvaluationCasesPanel({
     },
   });
 
-  function getEditableRow(item: VisibleCaseItem): CaseDraft {
-    const existing = draftUpdates[item.caseId];
-    if (existing) return existing;
-    return {
-      name: item.name,
-      inputText: item.content.inputText,
-      multiTurn: item.content.goal !== undefined,
-      goal: item.content.goal ?? "",
-      maxTurns: item.content.maxTurns ?? EVALUATION_MAX_TURNS_DEFAULT,
-      assertions: item.content.assertions,
-      attachments: item.content.attachments,
-    };
-  }
-
-  function updateExistingCase(item: VisibleCaseItem, updater: (draft: CaseDraft) => CaseDraft) {
-    setDraftUpdates((prev) => ({
-      ...prev,
-      [item.caseId]: updater(getEditableRow(item)),
-    }));
-  }
-
-  function toggleRetire(caseId: string) {
-    setRetiredIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(caseId)) next.delete(caseId);
-      else next.add(caseId);
-      return next;
-    });
-  }
-
-  function addNewRow() {
-    const tempId = `new_${crypto.randomUUID().slice(0, 8)}`;
-    setAddedDrafts((prev) => [
-      ...prev,
-      {
-        tempId,
-        name: t("newCase"),
-        inputText: "",
-        multiTurn: false,
-        goal: "",
-        maxTurns: EVALUATION_MAX_TURNS_DEFAULT,
-        assertions: [{ kind: "text_contains", value: "" }],
-      },
-    ]);
-    setExpandedRowId(tempId);
-  }
-
-  function validateMultiTurnDraft(draft: {
-    readonly multiTurn: boolean;
-    readonly goal: string;
-    readonly maxTurns: number;
-  }): string | undefined {
-    if (!draft.multiTurn) return undefined;
-    if (!draft.goal.trim()) return t("evalMultiTurnGoalRequired");
-    if (draft.goal.length > EVALUATION_GOAL_MAX_LENGTH) {
-      return t("evalMultiTurnGoalTooLong", EVALUATION_GOAL_MAX_LENGTH);
-    }
-    if (
-      !Number.isInteger(draft.maxTurns) ||
-      draft.maxTurns < EVALUATION_MAX_TURNS_MIN ||
-      draft.maxTurns > EVALUATION_MAX_TURNS_MAX
-    ) {
-      return t("evalMultiTurnMaxTurnsRange");
-    }
-    return undefined;
-  }
-
-  // 保存栏固定在视口底部，失败提示在列表上方：出现时滚到提示处。
-  const saveAlertRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (errorMessage || versionConflict) {
-      saveAlertRef.current?.scrollIntoView?.({ block: "nearest" });
-    }
-  }, [errorMessage, versionConflict]);
-
-  function submitChanges() {
-    if (Object.keys(argsErrors).length > 0) {
-      setErrorMessage(t("fixToolArgsJson"));
-      return;
-    }
-    const serverCaseById = new Map<string, VisibleCaseItem>();
-    if (casesData?.contentAccess) {
-      for (const item of casesData.items) {
-        serverCaseById.set(item.caseId, item);
-      }
-    }
-    const operations: UpdateOperation[] = [];
-    for (const added of addedDrafts) {
-      if (!added.name.trim()) {
-        setErrorMessage(t("newCaseNameRequired"));
-        return;
-      }
-      const multiTurnError = validateMultiTurnDraft(added);
-      if (multiTurnError) {
-        setErrorMessage(multiTurnError);
-        return;
-      }
-      operations.push({
-        op: "add",
-        value: {
-          name: added.name.trim(),
-          inputText: added.inputText,
-          assertions: [...added.assertions],
-          attachments: [],
-          ...(added.multiTurn ? { goal: added.goal, maxTurns: added.maxTurns } : {}),
-        },
-      });
-    }
-    for (const [caseId, draft] of Object.entries(draftUpdates)) {
-      if (retiredIds.has(caseId)) continue;
-      if (!draft.name.trim()) {
-        setErrorMessage(t("caseNameRequired"));
-        return;
-      }
-      const multiTurnError = validateMultiTurnDraft(draft);
-      if (multiTurnError) {
-        setErrorMessage(multiTurnError);
-        return;
-      }
-      const serverItem = serverCaseById.get(caseId);
-      const hadServerMultiTurn = serverItem?.content.goal !== undefined;
-      operations.push({
-        op: "update",
-        caseId,
-        changes: {
-          name: draft.name.trim(),
-          inputText: draft.inputText,
-          assertions: [...draft.assertions],
-          attachments: serializeUpdateAttachments(draft.attachments),
-          ...(draft.multiTurn
-            ? { goal: draft.goal, maxTurns: draft.maxTurns }
-            : hadServerMultiTurn
-              ? { goal: null }
-              : {}),
-        },
-      });
-    }
-    for (const caseId of retiredIds) {
-      operations.push({ op: "retire", caseId });
-    }
-    if (operations.length === 0) return;
+  function write(operation: UpdateOperation) {
     setErrorMessage(undefined);
-    saveMutation.mutate({
-      expectedContentVersion: expectedVersion,
-      operations,
-    });
+    saveMutation.mutate({ expectedContentVersion: expectedVersion, operations: [operation] });
   }
 
   async function refreshLatestAfterConflict() {
@@ -487,7 +285,6 @@ export function EvaluationCasesPanel({
       );
       setExpectedVersion(fresh.contentVersion);
       setVersionConflict(undefined);
-      setNotice(adminNotice("pulledLatestKeptEdits", fresh.contentVersion, dirtyCount));
       await onSuiteMutated();
     } catch (caught) {
       if (isAuthDenied(caught)) {
@@ -581,232 +378,31 @@ export function EvaluationCasesPanel({
     });
   }, [casesData, searchFilter]);
 
-  function renderAssertionEditor(
-    rowKey: string,
-    assertions: readonly EvaluationRedesignAssertion[],
-    onChange: (next: readonly EvaluationRedesignAssertion[]) => void,
-    isMultiTurn = false,
-  ) {
-    return (
-      <div className="eval-inline-assertions">
-        {isMultiTurn && <p className="eval-multiturn-scope">{t("evalMultiTurnAssertionScope")}</p>}
-        <Space orientation="vertical" style={{ width: "100%" }} size={8}>
-          {assertions.map((assertion, idx) => {
-            const fieldKey = `${rowKey}:${idx}`;
-            const rawText =
-              rawArgsText[fieldKey] ??
-              (assertion.kind === "tool_called_args"
-                ? JSON.stringify(assertion.expectedArgs, null, 2)
-                : "");
-            return (
-              <div key={fieldKey} className="eval-assertion-editor-row">
-                <Select
-                  aria-label={t("assertionType")}
-                  style={{ width: 210 }}
-                  value={assertion.kind}
-                  options={(
-                    Object.keys(assertionKindLabels(t)) as EvaluationRedesignAssertion["kind"][]
-                  )
-                    .filter((kind) => kind !== "model_check" || assertion.kind === kind)
-                    .map((kind) => ({
-                      value: kind,
-                      disabled:
-                        kind === "local_grader" &&
-                        assertion.kind !== kind &&
-                        assertions.some((entry) => entry.kind === kind),
-                      label:
-                        kind === assertion.kind
-                          ? assertionKindLabel(assertion, t)
-                          : assertionKindLabels(t)[kind],
-                    }))}
-                  onChange={(kind) => {
-                    setArgsErrors((prev) => {
-                      const next = { ...prev };
-                      delete next[fieldKey];
-                      return next;
-                    });
-                    setRawArgsText((prev) => {
-                      const next = { ...prev };
-                      delete next[fieldKey];
-                      return next;
-                    });
-                    onChange(
-                      assertions.map((entry, entryIdx) =>
-                        entryIdx === idx ? defaultAssertionForKind(kind) : entry,
-                      ),
-                    );
-                  }}
-                />
-                {assertion.kind === "text_contains" && (
-                  <Input
-                    aria-label={t("assertionValue")}
-                    placeholder={t("expectedReplyText")}
-                    value={assertion.value}
-                    onChange={(event) =>
-                      onChange(
-                        assertions.map((entry, entryIdx) =>
-                          entryIdx === idx ? { ...assertion, value: event.target.value } : entry,
-                        ),
-                      )
-                    }
-                  />
-                )}
-                {assertion.kind === "text_regex" && (
-                  <Input
-                    aria-label={t("assertionValue")}
-                    placeholder={t("regularExpression")}
-                    value={assertion.pattern}
-                    onChange={(event) =>
-                      onChange(
-                        assertions.map((entry, entryIdx) =>
-                          entryIdx === idx ? { ...assertion, pattern: event.target.value } : entry,
-                        ),
-                      )
-                    }
-                  />
-                )}
-                {assertion.kind === "tool_called" && (
-                  <div className="eval-tool-assertion-fields">
-                    <Input
-                      aria-label={t("assertionValue")}
-                      placeholder={t("toolName")}
-                      value={assertion.toolName}
-                      onChange={(event) =>
-                        onChange(
-                          assertions.map((entry, entryIdx) =>
-                            entryIdx === idx
-                              ? { ...assertion, toolName: event.target.value }
-                              : entry,
-                          ),
-                        )
-                      }
-                    />
-                    <Checkbox
-                      checked={assertion.requireSuccess ?? false}
-                      onChange={(event) =>
-                        onChange(
-                          assertions.map((entry, entryIdx) =>
-                            entryIdx === idx
-                              ? { ...assertion, requireSuccess: event.target.checked }
-                              : entry,
-                          ),
-                        )
-                      }
-                    >
-                      {t(assertion.negate ? "countOnlySuccessfulToolCalls" : "requireToolSuccess")}
-                    </Checkbox>
-                  </div>
-                )}
-                {assertion.kind === "tool_called_args" && (
-                  <div className="eval-tool-assertion-fields">
-                    <Input
-                      aria-label={t("toolName")}
-                      placeholder={t("toolNameExact")}
-                      value={assertion.toolName}
-                      onChange={(event) =>
-                        onChange(
-                          assertions.map((entry, entryIdx) =>
-                            entryIdx === idx
-                              ? { ...assertion, toolName: event.target.value }
-                              : entry,
-                          ),
-                        )
-                      }
-                    />
-                    <Input.TextArea
-                      aria-label={t("expectedToolArgsJson")}
-                      placeholder='{"order_id": 123, "amount": 50}'
-                      autoSize={{ minRows: 2, maxRows: 5 }}
-                      className="eval-mono"
-                      status={argsErrors[fieldKey] ? "error" : ""}
-                      value={rawText}
-                      onChange={(event) => {
-                        const text = event.target.value;
-                        setRawArgsText((prev) => ({ ...prev, [fieldKey]: text }));
-                        const parsed = parseExpectedArgsJson(text, t);
-                        if (!parsed.ok) {
-                          setArgsErrors((prev) => ({ ...prev, [fieldKey]: parsed.message }));
-                          return;
-                        }
-                        setArgsErrors((prev) => {
-                          const next = { ...prev };
-                          delete next[fieldKey];
-                          return next;
-                        });
-                        onChange(
-                          assertions.map((entry, entryIdx) =>
-                            entryIdx === idx ? { ...assertion, expectedArgs: parsed.value } : entry,
-                          ),
-                        );
-                      }}
-                    />
-                    {argsErrors[fieldKey] && (
-                      <Typography.Text type="danger" style={{ fontSize: 12 }}>
-                        {argsErrors[fieldKey]}
-                      </Typography.Text>
-                    )}
-                  </div>
-                )}
-                {assertion.kind === "artifact_exists" && (
-                  <Input
-                    aria-label={t("assertionValue")}
-                    placeholder={t("artifactNameOptional")}
-                    value={assertion.name ?? ""}
-                    onChange={(event) =>
-                      onChange(
-                        assertions.map((entry, entryIdx) =>
-                          entryIdx === idx
-                            ? event.target.value
-                              ? { kind: "artifact_exists", name: event.target.value }
-                              : { kind: "artifact_exists" }
-                            : entry,
-                        ),
-                      )
-                    }
-                  />
-                )}
-                {assertion.kind === "model_score" && (
-                  <InputNumber
-                    aria-label={t("minModelScore")}
-                    min={0}
-                    max={1}
-                    step={0.05}
-                    value={assertion.minimumScore}
-                    onChange={(value) =>
-                      onChange(
-                        assertions.map((entry, entryIdx) =>
-                          entryIdx === idx ? { ...assertion, minimumScore: value ?? 0 } : entry,
-                        ),
-                      )
-                    }
-                  />
-                )}
-                <Button
-                  size="small"
-                  danger
-                  type="text"
-                  onClick={() => onChange(assertions.filter((_item, entryIdx) => entryIdx !== idx))}
-                >
-                  {t("removeAssertion")}
-                </Button>
-                {assertion.kind === "local_grader" && (
-                  <Typography.Text type="secondary" style={{ flexBasis: "100%", fontSize: 12 }}>
-                    {t("assertionScriptGraderHint")}
-                  </Typography.Text>
-                )}
-              </div>
-            );
-          })}
-          <Button
-            size="small"
-            onClick={() => onChange([...assertions, { kind: "text_contains", value: "" }])}
-          >
-            {t("addAssertion")}
-          </Button>
-        </Space>
-      </div>
-    );
-  }
+  const notices = (versionConflict || errorMessage) && (
+    <>
+      {versionConflict && (
+        <Alert
+          type="warning"
+          showIcon
+          title={t("versionConflictSuiteUpdated", versionConflict.currentContentVersion)}
+          description={t("unsavedEditsKeptNote")}
+          action={
+            <Button size="small" onClick={() => void refreshLatestAfterConflict()}>
+              {t("loadLatestKeepDraft")}
+            </Button>
+          }
+        />
+      )}
+      {errorMessage && <Alert type="error" showIcon title={errorMessage} />}
+    </>
+  );
+  const checkSummary = (assertions: VisibleCaseItem["content"]["assertions"]) => {
+    if (assertions.length === 0) return t("noAssertions");
+    const required = assertions.filter((assertion) => assertion.required ?? true).length;
+    return required > 0
+      ? t("checkCountRequired", assertions.length, required)
+      : t("checkCountNoRequired", assertions.length);
+  };
 
   return (
     <div className="eval-redesign-section">
@@ -819,25 +415,7 @@ export function EvaluationCasesPanel({
           title={notice}
         />
       )}
-
-      {(versionConflict || errorMessage) && (
-        <div ref={saveAlertRef}>
-          {versionConflict && (
-            <Alert
-              type="warning"
-              showIcon
-              title={t("versionConflictSuiteUpdated", versionConflict.currentContentVersion)}
-              description={t("unsavedEditsKeptNote")}
-              action={
-                <Button size="small" onClick={() => void refreshLatestAfterConflict()}>
-                  {t("loadLatestKeepDraft")}
-                </Button>
-              }
-            />
-          )}
-          {errorMessage && <Alert type="error" showIcon title={errorMessage} />}
-        </div>
-      )}
+      {!editing && notices}
 
       <section className="eval-redesign-panel" aria-label={t("caseTableEditor")}>
         <div className="eval-redesign-toolbar">
@@ -848,7 +426,7 @@ export function EvaluationCasesPanel({
               allowClear
               value={searchFilter}
               onChange={(event) => setSearchFilter(event.target.value)}
-              style={{ width: 220 }}
+              style={{ width: 260 }}
             />
           </Space>
 
@@ -897,9 +475,7 @@ export function EvaluationCasesPanel({
               </details>
             )}
             {canEdit && (
-              <Button type="default" onClick={addNewRow}>
-                {t("addCasePlus")}
-              </Button>
+              <Button onClick={() => setEditing({ item: undefined })}>{t("addCasePlus")}</Button>
             )}
           </Space>
         </div>
@@ -930,7 +506,7 @@ export function EvaluationCasesPanel({
           <div className="eval-redesign-state">
             <Spin aria-label={t("loadingCases")} />
           </div>
-        ) : visibleItems.length === 0 && addedDrafts.length === 0 ? (
+        ) : visibleItems.length === 0 ? (
           <div className="eval-redesign-state">
             <Empty description={t("noCasesYet")} />
           </div>
@@ -939,466 +515,75 @@ export function EvaluationCasesPanel({
             <table className="admin-table eval-redesign-table eval-cases-table">
               <thead>
                 <tr>
-                  <th style={{ width: "16%" }}>{t("caseName")}</th>
-                  <th style={{ width: "36%" }}>{t("userInput")}</th>
-                  <th style={{ width: 100 }}>{t("attachmentsAndSource")}</th>
-                  <th>{t("assertions")}</th>
-                  <th style={{ width: 120, textAlign: "right" }}>{t("actions")}</th>
+                  <th className="eval-cases-col-name">{t("caseName")}</th>
+                  <th>{t("userInput")}</th>
+                  <th className="eval-cases-col-checks">{t("checks")}</th>
+                  <th className="eval-cases-col-action" aria-label={t("actions")} />
                 </tr>
               </thead>
               <tbody>
-                {addedDrafts.map((added) => {
-                  const isExpanded = expandedRowId === added.tempId;
-                  return (
-                    <Fragment key={added.tempId}>
-                      <tr className="eval-row-added">
-                        <td>
-                          <Input
-                            aria-label={t("newCaseNameLabel")}
-                            value={added.name}
-                            onChange={(event) =>
-                              setAddedDrafts((prev) =>
-                                prev.map((entry) =>
-                                  entry.tempId === added.tempId
-                                    ? { ...entry, name: event.target.value }
-                                    : entry,
-                                ),
-                              )
-                            }
-                          />
-                          <Tag style={{ marginTop: 4 }}>{t("toBeAdded")}</Tag>
-                        </td>
-                        <td>
-                          {added.multiTurn && (
-                            <div className="eval-turn-input-label">
-                              {t("evalMultiTurnFirstMessage")}
-                            </div>
-                          )}
-                          <Input.TextArea
-                            aria-label={t("newCaseInputLabel")}
-                            autoSize={{ minRows: 2, maxRows: 4 }}
-                            value={added.inputText}
-                            onChange={(event) =>
-                              setAddedDrafts((prev) =>
-                                prev.map((entry) =>
-                                  entry.tempId === added.tempId
-                                    ? { ...entry, inputText: event.target.value }
-                                    : entry,
-                                ),
-                              )
-                            }
-                          />
-                          <div className="eval-multiturn-toggle">
-                            <Checkbox
-                              checked={added.multiTurn}
-                              onChange={(event) =>
-                                setAddedDrafts((prev) =>
-                                  prev.map((entry) =>
-                                    entry.tempId === added.tempId
-                                      ? { ...entry, multiTurn: event.target.checked }
-                                      : entry,
-                                  ),
-                                )
-                              }
-                            >
-                              {t("evalMultiTurnToggle")}
-                            </Checkbox>
-                          </div>
-                          {added.multiTurn && (
-                            <div className="eval-multiturn-fields">
-                              <div className="eval-field">
-                                <span>{t("evalMultiTurnGoal")}</span>
-                                <Input.TextArea
-                                  aria-label={t("evalMultiTurnGoal")}
-                                  autoSize={{ minRows: 4, maxRows: 10 }}
-                                  placeholder={t("evalMultiTurnGoalPlaceholder")}
-                                  value={added.goal}
-                                  onChange={(event) =>
-                                    setAddedDrafts((prev) =>
-                                      prev.map((entry) =>
-                                        entry.tempId === added.tempId
-                                          ? { ...entry, goal: event.target.value }
-                                          : entry,
-                                      ),
-                                    )
-                                  }
-                                />
-                              </div>
-                              <div className="eval-field">
-                                <span>{t("evalMultiTurnMaxTurns")}</span>
-                                <InputNumber
-                                  aria-label={t("evalMultiTurnMaxTurns")}
-                                  min={EVALUATION_MAX_TURNS_MIN}
-                                  max={EVALUATION_MAX_TURNS_MAX}
-                                  precision={0}
-                                  style={{ width: 96 }}
-                                  value={added.maxTurns}
-                                  onChange={(value) =>
-                                    setAddedDrafts((prev) =>
-                                      prev.map((entry) =>
-                                        entry.tempId === added.tempId
-                                          ? {
-                                              ...entry,
-                                              maxTurns: value ?? EVALUATION_MAX_TURNS_DEFAULT,
-                                            }
-                                          : entry,
-                                      ),
-                                    )
-                                  }
-                                />
-                              </div>
-                            </div>
-                          )}
-                        </td>
-                        <td>
-                          <Typography.Text type="secondary">{t("manual")}</Typography.Text>
-                        </td>
-                        <td>
-                          <Space wrap size={4}>
-                            {added.assertions.length === 0 ? (
-                              <Typography.Text type="secondary">
-                                {t("noAssertions")}
-                              </Typography.Text>
-                            ) : (
-                              added.assertions.map((a) => (
-                                <Tag key={assertionTagKey(added.tempId, added.assertions, a)}>
-                                  {summarizeAssertion(a, t)}
-                                </Tag>
-                              ))
-                            )}
-                          </Space>
-                        </td>
-                        <td className="eval-cases-actions-cell">
-                          <Space wrap size={6} className="eval-cases-actions-group">
-                            <Button
-                              size="small"
-                              onClick={() =>
-                                setExpandedRowId((prev) =>
-                                  prev === added.tempId ? undefined : added.tempId,
-                                )
-                              }
-                            >
-                              {isExpanded ? t("hideAssertions") : t("editAssertions")}
-                            </Button>
-                            <Button
-                              size="small"
-                              danger
-                              type="text"
-                              onClick={() =>
-                                setAddedDrafts((prev) =>
-                                  prev.filter((entry) => entry.tempId !== added.tempId),
-                                )
-                              }
-                            >
-                              {t("remove")}
-                            </Button>
-                          </Space>
-                        </td>
-                      </tr>
-                      {isExpanded && (
-                        <tr>
-                          <td colSpan={5} className="eval-row-expanded-cell">
-                            {renderAssertionEditor(
-                              added.tempId,
-                              added.assertions,
-                              (next) =>
-                                setAddedDrafts((prev) =>
-                                  prev.map((entry) =>
-                                    entry.tempId === added.tempId
-                                      ? { ...entry, assertions: next }
-                                      : entry,
-                                  ),
-                                ),
-                              added.multiTurn,
-                            )}
-                          </td>
-                        </tr>
-                      )}
-                    </Fragment>
-                  );
-                })}
-
                 {visibleItems.map((item) => {
-                  const isRetired = retiredIds.has(item.caseId);
                   if (!casesData.contentAccess || !("content" in item)) {
                     return (
                       <tr key={item.caseId}>
                         <td>
                           <strong>{item.name}</strong>
                         </td>
-                        <td colSpan={3}>
+                        <td colSpan={2}>
                           <Typography.Text type="secondary">
                             {t("noContentAccessHidden")}
                           </Typography.Text>
                         </td>
-                        <td style={{ textAlign: "right" }}>
+                        <td>
                           <Tag>{t("redactedReadOnly")}</Tag>
                         </td>
                       </tr>
                     );
                   }
-
-                  const draft = getEditableRow(item);
-                  const isExpanded = expandedRowId === item.caseId;
-                  const isModified = draftUpdates[item.caseId] !== undefined;
-                  const { source } = item.content;
-
+                  const { source, inputText, assertions, attachments, goal, priorTurns } =
+                    item.content;
+                  const open = () => setEditing({ item });
                   return (
-                    <Fragment key={item.caseId}>
-                      <tr
-                        className={
-                          isRetired ? "eval-row-retired" : isModified ? "eval-row-dirty" : undefined
-                        }
-                      >
-                        <td>
-                          {canEdit && !isRetired ? (
-                            <Input.TextArea
-                              aria-label={t("caseNameN", item.name)}
-                              autoSize
-                              value={draft.name}
-                              onChange={(event) =>
-                                updateExistingCase(item, (prev) => ({
-                                  ...prev,
-                                  name: event.target.value.replace(/\s*\n\s*/gu, " "),
-                                }))
-                              }
-                            />
-                          ) : (
-                            <strong>{draft.name}</strong>
-                          )}
-                          {(isRetired || isModified) && (
-                            <Tag color={isRetired ? "error" : "warning"} style={{ marginTop: 4 }}>
-                              {t(isRetired ? "toBeRemoved" : "modified")}
-                            </Tag>
-                          )}
-                        </td>
-                        <td>
-                          {canEdit && !isRetired ? (
-                            <>
-                              {draft.multiTurn && (
-                                <div className="eval-turn-input-label">
-                                  {t("evalMultiTurnFirstMessage")}
-                                </div>
-                              )}
-                              <Input.TextArea
-                                aria-label={t("userInputN", item.name)}
-                                autoSize={{ minRows: 2, maxRows: 4 }}
-                                value={draft.inputText}
-                                onChange={(event) =>
-                                  updateExistingCase(item, (prev) => ({
-                                    ...prev,
-                                    inputText: event.target.value,
-                                  }))
-                                }
-                              />
-                              <div className="eval-multiturn-toggle">
-                                <Checkbox
-                                  checked={draft.multiTurn}
-                                  onChange={(event) =>
-                                    updateExistingCase(item, (prev) => ({
-                                      ...prev,
-                                      multiTurn: event.target.checked,
-                                    }))
-                                  }
-                                >
-                                  {t("evalMultiTurnToggle")}
-                                </Checkbox>
-                              </div>
-                              {draft.multiTurn && (
-                                <div className="eval-multiturn-fields">
-                                  <div className="eval-field">
-                                    <span>{t("evalMultiTurnGoal")}</span>
-                                    <Input.TextArea
-                                      aria-label={t("evalMultiTurnGoal")}
-                                      autoSize={{ minRows: 4, maxRows: 10 }}
-                                      placeholder={t("evalMultiTurnGoalPlaceholder")}
-                                      value={draft.goal}
-                                      onChange={(event) =>
-                                        updateExistingCase(item, (prev) => ({
-                                          ...prev,
-                                          goal: event.target.value,
-                                        }))
-                                      }
-                                    />
-                                  </div>
-                                  <div className="eval-field">
-                                    <span>{t("evalMultiTurnMaxTurns")}</span>
-                                    <InputNumber
-                                      aria-label={t("evalMultiTurnMaxTurns")}
-                                      min={EVALUATION_MAX_TURNS_MIN}
-                                      max={EVALUATION_MAX_TURNS_MAX}
-                                      precision={0}
-                                      style={{ width: 96 }}
-                                      value={draft.maxTurns}
-                                      onChange={(value) =>
-                                        updateExistingCase(item, (prev) => ({
-                                          ...prev,
-                                          maxTurns: value ?? EVALUATION_MAX_TURNS_DEFAULT,
-                                        }))
-                                      }
-                                    />
-                                  </div>
-                                </div>
-                              )}
-                            </>
-                          ) : (
-                            <>
-                              {draft.multiTurn && (
-                                <div className="eval-turn-input-label">
-                                  {t("evalMultiTurnFirstMessage")}
-                                </div>
-                              )}
-                              <Typography.Paragraph style={{ margin: 0, whiteSpace: "pre-wrap" }}>
-                                {draft.inputText}
-                              </Typography.Paragraph>
-                              {draft.multiTurn && (
-                                <div className="eval-multiturn-readonly">
-                                  <Space wrap size={4}>
-                                    <Tag>{t("evalMultiTurnToggle")}</Tag>
-                                    <Tag>{t("evalMultiTurnMaxTurnsTag", draft.maxTurns)}</Tag>
-                                  </Space>
-                                  <Typography.Paragraph
-                                    style={{ margin: 0, whiteSpace: "pre-wrap" }}
-                                  >
-                                    {draft.goal}
-                                  </Typography.Paragraph>
-                                </div>
-                              )}
-                            </>
-                          )}
-                          <EvaluationToolResponses responses={item.content.toolResponses} />
-                        </td>
-                        <td>
-                          <Space orientation="vertical" size={4}>
-                            {source &&
-                              (onOpenRun ? (
-                                <Button
-                                  type="link"
-                                  className="eval-case-source"
-                                  onClick={() => onOpenRun(source.tenantId, source.runId)}
-                                >
-                                  {t("fromRealConversation")}
-                                </Button>
-                              ) : (
-                                <span>{t("fromRealConversation")}</span>
-                              ))}
-                            {item.content.priorTurns && item.content.priorTurns.length > 0 && (
-                              <span>{t("includesPriorTurns", item.content.priorTurns.length)}</span>
-                            )}
-                            {draft.attachments.length === 0 ? (
-                              <Typography.Text type="secondary">
-                                {t("noAttachments")}
-                              </Typography.Text>
-                            ) : (
-                              draft.attachments.map((att, attIdx) => (
-                                <Space
-                                  key={
-                                    att.kind === "protected_copy"
-                                      ? att.copyId
-                                      : att.kind === "resource"
-                                        ? `${att.resourceId}:${att.versionId}`
-                                        : att.artifactId
-                                  }
-                                  wrap
-                                  size={4}
-                                >
-                                  <Tag>
-                                    {att.kind === "protected_copy"
-                                      ? t("protectedCopySize", att.name, att.sizeBytes)
-                                      : t("caseAttachment")}
-                                  </Tag>
-                                  {att.kind === "protected_copy" && (
-                                    <Button
-                                      size="small"
-                                      onClick={() =>
-                                        void handleDownloadAttachment(
-                                          item.caseId,
-                                          att.copyId,
-                                          att.name,
-                                        )
-                                      }
-                                    >
-                                      {t("downloadProtectedCopy")}
-                                    </Button>
-                                  )}
-                                  {canEdit && !isRetired && (
-                                    <Button
-                                      size="small"
-                                      type="text"
-                                      danger
-                                      onClick={() =>
-                                        updateExistingCase(item, (prev) => ({
-                                          ...prev,
-                                          attachments: prev.attachments.filter(
-                                            (_entry, entryIdx) => entryIdx !== attIdx,
-                                          ),
-                                        }))
-                                      }
-                                    >
-                                      {t("remove")}
-                                    </Button>
-                                  )}
-                                </Space>
-                              ))
-                            )}
-                          </Space>
-                        </td>
-                        <td>
-                          <Space wrap size={4}>
-                            {draft.assertions.length === 0 ? (
-                              <Typography.Text type="secondary">
-                                {t("noAssertions")}
-                              </Typography.Text>
-                            ) : (
-                              draft.assertions.map((a) => (
-                                <Tag key={assertionTagKey(item.caseId, draft.assertions, a)}>
-                                  {summarizeAssertion(a, t)}
-                                </Tag>
-                              ))
-                            )}
-                          </Space>
-                        </td>
-                        <td className="eval-cases-actions-cell">
-                          {canEdit && (
-                            <Space wrap size={6} className="eval-cases-actions-group">
-                              {!isRetired && (
-                                <Button
-                                  size="small"
-                                  onClick={() =>
-                                    setExpandedRowId((prev) =>
-                                      prev === item.caseId ? undefined : item.caseId,
-                                    )
-                                  }
-                                >
-                                  {isExpanded ? t("hideAssertions") : t("editAssertions")}
-                                </Button>
-                              )}
-                              <Button
-                                size="small"
-                                danger={!isRetired}
-                                type="text"
-                                onClick={() => toggleRetire(item.caseId)}
+                    <tr key={item.caseId} className="eval-case-row" onClick={open}>
+                      <td>
+                        <button type="button" className="eval-redesign-link-btn">
+                          {item.name}
+                        </button>
+                        <span className="eval-case-meta">
+                          {source &&
+                            (onOpenRun ? (
+                              <button
+                                type="button"
+                                className="eval-case-source"
+                                onClick={(event) => {
+                                  event.stopPropagation();
+                                  onOpenRun(source.tenantId, source.runId);
+                                }}
                               >
-                                {isRetired ? t("restore") : t("remove")}
-                              </Button>
-                            </Space>
+                                {t("fromRealConversation")}
+                              </button>
+                            ) : (
+                              <span>{t("fromRealConversation")}</span>
+                            ))}
+                          {goal !== undefined && <span>{t("evalMultiTurnToggle")}</span>}
+                          {priorTurns && priorTurns.length > 0 && (
+                            <span>{t("includesPriorTurns", priorTurns.length)}</span>
                           )}
-                        </td>
-                      </tr>
-                      {isExpanded && canEdit && !isRetired && (
-                        <tr>
-                          <td colSpan={5} className="eval-row-expanded-cell">
-                            {renderAssertionEditor(
-                              item.caseId,
-                              draft.assertions,
-                              (next) =>
-                                updateExistingCase(item, (prev) => ({ ...prev, assertions: next })),
-                              draft.multiTurn,
-                            )}
-                          </td>
-                        </tr>
-                      )}
-                    </Fragment>
+                          {attachments.length > 0 && (
+                            <span>{t("caseAttachmentsCount", attachments.length)}</span>
+                          )}
+                        </span>
+                      </td>
+                      <td className="eval-case-input">
+                        <span title={inputText}>{inputText}</span>
+                      </td>
+                      <td className="eval-case-checkcount">{checkSummary(assertions)}</td>
+                      <td>
+                        <Button size="small" type="text">
+                          {canEdit ? t("edit") : t("view")}
+                        </Button>
+                      </td>
+                    </tr>
                   );
                 })}
               </tbody>
@@ -1409,7 +594,7 @@ export function EvaluationCasesPanel({
         {(cursorHistory.length > 1 || casesData?.nextCursor) && (
           <div className="eval-redesign-footer">
             <Button
-              disabled={cursorHistory.length <= 1 || casesQuery.isFetching || dirtyCount > 0}
+              disabled={cursorHistory.length <= 1 || casesQuery.isFetching}
               onClick={() => {
                 setCursorHistory((prev) => {
                   const next = prev.slice(0, -1);
@@ -1421,7 +606,7 @@ export function EvaluationCasesPanel({
               {t("previousPage")}
             </Button>
             <Button
-              disabled={!casesData?.nextCursor || casesQuery.isFetching || dirtyCount > 0}
+              disabled={!casesData?.nextCursor || casesQuery.isFetching}
               onClick={() => {
                 if (!casesData?.nextCursor) return;
                 if (pinnedVersion === undefined) setPinnedVersion(casesData.contentVersion);
@@ -1432,31 +617,27 @@ export function EvaluationCasesPanel({
             </Button>
           </div>
         )}
-        {dirtyCount > 0 && (
-          <div className="eval-redesign-footer admin-sticky-actions">
-            <Space wrap>
-              <Tag color="warning">{t("unsavedChangesCount", dirtyCount)}</Tag>
-              <Button loading={saveMutation.isPending} onClick={submitChanges}>
-                {t("saveChanges")}
-              </Button>
-              <Button
-                disabled={saveMutation.isPending}
-                onClick={() => {
-                  setDraftUpdates({});
-                  setAddedDrafts([]);
-                  setRetiredIds(new Set());
-                  setArgsErrors({});
-                  setRawArgsText({});
-                  setVersionConflict(undefined);
-                  setErrorMessage(undefined);
-                }}
-              >
-                {t("discardChanges")}
-              </Button>
-            </Space>
-          </div>
-        )}
       </section>
+
+      {editing && (
+        <EvaluationCaseDrawer
+          key={editing.item?.caseId ?? "new"}
+          item={editing.item}
+          readOnly={!canEdit}
+          suiteHasRubric={Boolean(suite.contentAccess && suite.reviewer?.rubric)}
+          saving={saveMutation.isPending}
+          notices={notices}
+          onSave={(value) => write(saveOperation(editing.item, value))}
+          onRetire={() => {
+            if (editing.item) write({ op: "retire", caseId: editing.item.caseId });
+          }}
+          onClose={closeEditor}
+          onDownload={(copyId, name) => {
+            if (editing.item) void handleDownloadAttachment(editing.item.caseId, copyId, name);
+          }}
+          onOpenRun={onOpenRun}
+        />
+      )}
 
       <EvaluationRedesignThreadImportModal
         open={threadImportOpen && canImportFromThread}

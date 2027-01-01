@@ -27,9 +27,6 @@ import { settle } from "./testing/query-client-registry.js";
 
 const roots: Root[] = [];
 
-const reviewerModel = { providerKey: "example", modelId: "judge", providerRevision: 1 };
-const draftAssertions = [{ kind: "model_score" as const, minimumScore: 0.7, rubric: "完成要求。" }];
-
 const tenants: readonly IntegrationTenantDto[] = [
   {
     tenantId: "tenant_east_ops",
@@ -351,7 +348,6 @@ function createMocks() {
       ],
       canCreate: true,
     })),
-    listReviewerModels: vi.fn(async () => ({ contentAccess: true, models: [reviewerModel] })),
     createSuite: vi.fn(async () => ({ suiteId: "suite_new", name: "高峰问题", status: "active" })),
     draftImportCases: vi.fn<EvaluationRedesignApiContract["draftImportCases"]>(
       async ({ items }) =>
@@ -360,7 +356,7 @@ function createMocks() {
             ...item,
             status: "ready",
             name: `草稿 ${item.runId}`,
-            assertions: draftAssertions,
+            assertions: [],
             priorTurns: [{ runId: "run_before" }],
             limitations: [],
           })),
@@ -370,7 +366,6 @@ function createMocks() {
       async (suiteId, { items }) => ({
         suiteId,
         contentVersion: 4,
-        reviewerConfigured: true,
         items: items.map(({ tenantId, runId }) => ({
           tenantId,
           runId,
@@ -622,7 +617,7 @@ describe("运行筛查管理后台前端", () => {
     expect(mocks.evaluationApi.importSourceCases).toHaveBeenCalledWith("suite_peak_dispatch", {
       items: [expect.objectContaining({ runId: "run_xujiahui_peak" })],
     });
-    expect(suiteModal().textContent).toContain("已加入 1 条");
+    expect(suiteModal().textContent).toContain("已加入 1 条，还没有检查项");
   });
 
   it("没有正文权限时看不到勾选", async () => {
@@ -637,7 +632,7 @@ describe("运行筛查管理后台前端", () => {
     expect(root.querySelector(".runs-cell-select")).toBeNull();
   });
 
-  it("勾选多条加入已有评测集：只列有评审模型的，自动带标准和前文，一句话说明结果", async () => {
+  it("勾选多条加入已有评测集：自动带前文，检查项留空，一句话说明结果", async () => {
     const mocks = createMocks();
     const root = renderApp("tab=runs", mocks);
     await settle();
@@ -649,14 +644,12 @@ describe("运行筛查管理后台前端", () => {
     await settle();
     expect(mocks.evaluationApi.listSuites).toHaveBeenLastCalledWith({
       limit: 100,
-      reviewerConfigured: true,
     });
     expect(findButton(suiteModal(), "加入").disabled).toBe(true);
     await chooseSuite("早晚高峰调度核心题目");
     vi.mocked(mocks.evaluationApi.importSourceCases).mockResolvedValue({
       suiteId: "suite_peak_dispatch",
       contentVersion: 4,
-      reviewerConfigured: true,
       items: [
         { ...runKey(runFlagged), status: "existing", caseId: "case_1" },
         { ...runKey(runUnscreened), status: "failed", reason: "input_unavailable" },
@@ -667,14 +660,13 @@ describe("运行筛查管理后台前端", () => {
       expect.objectContaining({
         items: [runKey(runFlagged), runKey(runUnscreened)],
         locale: "zh",
-        omitPlaceholders: true,
       }),
     );
     expect(mocks.evaluationApi.importSourceCases).toHaveBeenCalledWith("suite_peak_dispatch", {
       items: [runFlagged, runUnscreened].map((run) => ({
         ...runKey(run),
         name: `草稿 ${run.runId}`,
-        assertions: draftAssertions,
+        assertions: [],
         priorTurnCount: 1,
       })),
     });
@@ -696,7 +688,6 @@ describe("运行筛查管理后台前端", () => {
     vi.mocked(mocks.evaluationApi.importSourceCases).mockResolvedValueOnce({
       suiteId: "suite_peak_dispatch",
       contentVersion: 4,
-      reviewerConfigured: true,
       items: [
         { ...runKey(runFlagged), status: "added", caseId: "case_1" },
         { ...runKey(runUnscreened), status: "failed", reason: "attachments_unavailable" },
@@ -708,11 +699,11 @@ describe("运行筛查管理后台前端", () => {
       items: [expect.objectContaining({ ...runKey(runUnscreened), priorTurnCount: 0 })],
     });
     expect(suiteModal().querySelector('[role="status"]')?.textContent).toBe(
-      "已加入 2 条；1 条的前文没有带全",
+      "已加入 2 条，还没有检查项；1 条的前文没有带全",
     );
   });
 
-  it("填名字新建评测集并带上评审模型；导入失败后重试不再重复新建", async () => {
+  it("填名字新建无裁判的评测集；导入失败后重试不再重复新建", async () => {
     const mocks = createMocks();
     vi.mocked(mocks.evaluationApi.listSuites).mockResolvedValue({ items: [], canCreate: true });
     const root = renderApp("tab=runs", mocks);
@@ -736,7 +727,6 @@ describe("运行筛查管理后台前端", () => {
     expect(mocks.evaluationApi.createSuite).toHaveBeenCalledWith({
       name: "高峰问题",
       description: "",
-      reviewer: { model: reviewerModel, rubric: expect.stringContaining("完成用户本轮") },
     });
     expect(mocks.evaluationApi.importSourceCases).toHaveBeenLastCalledWith(
       "suite_new",
@@ -759,7 +749,7 @@ describe("运行筛查管理后台前端", () => {
     expect(mocks.evaluationApi.importSourceCases).toHaveBeenCalledWith("suite_peak_dispatch", {
       items: [expect.objectContaining(runKey(runFlagged))],
     });
-    expect(suiteModal().textContent).toContain("已加入 1 条");
+    expect(suiteModal().textContent).toContain("已加入 1 条，还没有检查项");
     expect(findButton(suiteModal(), "打开评测集")).toBeTruthy();
   });
 

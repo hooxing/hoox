@@ -50,7 +50,7 @@ const body = (init: RequestInit | undefined) =>
   JSON.parse(String(init?.body)) as { items: (Item & Record<string, unknown>)[] };
 const source = (index: number) => ({ tenantId: "tenant_user", runId: `run_${index}` });
 
-function draft(item: Item, rubric: string) {
+function draft(item: Item) {
   return {
     ...item,
     status: "ready",
@@ -65,7 +65,7 @@ function draft(item: Item, rubric: string) {
     attachments: [],
     originalReply: reply,
     judgement: { category: "model", label: "constraint_ignored" },
-    assertions: [{ kind: "model_score", minimumScore: 0.7, rubric }],
+    assertions: [],
     priorTurns: [
       {
         runId: "run_0",
@@ -81,7 +81,7 @@ function draft(item: Item, rubric: string) {
 }
 
 describe("从真实运行生成评测用例", () => {
-  it("草稿写入私有文件，终端只给条数和待补充项；同一文件可直接导入", async () => {
+  it("草稿写入私有文件，终端只给摘要；同一文件可直接导入", async () => {
     const file = await input({ items: [source(1), { ...source(2), textOnly: true }, source(3)] });
     const output = join(directory, "cases.json");
     const requests: unknown[] = [];
@@ -98,7 +98,7 @@ describe("从真实运行生成评测用例", () => {
             item.runId === "run_3"
               ? { ...source(3), status: "failed", reason: "prior_turns_unavailable", errors: turns }
               : {
-                  ...draft(item, item.runId === "run_1" ? "限制：〔待补充：范围〕" : "标准"),
+                  ...draft(item),
                   limitations: ["prior_workspace", "prior_turns_may_be_elsewhere"],
                 },
           ),
@@ -112,14 +112,13 @@ describe("从真实运行生成评测用例", () => {
     expect(drafted.result).toMatchObject({
       drafted: 2,
       failed: [{ runId: "run_3", reason: "prior_turns_unavailable", errors: turns }],
-      needsInput: ["run_1"],
-      hint: expect.stringMatching(/待补充.*如果对话是从别处转入或分出的/u),
+      hint: expect.stringMatching(/如果对话是从别处转入或分出的/u),
     });
     expect(JSON.stringify(drafted.result)).not.toContain(reply);
     expect((await stat(output)).mode & 0o077).toBe(0);
     const cases = JSON.parse(await readFile(output, "utf8"));
     expect(cases.items).toMatchObject([
-      { ...source(1), priorTurnCount: 1, reference: { originalReply: reply } },
+      { ...source(1), priorTurnCount: 1, assertions: [], reference: { originalReply: reply } },
       { ...source(2), textOnly: true },
     ]);
 
@@ -130,7 +129,7 @@ describe("从真实运行生成评测用例", () => {
       envelope({
         suiteId: "suite_1",
         contentVersion: 4,
-        reviewerConfigured: false,
+
         items: body(init).items.map(({ tenantId, runId }) =>
           runId === "run_1"
             ? { tenantId, runId, status: "failed", reason: "assertion_invalid", errors }
@@ -143,6 +142,7 @@ describe("从真实运行生成评测用例", () => {
     const sent = String(fetcher.mock.calls[0]?.[1]?.body);
     expect(sent).not.toContain("reference");
     expect(sent).not.toContain(reply);
+    expect(JSON.parse(sent).items).toMatchObject([{ assertions: [] }, { assertions: [] }]);
     expect(imported.result.data).toMatchObject({
       suiteId: "suite_1",
       contentVersion: 4,
@@ -152,7 +152,19 @@ describe("从真实运行生成评测用例", () => {
       caseIds: ["case_2"],
       items: [{ reason: "assertion_invalid", errors }, { status: "added" }],
     });
-    expect(imported.result.data.hint).toMatch(/同一文件重新执行.*评审模型/u);
+    expect(imported.result.data.hint).toMatch(/同一文件重新执行/u);
+  });
+
+  it("草稿请求中的旧字段按未知字段报错", async () => {
+    const file = await input({ items: [source(1)], omitPlaceholders: true });
+    const fetcher = vi.fn<typeof fetch>();
+    const { code, result } = await run(
+      ["eval", "draft-cases", "--input", file, "-o", join(directory, "cases.json")],
+      fetcher,
+    );
+    expect(code).toBe(2);
+    expect(result.error.errors).toEqual([expect.objectContaining({ path: "/omitPlaceholders" })]);
+    expect(fetcher).not.toHaveBeenCalled();
   });
 
   it("按单次上限分批，字段路径对应输入文件中的位置，有错时一条都不提交", async () => {
@@ -167,7 +179,7 @@ describe("从真实运行生成评测用例", () => {
       return envelope({
         suiteId: "suite_1",
         contentVersion: sizes.length,
-        reviewerConfigured: true,
+
         items: chunk.map(({ tenantId, runId }) => ({
           tenantId,
           runId,
@@ -202,9 +214,7 @@ describe("从真实运行生成评测用例", () => {
     const recovered = vi
       .fn<typeof fetch>()
       .mockResolvedValueOnce(page())
-      .mockResolvedValueOnce(
-        envelope({ suiteId: "suite_1", contentVersion: 2, reviewerConfigured: true, items: [] }),
-      );
+      .mockResolvedValueOnce(envelope({ suiteId: "suite_1", contentVersion: 2, items: [] }));
     expect((await run(args, recovered)).code).toBe(0);
     expect(recovered).toHaveBeenCalledTimes(2);
     const failed = await run(

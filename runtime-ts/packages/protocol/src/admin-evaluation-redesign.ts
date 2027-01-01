@@ -20,7 +20,11 @@ import {
   EvaluationRunStatusSchema,
   evaluationAssertionScoring,
 } from "./admin-evaluation.js";
-import { RunScreeningCategorySchema, RunScreeningLabelSchema } from "./admin-run-screening.js";
+import {
+  RunScreeningCategorySchema,
+  RunScreeningDetailSchema,
+  RunScreeningLabelSchema,
+} from "./admin-run-screening.js";
 import { AgentDefinitionDtoSchema, CliAgentPublishPendingSchema } from "./agent-definition.js";
 import { ErrorEnvelopeSchema, successEnvelopeSchema } from "./envelopes.js";
 import { IdSchema, IsoTimestampSchema } from "./schemas.js";
@@ -107,11 +111,12 @@ export type EvaluationPriorTurn = Static<typeof EvaluationPriorTurnSchema>;
 const PriorTurns = Type.Array(EvaluationPriorTurnSchema, {
   maxItems: evaluationPriorTurnLimits.count,
 });
-/** 导入时的筛查判断。只含分类、指标和证据位置，不含对话正文。 */
+/** 导入时的筛查判断。只含分类、公开筛查原因、指标和证据位置，不含对话正文。 */
 export const EvaluationCaseJudgementSchema = Type.Object(
   {
     category: RunScreeningCategorySchema,
     label: Type.Optional(RunScreeningLabelSchema),
+    reasonText: RunScreeningDetailSchema.properties.reasonText,
     source: Type.Optional(literals("decision", "rule", "manual")),
     completed: Type.Optional(Type.Boolean()),
     completeness: Type.Optional(Type.Number({ minimum: 0, maximum: 4 })),
@@ -282,9 +287,6 @@ const SuiteListQuery = Type.Object(
     search: Type.Optional(Type.String({ minLength: 1, maxLength: 200 })),
     definitionId: Type.Optional(IdSchema),
     includeArchived: Type.Optional(Type.Boolean()),
-    reviewerConfigured: Type.Optional(
-      Type.Boolean({ description: "为 true 时只列出已配置评审模型的评测集。" }),
-    ),
   },
   strict,
 );
@@ -491,7 +493,6 @@ export const EvaluationImportFailureSchema = literals(
   "prior_turns_unavailable",
   "prior_turns_too_long",
   "assertion_invalid",
-  "placeholder_unfilled",
   "suite_unavailable",
   "unavailable",
 );
@@ -531,11 +532,6 @@ const ImportDraftRequest = Type.Object(
         minLength: 1,
         maxLength: 100,
         description: "名称中运行时间使用的 IANA 时区，省略时为 Asia/Shanghai。",
-      }),
-    ),
-    omitPlaceholders: Type.Optional(
-      Type.Boolean({
-        description: "为 true 时评分标准不含待补充的内容；缺了这些内容就不成立的标准改用通用标准。",
       }),
     ),
     suiteId: Type.Optional(IdSchema),
@@ -582,8 +578,6 @@ const ImportFailed = Type.Object(
 );
 const ImportDrafts = Type.Object(
   {
-    // 只在请求指定评测集时返回；没有评审模型的评测集无法为评分断言打分。
-    reviewerConfigured: Type.Optional(Type.Boolean()),
     items: Type.Array(Type.Union([EvaluationCaseDraftSchema, ImportFailed]), {
       maxItems: evaluationImportBatchLimit,
     }),
@@ -612,7 +606,6 @@ const ImportedCases = Type.Object(
   {
     suiteId: IdSchema,
     contentVersion: Version,
-    reviewerConfigured: Type.Boolean(),
     items: Type.Array(
       Type.Union([
         Type.Object(

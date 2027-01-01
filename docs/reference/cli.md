@@ -192,8 +192,16 @@ hoox user-screening results <tenantId> <batchId> --json
 用筛查找到有问题的运行后，可把它们加入同一个评测集。运行 `hoox login` 并勾选「查看和筛查所管理 Agent 的终端用户真实对话」后，凭据只能处理 `hoox user-runs list` 能看到的运行。每一轮读到的正文都写入访问审计。
 
 1. 写一个输入文件，`items` 每项含 `tenantId` 和 `runId`，一次最多 50 条。可选 `suiteId` 用于提示哪些运行已在评测集里，`locale` 选 `zh` 或 `en`，`timeZone` 是名称中运行时间的 IANA 时区，省略时用本机时区。
-2. `hoox eval draft-cases --input runs.json -o cases.json` 按筛查判断和固定模板起草评分标准，并默认带上最近的前文，不调用生成模型。名称由问题类型、Agent 名和运行时间组成，例如「未遵守限制 · 门店助手 · 12/11 03:30」。筛查判为有问题但没有具体类型的运行，标准里写明筛查给出的原因。因系统错误或协议错误中断的运行标为「运行故障」，这不代表回答质量差，先确认是否值得做成评测题。没有正文权限的人也能看到名称，修改时不要写入对话内容。草稿文件含对话原文，以 `0600` 创建，不覆盖已有文件。`reference` 供编辑时对照，导入前会去掉。
-3. 补完回执 `needsInput` 所列草稿中的「〔待补充…〕」，或删掉那一行。
+2. `hoox eval draft-cases --input runs.json -o cases.json` 提取用户输入、前文、附件、来源和已有筛查判断。名称由问题类型、Agent 名和运行时间组成，例如「未遵守限制 · 门店助手 · 12/11 03:30」。没有正文权限的人也能看到名称，修改时请避开对话内容。草稿文件含对话原文，以 `0600` 创建，不覆盖已有文件。`reference` 中的原回复供编辑时对照，该字段在导入前会去掉。
+3. 在每道题的 `assertions` 中写检查项。下面只演示格式，检查内容由你决定。
+
+   ```json
+   {
+     "assertions": [{ "kind": "text_contains", "value": "订单已确认" }]
+   }
+   ```
+
+   `assertions` 可以留空，也可以导入后在后台编辑。没有检查项的用例正常运行时显示「只计分」，没有得分。
 4. `hoox eval import-runs <suiteId> --input cases.json` 逐条加入。回执列出 `added`、`existing`、`failed` 的条数，`items` 给出每条的结果。已在评测集里的运行会跳过，失败的条目不影响其他条，处理后可用同一文件重新执行。
 5. 用回执的 `contentVersion` 和 `caseIds` 填写 `hoox eval start` 的输入，只跑新加入的用例。
 
@@ -205,7 +213,6 @@ hoox user-screening results <tenantId> <batchId> --json
 | `input_unavailable`、`input_too_long` | 没有可用的用户输入，或输入超过长度上限 |
 | `attachments_unavailable`、`too_many_attachments` | 附件已不可用，或本轮与前文的附件合计超过上限。加 `textOnly: true` 可只导入文字 |
 | `prior_turns_unavailable`、`prior_turns_too_long` | 之前没有这么多轮、其中一轮无法读取，或前文超过 64 KiB。减少 `priorTurnCount`；轮数不够时 `errors` 写明最多能带几轮 |
-| `placeholder_unfilled` | 评分标准还有待补充的内容 |
 | `assertion_invalid` | 断言无效，修改后再加入。`errors` 指出具体断言和原因，其中 `ORIGINAL_REPLY_NOT_ALLOWED` 表示 `text_contains` 的内容出自被判有问题的原回复，不能作为通过标准 |
 | `suite_unavailable` | 处理途中评测集被归档。改用其他评测集 |
 | `unavailable` | 暂时无法处理，稍后重试 |

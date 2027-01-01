@@ -1,6 +1,5 @@
 import {
   type EvaluationImportFailure,
-  type EvaluationReviewerModelOption,
   type EvaluationSuiteSummary,
   evaluationImportBatchLimit,
 } from "@hoox/protocol";
@@ -26,7 +25,6 @@ const failureCopy = {
   prior_turns_too_long: "addRunsTooLarge",
   suite_unavailable: "addRunsSuiteArchived",
   assertion_invalid: "addRunsUnavailable",
-  placeholder_unfilled: "addRunsUnavailable",
   unavailable: "addRunsUnavailable",
 } as const satisfies Record<EvaluationImportFailure, string>;
 /** 可能由自动带的前文引起的失败；去掉前文后再试一次。 */
@@ -51,7 +49,7 @@ function mostCommon(values: readonly FailureCopy[]): FailureCopy | undefined {
   return [...values].sort((left, right) => count(right) - count(left))[0];
 }
 
-/** 把选中的运行加入一个评测集；评分标准和前文由服务端起草。 */
+/** 把选中的运行加入一个评测集；前文由服务端起草。 */
 export function AddRunsToSuiteModal({
   runs,
   api,
@@ -67,7 +65,6 @@ export function AddRunsToSuiteModal({
 }) {
   const { t } = useAdminCopy();
   const [suites, setSuites] = useState<readonly EvaluationSuiteSummary[]>();
-  const [reviewer, setReviewer] = useState<EvaluationReviewerModelOption>();
   const [choice, setChoice] = useState<string>();
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
@@ -76,16 +73,12 @@ export function AddRunsToSuiteModal({
 
   useEffect(() => {
     let active = true;
-    // 评分标准由评审模型执行，没有评审模型的评测集加入后无法运行，因此不列出。
-    void Promise.all([
-      api.listSuites({ limit: 100, reviewerConfigured: true }),
-      api.listReviewerModels(),
-    ])
-      .then(([page, { models }]) => {
+    void api
+      .listSuites({ limit: 100 })
+      .then((page) => {
         if (!active) return;
         setSuites(page.items);
-        setReviewer(models[0]);
-        if (page.items.length === 0 && models[0]) setChoice(newSuite);
+        if (page.items.length === 0) setChoice(newSuite);
       })
       .catch((caught) => {
         if (active) setError(adminErrorMessage(caught, t));
@@ -99,7 +92,6 @@ export function AddRunsToSuiteModal({
     const created = await api.createSuite({
       name: name.trim(),
       description: "",
-      ...(reviewer ? { reviewer: { model: reviewer, rubric: t("addRunsSuiteRubric") } } : {}),
     });
     // 后续步骤失败时重试仍用这个评测集，不会再建一个。
     setSuites((current = []) => [created, ...current]);
@@ -122,7 +114,6 @@ export function AddRunsToSuiteModal({
             .map(({ tenantId, runId }) => ({ tenantId, runId })),
           locale: localeOf(t) === "en" ? "en" : "zh",
           timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-          omitPlaceholders: true,
         });
         const omitted = new Set<string>();
         const items = drafts.items.flatMap((item) => {
@@ -207,14 +198,12 @@ export function AddRunsToSuiteModal({
         {result ? (
           <p role="status">
             {[
-              t("addRunsAdded", result.added),
+              t(result.added > 0 ? "addRunsAddedWithoutChecks" : "addRunsAdded", result.added),
               ...(result.partialHistory ? [t("addRunsPartialHistory", result.partialHistory)] : []),
               ...(result.existing ? [t("addRunsExisting", result.existing)] : []),
               ...(reason ? [t("addRunsFailed", result.failures.length, t(reason))] : []),
             ].join(t("addRunsSeparator"))}
           </p>
-        ) : suites?.length === 0 && !reviewer ? (
-          <p className="screening-form-hint">{t("addRunsNoReviewer")}</p>
         ) : (
           <>
             <Select
@@ -227,7 +216,7 @@ export function AddRunsToSuiteModal({
               {...(choice === undefined ? {} : { value: choice })}
               onChange={setChoice}
               options={[
-                ...(reviewer ? [{ value: newSuite, label: t("newEvaluationSuite") }] : []),
+                { value: newSuite, label: t("newEvaluationSuite") },
                 ...(suites ?? []).map((suite) => ({ value: suite.suiteId, label: suite.name })),
               ]}
             />

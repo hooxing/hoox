@@ -264,7 +264,7 @@ describe("评测改版客户端 API", () => {
     await api.getBatchCase("suite_1", "batch_1", "case_1");
     await api.getCaseTrajectory("suite_1", "batch_1", "case_1", { attemptId: "att_1", limit: 50 });
     const run = { tenantId: "tenant_1", runId: "run_1" };
-    await api.draftImportCases({ items: [run], omitPlaceholders: true });
+    await api.draftImportCases({ items: [run] });
     await api.importSourceCases("suite_1", { items: [{ ...run, assertions: [] }] });
 
     const calls = fetcher.mock.calls.map(([url, init]) => ({

@@ -248,14 +248,13 @@ const commandDocs: Record<CommandName, CommandDoc> = {
   },
   "eval draft-cases": {
     summary: "把真实运行起草成评测用例，写入文件供编辑",
-    fields:
-      "items 每项含 tenantId 和 runId（取自 user-runs list 或 user-screening results），最多 50 条；可选 priorTurnCount（带几轮前文，0–10，省略时按筛查判断建议）和 textOnly（不带附件）。给出 suiteId 时标出已在该评测集里的运行。评分标准由固定模板和已有筛查结果生成，不调用模型，locale（zh 或 en）选择模板语言；〔待补充〕需要补完或删掉。文件里的 reference 是供对照的真实对话，请妥善保管。",
-    next: "编辑文件后执行 hoox eval import-runs <suiteId> --input cases.json",
+    fields: `items 每项含 tenantId 和 runId（取自 user-runs list 或 user-screening results），最多 50 条。可选 priorTurnCount（0–10，默认带上最近最多三轮）和 textOnly（不带附件）。顶层的 suiteId 用于标记已在该评测集里的运行。locale（zh 或 en）选择题名语言。草稿的 assertions 默认为空，检查内容由你决定。格式示例：{"assertions":[{"kind":"text_contains","value":"订单已确认"}]}。reference 含供对照的真实对话，请妥善保管文件。`,
+    next: "定义检查项后执行 hoox eval import-runs <suiteId> --input cases.json",
   },
   "eval import-runs": {
     summary: "把起草好的真实运行加入评测集",
     fields:
-      "--input 用 eval draft-cases 生成的文件。逐条返回 added、existing（已在评测集里，跳过）或 failed 及原因；可以重复执行，不会重复添加。前文按原文重放，只评最后一轮；前文里的工具调用、生成的文件和当时的外部数据不会重现。",
+      "--input 用 eval draft-cases 生成的文件，允许 assertions 留空。逐条返回 added、existing（已在评测集里，跳过）或 failed 及原因；可以重复执行，不会重复添加。前文按原文重放，只评最后一轮；前文里的工具调用、生成的文件和当时的外部数据不会重现。",
     next: "用回执的 caseIds 填写 launch.json，执行 hoox eval start <suiteId>",
   },
   "eval save-cases": {
@@ -488,7 +487,7 @@ ${assertionFields}
 3. 有问题的记录：用结果里的 runId 执行 hoox runs trace <tenantId> <runId> -o trace.json。
    运行（含试跑状态）、筛查结果、空间列表和 Agent 版本记录默认不输出邮箱，确实需要时加 --show-email；对话正文保持原文。
 4. 把有问题的用户端运行加入评测集：hoox eval draft-cases --input runs.json -o cases.json，
-   补完评分标准后 hoox eval import-runs <suiteId> --input cases.json。
+   在 assertions 中定义检查项后 hoox eval import-runs <suiteId> --input cases.json。
    导入的用例受正文权限保护并留有审计；不要把真实对话原文复制进普通用例、代码或 issue。
 5. 改 Agent（见 hoox guide improve），用回执的 caseIds 复跑这些用例。`,
   },

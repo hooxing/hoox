@@ -4335,15 +4335,6 @@
             "schema": {
               "type": "boolean"
             }
-          },
-          {
-            "name": "reviewerConfigured",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "description": "为 true 时只列出已配置评审模型的评测集。",
-              "type": "boolean"
-            }
           }
         ],
         "responses": {
@@ -4733,7 +4724,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Schema_fe9fc6a11f43ecf2"
+                  "$ref": "#/components/schemas/Schema_5c3b0c3a2a4299b0"
                 }
               }
             }
@@ -6047,7 +6038,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Schema_c6517f4bd24e66eb"
+                  "$ref": "#/components/schemas/Schema_1eade1d278df1695"
                 }
               }
             }
@@ -7916,7 +7907,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Schema_7035472565f66617"
+                "$ref": "#/components/schemas/Schema_a7f9ba3306365b44"
               }
             }
           }
@@ -7927,7 +7918,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Schema_1f6bb18f43ba5220"
+                  "$ref": "#/components/schemas/Schema_6832d7e76a6cf404"
                 }
               }
             }
@@ -8048,7 +8039,7 @@
                       "type": "string"
                     },
                     "data": {
-                      "$ref": "#/components/schemas/Schema_f13c2107ec2de7df"
+                      "$ref": "#/components/schemas/Schema_332f825422c38d81"
                     }
                   }
                 }
@@ -13737,7 +13728,7 @@
           }
         ]
       },
-      "Schema_1931dff19e05474d": {
+      "Schema_335b102840a72be2": {
         "additionalProperties": false,
         "type": "object",
         "required": ["category"],
@@ -13747,6 +13738,19 @@
           },
           "label": {
             "$ref": "#/components/schemas/Schema_f7d87fb509cb200d"
+          },
+          "reasonText": {
+            "additionalProperties": false,
+            "type": "object",
+            "required": ["zh", "en"],
+            "properties": {
+              "zh": {
+                "type": "string"
+              },
+              "en": {
+                "type": "string"
+              }
+            }
           },
           "source": {
             "anyOf": [
@@ -14223,7 +14227,7 @@
           }
         }
       },
-      "Schema_96bbf0a6d9f42cd0": {
+      "Schema_23f111e83f2d97ea": {
         "additionalProperties": false,
         "type": "object",
         "required": ["inputText", "assertions", "attachments"],
@@ -14236,7 +14240,7 @@
             }
           },
           "judgement": {
-            "$ref": "#/components/schemas/Schema_1931dff19e05474d"
+            "$ref": "#/components/schemas/Schema_335b102840a72be2"
           },
           "goal": {
             "minLength": 1,
@@ -14321,7 +14325,7 @@
           }
         }
       },
-      "Schema_6a40bd07d93e047a": {
+      "Schema_af3358323a66e64c": {
         "additionalProperties": false,
         "type": "object",
         "required": ["caseId", "name", "imported", "content"],
@@ -14341,11 +14345,11 @@
             "type": "boolean"
           },
           "content": {
-            "$ref": "#/components/schemas/Schema_96bbf0a6d9f42cd0"
+            "$ref": "#/components/schemas/Schema_23f111e83f2d97ea"
           }
         }
       },
-      "Schema_7c81bb73ad2b1d1d": {
+      "Schema_9c58d26d9f9dfe89": {
         "additionalProperties": false,
         "type": "object",
         "required": ["contentAccess", "contentVersion", "items"],
@@ -14363,7 +14367,7 @@
             "maxItems": 100,
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/Schema_6a40bd07d93e047a"
+              "$ref": "#/components/schemas/Schema_af3358323a66e64c"
             }
           },
           "nextCursor": {
@@ -14445,7 +14449,7 @@
           }
         }
       },
-      "Schema_fe9fc6a11f43ecf2": {
+      "Schema_5c3b0c3a2a4299b0": {
         "additionalProperties": false,
         "type": "object",
         "required": ["version", "requestId", "data"],
@@ -14463,7 +14467,7 @@
           "data": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/Schema_7c81bb73ad2b1d1d"
+                "$ref": "#/components/schemas/Schema_9c58d26d9f9dfe89"
               },
               {
                 "$ref": "#/components/schemas/Schema_4979512856b2e14f"
@@ -16492,7 +16496,7 @@
           }
         }
       },
-      "Schema_4dde986fd291a0de": {
+      "Schema_2cdc0f0dfc94c2f8": {
         "additionalProperties": false,
         "type": "object",
         "required": ["inputText", "assertions", "attachments", "explanations"],
@@ -16505,7 +16509,7 @@
             }
           },
           "judgement": {
-            "$ref": "#/components/schemas/Schema_1931dff19e05474d"
+            "$ref": "#/components/schemas/Schema_335b102840a72be2"
           },
           "goal": {
             "minLength": 1,
@@ -16701,7 +16705,7 @@
           }
         }
       },
-      "Schema_b90b5ab81824c586": {
+      "Schema_6d0fdbe5dd50d358": {
         "additionalProperties": false,
         "type": "object",
         "required": [
@@ -16860,7 +16864,7 @@
             "type": "boolean"
           },
           "content": {
-            "$ref": "#/components/schemas/Schema_4dde986fd291a0de"
+            "$ref": "#/components/schemas/Schema_2cdc0f0dfc94c2f8"
           }
         }
       },
@@ -17183,7 +17187,7 @@
           }
         }
       },
-      "Schema_c6517f4bd24e66eb": {
+      "Schema_1eade1d278df1695": {
         "additionalProperties": false,
         "type": "object",
         "required": ["version", "requestId", "data"],
@@ -17201,7 +17205,7 @@
           "data": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/Schema_b90b5ab81824c586"
+                "$ref": "#/components/schemas/Schema_6d0fdbe5dd50d358"
               },
               {
                 "anyOf": [
@@ -20397,7 +20401,7 @@
           }
         ]
       },
-      "Schema_11dcd3c6f3fc3817": {
+      "Schema_b8389627c3152ac2": {
         "additionalProperties": false,
         "type": "object",
         "required": [
@@ -20510,7 +20514,7 @@
             "type": "string"
           },
           "judgement": {
-            "$ref": "#/components/schemas/Schema_1931dff19e05474d"
+            "$ref": "#/components/schemas/Schema_335b102840a72be2"
           },
           "assertions": {
             "maxItems": 64,
@@ -20551,7 +20555,7 @@
           }
         }
       },
-      "Schema_63859defd60a4d22": {
+      "Schema_db59849e564be4ea": {
         "anyOf": [
           {
             "const": "not_found",
@@ -20586,10 +20590,6 @@
             "type": "string"
           },
           {
-            "const": "placeholder_unfilled",
-            "type": "string"
-          },
-          {
             "const": "suite_unavailable",
             "type": "string"
           },
@@ -20599,7 +20599,7 @@
           }
         ]
       },
-      "Schema_67353f68b120e2a6": {
+      "Schema_22bf49aa4862aa4c": {
         "additionalProperties": false,
         "type": "object",
         "required": ["tenantId", "runId", "status", "reason"],
@@ -20621,7 +20621,7 @@
             "type": "string"
           },
           "reason": {
-            "$ref": "#/components/schemas/Schema_63859defd60a4d22"
+            "$ref": "#/components/schemas/Schema_db59849e564be4ea"
           },
           "errors": {
             "maxItems": 100,
@@ -20650,7 +20650,7 @@
           }
         }
       },
-      "Schema_1f6bb18f43ba5220": {
+      "Schema_6832d7e76a6cf404": {
         "additionalProperties": false,
         "type": "object",
         "required": ["version", "requestId", "data"],
@@ -20670,19 +20670,16 @@
             "type": "object",
             "required": ["items"],
             "properties": {
-              "reviewerConfigured": {
-                "type": "boolean"
-              },
               "items": {
                 "maxItems": 20,
                 "type": "array",
                 "items": {
                   "anyOf": [
                     {
-                      "$ref": "#/components/schemas/Schema_11dcd3c6f3fc3817"
+                      "$ref": "#/components/schemas/Schema_b8389627c3152ac2"
                     },
                     {
-                      "$ref": "#/components/schemas/Schema_67353f68b120e2a6"
+                      "$ref": "#/components/schemas/Schema_22bf49aa4862aa4c"
                     }
                   ]
                 }
@@ -20719,7 +20716,7 @@
           }
         }
       },
-      "Schema_7035472565f66617": {
+      "Schema_a7f9ba3306365b44": {
         "additionalProperties": false,
         "type": "object",
         "required": ["items"],
@@ -20749,10 +20746,6 @@
             "maxLength": 100,
             "description": "名称中运行时间使用的 IANA 时区，省略时为 Asia/Shanghai。",
             "type": "string"
-          },
-          "omitPlaceholders": {
-            "description": "为 true 时评分标准不含待补充的内容；缺了这些内容就不成立的标准改用通用标准。",
-            "type": "boolean"
           },
           "suiteId": {
             "minLength": 3,
@@ -20799,10 +20792,10 @@
           }
         }
       },
-      "Schema_f13c2107ec2de7df": {
+      "Schema_332f825422c38d81": {
         "additionalProperties": false,
         "type": "object",
-        "required": ["suiteId", "contentVersion", "reviewerConfigured", "items"],
+        "required": ["suiteId", "contentVersion", "items"],
         "properties": {
           "suiteId": {
             "minLength": 3,
@@ -20815,9 +20808,6 @@
             "maximum": 9007199254740991,
             "type": "integer"
           },
-          "reviewerConfigured": {
-            "type": "boolean"
-          },
           "items": {
             "maxItems": 20,
             "type": "array",
@@ -20827,7 +20817,7 @@
                   "$ref": "#/components/schemas/Schema_6e000ecdfb2d6157"
                 },
                 {
-                  "$ref": "#/components/schemas/Schema_67353f68b120e2a6"
+                  "$ref": "#/components/schemas/Schema_22bf49aa4862aa4c"
                 }
               ]
             }

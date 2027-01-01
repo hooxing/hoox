@@ -367,10 +367,10 @@ type Schema_1894d5e52b9fa27f = {
     includeToolResults?: boolean;
   } | null;
 };
-type Schema_fe9fc6a11f43ecf2 = {
+type Schema_5c3b0c3a2a4299b0 = {
   version: "v1";
   requestId: string;
-  data: Schema_7c81bb73ad2b1d1d | Schema_4979512856b2e14f;
+  data: Schema_9c58d26d9f9dfe89 | Schema_4979512856b2e14f;
 };
 type Schema_8d5334e077a8c76b = {
   suiteId: string;
@@ -462,10 +462,10 @@ type Schema_ad242fadf7a04bed = {
   rows: Array<Schema_f06f0f1fcd8a6453 | Schema_14cac9d01656cc8c>;
   nextCursor?: string;
 };
-type Schema_c6517f4bd24e66eb = {
+type Schema_1eade1d278df1695 = {
   version: "v1";
   requestId: string;
-  data: Schema_b90b5ab81824c586 | (Schema_ebbe88638c3ce30b | Schema_bbaaa279b924f97b);
+  data: Schema_6d0fdbe5dd50d358 | (Schema_ebbe88638c3ce30b | Schema_bbaaa279b924f97b);
 };
 type Schema_b00ccb64c1d2ae87 = {
   name: string;
@@ -585,26 +585,21 @@ type Schema_ef76df7d5cb24f85 = {
   requestId: string;
   data: { items: Array<Schema_21fd2be0624a3dec>; nextCursor?: string };
 };
-type Schema_1f6bb18f43ba5220 = {
+type Schema_6832d7e76a6cf404 = {
   version: "v1";
   requestId: string;
-  data: {
-    reviewerConfigured?: boolean;
-    items: Array<Schema_11dcd3c6f3fc3817 | Schema_67353f68b120e2a6>;
-  };
+  data: { items: Array<Schema_b8389627c3152ac2 | Schema_22bf49aa4862aa4c> };
 };
-type Schema_7035472565f66617 = {
+type Schema_a7f9ba3306365b44 = {
   items: Array<Schema_6ca48faeb6d569f5>;
   locale?: "zh" | "en";
   timeZone?: string;
-  omitPlaceholders?: boolean;
   suiteId?: string;
 };
-type Schema_f13c2107ec2de7df = {
+type Schema_332f825422c38d81 = {
   suiteId: string;
   contentVersion: number;
-  reviewerConfigured: boolean;
-  items: Array<Schema_6e000ecdfb2d6157 | Schema_67353f68b120e2a6>;
+  items: Array<Schema_6e000ecdfb2d6157 | Schema_22bf49aa4862aa4c>;
 };
 type Schema_c7f7b9f2c5d59361 = {
   tenantId: string;
@@ -866,10 +861,10 @@ type Schema_12adb3e6eeeca451 = {
   providerDigest?: string;
   modelId: string;
 };
-type Schema_7c81bb73ad2b1d1d = {
+type Schema_9c58d26d9f9dfe89 = {
   contentAccess: true;
   contentVersion: number;
-  items: Array<Schema_6a40bd07d93e047a>;
+  items: Array<Schema_af3358323a66e64c>;
   nextCursor?: string;
 };
 type Schema_4979512856b2e14f = {
@@ -1004,7 +999,7 @@ type Schema_14cac9d01656cc8c = {
   imported: true;
   name: "[已脱敏导入用例]";
 };
-type Schema_b90b5ab81824c586 = {
+type Schema_6d0fdbe5dd50d358 = {
   caseId: string;
   name: string;
   imported: boolean;
@@ -1025,7 +1020,7 @@ type Schema_b90b5ab81824c586 = {
   run?: Schema_95d2ee59306b6ffe;
   metrics: Schema_8a9d941ee25df29f;
   contentAccess: true;
-  content: Schema_4dde986fd291a0de;
+  content: Schema_2cdc0f0dfc94c2f8;
 };
 type Schema_ebbe88638c3ce30b = {
   turnCount?: number;
@@ -1238,7 +1233,7 @@ type Schema_21fd2be0624a3dec = {
   snapshot?: Schema_7f06a424984f4ce4;
   run?: Schema_6afaafc6f327647c;
 };
-type Schema_11dcd3c6f3fc3817 = {
+type Schema_b8389627c3152ac2 = {
   tenantId: string;
   runId: string;
   status: "ready";
@@ -1252,7 +1247,7 @@ type Schema_11dcd3c6f3fc3817 = {
   inputText: string;
   attachments: Array<Schema_66a5e9c97f3b253b>;
   originalReply?: string;
-  judgement?: Schema_1931dff19e05474d;
+  judgement?: Schema_335b102840a72be2;
   assertions: Array<Schema_67c4b6700f5fc22b>;
   priorTurns: Array<Schema_dc58f7208ff93c9a>;
   availablePriorTurns: number;
@@ -1260,11 +1255,11 @@ type Schema_11dcd3c6f3fc3817 = {
   limitations: Array<Schema_2ae25871e82d114c>;
   existingCaseId?: string;
 };
-type Schema_67353f68b120e2a6 = {
+type Schema_22bf49aa4862aa4c = {
   tenantId: string;
   runId: string;
   status: "failed";
-  reason: Schema_63859defd60a4d22;
+  reason: Schema_db59849e564be4ea;
   errors?: Array<{ path: string; code: string; message: string }>;
 };
 type Schema_6ca48faeb6d569f5 = {
@@ -1366,11 +1361,11 @@ type Schema_149a2236a6d600fe = {
   passRate: number | null;
   averageScore?: number | null;
 };
-type Schema_6a40bd07d93e047a = {
+type Schema_af3358323a66e64c = {
   caseId: string;
   name: string;
   imported: boolean;
-  content: Schema_96bbf0a6d9f42cd0;
+  content: Schema_23f111e83f2d97ea;
 };
 type Schema_4f329bd7d2e628ed = { kind: "resource"; resourceId: string; versionId: string };
 type Schema_640122e9947b2ea1 = {
@@ -1433,9 +1428,9 @@ type Schema_95d2ee59306b6ffe = {
   attempts: Array<Schema_8c24888e1f651eaf>;
   modelGenerationMs: number | null;
 };
-type Schema_4dde986fd291a0de = {
+type Schema_2cdc0f0dfc94c2f8 = {
   priorTurns?: Array<Schema_dc58f7208ff93c9a>;
-  judgement?: Schema_1931dff19e05474d;
+  judgement?: Schema_335b102840a72be2;
   goal?: string;
   maxTurns?: number;
   inputText: string;
@@ -1562,9 +1557,10 @@ type Schema_66a5e9c97f3b253b = {
   mediaType: string;
   sizeBytes: number;
 };
-type Schema_1931dff19e05474d = {
+type Schema_335b102840a72be2 = {
   category: Schema_a2a682e1b98e0817;
   label?: Schema_f7d87fb509cb200d;
+  reasonText?: { zh: string; en: string };
   source?: "decision" | "rule" | "manual";
   completed?: boolean;
   completeness?: number;
@@ -1590,7 +1586,7 @@ type Schema_2ae25871e82d114c =
   | "steering_inputs"
   | "external_data"
   | "environment_failure";
-type Schema_63859defd60a4d22 =
+type Schema_db59849e564be4ea =
   | "not_found"
   | "input_unavailable"
   | "input_too_long"
@@ -1599,7 +1595,6 @@ type Schema_63859defd60a4d22 =
   | "prior_turns_unavailable"
   | "prior_turns_too_long"
   | "assertion_invalid"
-  | "placeholder_unfilled"
   | "suite_unavailable"
   | "unavailable";
 type Schema_8b97a2f1466b76e1 = {
@@ -1726,9 +1721,9 @@ type Schema_1fbe28b8e03d7ed8 = {
   inputSchema: { [key: string]: unknown };
   waitTimeoutMs?: number;
 };
-type Schema_96bbf0a6d9f42cd0 = {
+type Schema_23f111e83f2d97ea = {
   priorTurns?: Array<Schema_dc58f7208ff93c9a>;
-  judgement?: Schema_1931dff19e05474d;
+  judgement?: Schema_335b102840a72be2;
   goal?: string;
   maxTurns?: number;
   inputText: string;
@@ -2236,7 +2231,6 @@ export interface Operations {
       search?: string;
       definitionId?: string;
       includeArchived?: boolean;
-      reviewerConfigured?: boolean;
     };
     response: Schema_3ea75e826f0afffc;
   };
@@ -2266,7 +2260,7 @@ export interface Operations {
     headers: Record<string, never>;
     body: never;
     query: { cursor?: string; limit?: number; contentVersion?: number };
-    response: Schema_fe9fc6a11f43ecf2;
+    response: Schema_5c3b0c3a2a4299b0;
   };
   updateEvaluationCases: {
     path: { suiteId: string };
@@ -2364,7 +2358,7 @@ export interface Operations {
     headers: Record<string, never>;
     body: never;
     query: Record<string, never>;
-    response: Schema_c6517f4bd24e66eb;
+    response: Schema_1eade1d278df1695;
   };
   getEvaluationLocalGraderEvidence: {
     path: { suiteId: string; batchId: string; caseId: string };
@@ -2488,16 +2482,16 @@ export interface Operations {
   draftEvaluationImportCases: {
     path: Record<string, never>;
     headers: Record<string, never>;
-    body: Schema_7035472565f66617;
+    body: Schema_a7f9ba3306365b44;
     query: Record<string, never>;
-    response: Schema_1f6bb18f43ba5220;
+    response: Schema_6832d7e76a6cf404;
   };
   importEvaluationRunCases: {
     path: { suiteId: string };
     headers: Record<string, never>;
     body: { items: Array<Schema_c7f7b9f2c5d59361> };
     query: Record<string, never>;
-    response: { version: "v1"; requestId: string; data: Schema_f13c2107ec2de7df };
+    response: { version: "v1"; requestId: string; data: Schema_332f825422c38d81 };
   };
   previewScreening: {
     path: Record<string, never>;
@@ -2835,14 +2829,7 @@ export const routes = {
     path: "/v1/admin/control/evaluation-suites",
     accept: "application/json",
     owner: "admin",
-    queryFields: [
-      "cursor",
-      "limit",
-      "search",
-      "definitionId",
-      "includeArchived",
-      "reviewerConfigured",
-    ],
+    queryFields: ["cursor", "limit", "search", "definitionId", "includeArchived"],
   },
   createEvaluationSuite: {
     method: "POST",

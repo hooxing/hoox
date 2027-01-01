@@ -7,7 +7,6 @@ import {
   evaluationDraftName,
   evaluationFieldError,
   evaluationReplayLimitations,
-  hasUnfilledPlaceholder,
   suggestedHistoryTurns,
   validateEvaluationAssertions,
 } from "@hoox/admin-control";
@@ -88,20 +87,13 @@ function itemFailure(error: unknown): EvaluationImportFailure {
 
 async function requireOpenSuite(client: PoolClient, actor: string, suiteId: string) {
   await requireActiveEvaluationAdmin(client, actor);
-  const { rows } = await client.query<{
-    content_version: string;
-    archived_at: Date | null;
-    reviewer: boolean;
-  }>(
-    `SELECT suite.content_version,suite.archived_at,
-            EXISTS(SELECT 1 FROM agent_evaluation_review_configs c WHERE c.suite_id=suite.id) AS reviewer
-       FROM agent_evaluation_suites suite WHERE suite.id=$1`,
+  const { rows } = await client.query<{ archived_at: Date | null }>(
+    "SELECT archived_at FROM agent_evaluation_suites WHERE id=$1",
     [suiteId],
   );
   const suite = rows[0];
   if (!suite) throw new EvaluationRedesignError("NOT_FOUND");
   if (suite.archived_at !== null) throw new EvaluationRedesignError("CONFLICT");
-  return { contentVersion: Number(suite.content_version), reviewerConfigured: suite.reviewer };
 }
 
 async function draftRunCase(
@@ -128,12 +120,10 @@ async function draftRunCase(
   if (turn === undefined) return undefined;
   const screening = await loadImportScreening(client, item.tenantId, item.runId);
   const judgement = evaluationCaseJudgement(screening);
-  const draft = draftEvaluationCase(
-    judgement,
-    request.locale,
-    { screening, failureCode: turn.failureCode },
-    request.omitPlaceholders,
-  );
+  const draft = draftEvaluationCase(judgement, request.locale, {
+    screening,
+    failureCode: turn.failureCode,
+  });
   const { runIds: priorRunIds, reachesFirstTurn } = await listPriorRunIds(client, {
     tenantId: turn.run.tenant_id,
     threadId: turn.run.thread_id,
@@ -185,7 +175,7 @@ async function draftRunCase(
     })),
     ...(turn.assistantReply === undefined ? {} : { originalReply: turn.assistantReply }),
     ...(judgement === undefined ? {} : { judgement }),
-    assertions: draft.assertions,
+    assertions: [],
     priorTurns,
     availablePriorTurns: priorRunIds.length,
     suggestedPriorTurns,
@@ -213,10 +203,8 @@ export async function draftRunCases(
 ): Promise<EvaluationData<"draftImportCases">> {
   const { suiteId } = request;
   const timeZone = requireTimeZone(request.timeZone ?? DEFAULT_HISTORY_DIRECTORY_TIME_ZONE);
-  const suite =
-    suiteId === undefined
-      ? undefined
-      : await withTransaction(pool, (client) => requireOpenSuite(client, actorUserId, suiteId));
+  if (suiteId !== undefined)
+    await withTransaction(pool, (client) => requireOpenSuite(client, actorUserId, suiteId));
   const items: EvaluationData<"draftImportCases">["items"] = [];
   for (const item of request.items) {
     try {
@@ -230,10 +218,7 @@ export async function draftRunCases(
       items.push(runFailure(item, error));
     }
   }
-  return {
-    ...(suite === undefined ? {} : { reviewerConfigured: suite.reviewerConfigured }),
-    items,
-  };
+  return { items };
 }
 
 async function importRunCase(
@@ -245,7 +230,6 @@ async function importRunCase(
   cliRunAccess: CliRunAccess | undefined,
 ): Promise<ImportItem> {
   const { tenantId, runId, name, assertions, priorTurnCount, textOnly } = item;
-  if (hasUnfilledPlaceholder(assertions)) return failed(item, "placeholder_unfilled");
   try {
     assertEvaluationArguments({ assertions });
     validateEvaluationAssertions(assertions, "/assertions");
@@ -287,10 +271,8 @@ export async function importRunCases(
     items.push(await importRunCase(pool, proxy, actorUserId, suiteId, item, cliRunAccess));
   const suite = await withTransaction(pool, async (client) => {
     await requireActiveEvaluationAdmin(client, actorUserId);
-    const { rows } = await client.query<{ content_version: string; reviewer: boolean }>(
-      `SELECT suite.content_version,
-              EXISTS(SELECT 1 FROM agent_evaluation_review_configs c WHERE c.suite_id=suite.id) AS reviewer
-         FROM agent_evaluation_suites suite WHERE suite.id=$1`,
+    const { rows } = await client.query<{ content_version: string }>(
+      "SELECT content_version FROM agent_evaluation_suites WHERE id=$1",
       [suiteId],
     );
     if (!rows[0]) throw new EvaluationRedesignError("NOT_FOUND");
@@ -299,7 +281,6 @@ export async function importRunCases(
   return {
     suiteId,
     contentVersion: Number(suite.content_version),
-    reviewerConfigured: suite.reviewer,
     items,
   };
 }

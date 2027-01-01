@@ -1856,7 +1856,8 @@ describe("批量把真实运行加入评测集", () => {
     const { suiteId } = suite;
     const goal = "只告诉扮演模型的目标";
     const input = "查订单";
-    const script = stop === "completed" || stop === "simulation_error";
+    const simulationFailed = stop === "simulation_error" || stop === "simulation_truncated";
+    const script = stop === "completed" || simulationFailed;
     const saved = await repo.independent.updateCases(adminUser, suiteId, {
       expectedContentVersion: suite.contentVersion,
       operations: [
@@ -1971,7 +1972,7 @@ describe("批量把真实运行加入评测集", () => {
     await finishTurn(first.plannedRunId, "订单号？", configured.toolName);
     await driver.process(first);
     const cli = { workspaceId: adminTenant, tokenId: await createToken(["evaluations:read"]) };
-    if (stop === "simulation_error" || stop === "simulation_truncated") {
+    if (simulationFailed) {
       expect(simulations).toBe(2);
       expect(await repo.getBatchCase(adminUser, path)).toMatchObject({
         outcome: "unknown",

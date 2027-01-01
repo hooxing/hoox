@@ -477,6 +477,51 @@ test("运行记录与筛查全流程（Agent 页签过滤、证据抽屉、筛�
         ),
       });
     }
+    if (path === "/v1/admin/control/evaluation-suites" && method === "GET") {
+      return route.fulfill({ json: envelope({ items: [], canCreate: true }) });
+    }
+    if (path === "/v1/admin/control/evaluation-suites" && method === "POST") {
+      expect(route.request().postDataJSON()).toEqual({ name: "示例评测集", description: "" });
+      return route.fulfill({
+        json: envelope({ suiteId: "suite_example", name: "示例评测集", status: "active" }),
+      });
+    }
+    if (path === "/v1/admin/control/evaluations/import-sources/drafts") {
+      const { items } = route.request().postDataJSON() as {
+        items: { tenantId: string; runId: string }[];
+      };
+      return route.fulfill({
+        json: envelope({
+          items: items.map((item) => ({
+            ...item,
+            status: "ready",
+            name: "工具使用有误",
+            assertions: [],
+            priorTurns: [],
+            limitations: [],
+          })),
+        }),
+      });
+    }
+    if (path === "/v1/admin/control/evaluation-suites/suite_example/import-cases") {
+      const { items } = route.request().postDataJSON() as {
+        items: { tenantId: string; runId: string; assertions: unknown[] }[];
+      };
+      expect(items).toHaveLength(1);
+      expect(items[0]?.assertions).toEqual([]);
+      return route.fulfill({
+        json: envelope({
+          suiteId: "suite_example",
+          contentVersion: 2,
+          items: items.map(({ tenantId, runId }) => ({
+            tenantId,
+            runId,
+            status: "added",
+            caseId: "case_example",
+          })),
+        }),
+      });
+    }
     const agent = agentDetailMock(path, "agent_dispatch", "华东单车调度助手", 14);
     if (agent) return route.fulfill({ json: envelope(agent) });
     if (path === "/v1/admin/control/runs" && method === "POST") {
@@ -796,7 +841,14 @@ test("运行记录与筛查全流程（Agent 页签过滤、证据抽屉、筛�
   await table.locator(".screening-pill.is-action").first().click();
   await expect(page.getByText("问题起点")).toBeVisible();
   await saveScreenshot(page, info, "02-evidence-drawer-zh-light.png");
-  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "加入评测集", exact: true }).click();
+  const importDialog = page.getByRole("dialog", { name: "加入评测集" });
+  await importDialog.getByRole("textbox", { name: "评测集名称" }).fill("示例评测集");
+  await importDialog.getByRole("button", { name: "加入", exact: true }).click();
+  await expect(importDialog.getByRole("status")).toHaveText("已加入 1 条，还没有检查项");
+  await saveScreenshot(page, info, "admin-zh-CN-add-run-without-checks.png");
+  await importDialog.getByRole("button", { name: "打开评测集" }).click();
+  await expect(page).toHaveURL(/\/admin\/evaluations\/suite_example(?:\/cases)?$/u);
 
   // 3. 中文·日间：旧批次网址转到所属 Agent 里的批次详情页（KPI + 分类分布 + 原因与证据）
   await page.goto("/admin/evaluations/screening/tenant_east_ops/batch_dec_peak");

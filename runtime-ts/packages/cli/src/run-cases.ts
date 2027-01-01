@@ -95,14 +95,6 @@ function validate<Body extends object>(
   return groups.map(({ body }) => body);
 }
 
-const placeholder = /〔待补充|\[To fill in/u;
-
-function needsInput(draft: EvaluationCaseDraft) {
-  return draft.assertions.some(
-    (assertion) => assertion.kind === "model_score" && placeholder.test(assertion.rubric ?? ""),
-  );
-}
-
 /** 草稿文件可以直接交给 import-runs；reference 只供编辑时对照，导入前会去掉。 */
 function editable(draft: EvaluationCaseDraft) {
   const { tenantId, runId, name, assertions, priorTurns, status: _status, ...reference } = draft;
@@ -126,14 +118,12 @@ export async function draftRunCases(client: HooxAdminClient, text: string) {
     items,
   );
   const results: DraftResult["items"] = [];
-  let reviewerConfigured: boolean | undefined;
   for (const body of bodies) {
     const { data } = await client.request("draftEvaluationImportCases", {
       body,
       signal: AbortSignal.timeout(120_000),
     });
     results.push(...data.items);
-    reviewerConfigured = data.reviewerConfigured;
   }
   const textOnly = new Set(
     bodies.flatMap((body) =>
@@ -142,13 +132,9 @@ export async function draftRunCases(client: HooxAdminClient, text: string) {
   );
   const drafts = results.flatMap((item) => (item.status === "ready" ? [item] : []));
   const failed = results.filter((item) => item.status === "failed");
-  const incomplete = drafts.filter(needsInput).map((item) => item.runId);
-  const hints = [
-    ...(incomplete.length ? [messages().draftsNeedInput] : []),
-    ...(drafts.some((item) => item.limitations.includes("prior_turns_may_be_elsewhere"))
-      ? [messages().priorTurnsMayBeElsewhere]
-      : []),
-  ];
+  const missingHistory = drafts.some((item) =>
+    item.limitations.includes("prior_turns_may_be_elsewhere"),
+  );
   return {
     data: {
       items: drafts.map((draft) => ({
@@ -159,12 +145,10 @@ export async function draftRunCases(client: HooxAdminClient, text: string) {
     summary: {
       drafted: drafts.length,
       failed,
-      needsInput: incomplete,
       existing: drafts.flatMap(({ tenantId, runId, existingCaseId }) =>
         existingCaseId === undefined ? [] : [{ tenantId, runId, caseId: existingCaseId }],
       ),
-      ...(reviewerConfigured === undefined ? {} : { reviewerConfigured }),
-      ...(hints.length ? { hint: hints.join(messages().hintSeparator) } : {}),
+      ...(missingHistory ? { hint: messages().priorTurnsMayBeElsewhere } : {}),
     },
   };
 }
@@ -193,10 +177,6 @@ export async function importRunCases(client: HooxAdminClient, suiteId: string, t
   const count = (status: ImportResult["items"][number]["status"]) =>
     results.filter((item) => item.status === status).length;
   const failed = count("failed");
-  const hints = [
-    ...(failed ? [messages().runCasesFailed] : []),
-    ...(latest?.reviewerConfigured === false ? [messages().suiteReviewerMissing] : []),
-  ];
   return {
     suiteId,
     contentVersion: latest?.contentVersion,
@@ -205,6 +185,6 @@ export async function importRunCases(client: HooxAdminClient, suiteId: string, t
     failed,
     caseIds: results.flatMap((item) => (item.status === "failed" ? [] : [item.caseId])),
     items: results,
-    ...(hints.length ? { hint: hints.join(messages().hintSeparator) } : {}),
+    ...(failed ? { hint: messages().runCasesFailed } : {}),
   };
 }

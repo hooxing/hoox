@@ -324,15 +324,10 @@ export const en: Messages = {
     "estimate is null because there's no history to project from: every target revision needs one batch that ran all cases on the current suite version, with repeats of 1 and no caseIds.",
   caseContentHidden: (grant) =>
     `This page has cases from real end-user conversations, and your credential can't read their content. You need the “${grant}” permission, and the runs must belong to the user app of an Agent you manage. To read the other cases, page through one at a time with --query limit=1.`,
-  draftsNeedInput:
-    "Drafts listed in needsInput still have parts to fill in. Complete or delete those lines before importing.",
   priorTurnsMayBeElsewhere:
     "Drafts with prior_turns_may_be_elsewhere in limitations already reach the first turn of the conversation in this workspace. If the conversation was moved or branched from another one, the turns before that can't be included.",
   runCasesFailed:
     "Fix the failed items using their reason and errors, then run the command again with the same file; runs already added are skipped. If attachments are unavailable, add textOnly: true.",
-  suiteReviewerMissing:
-    "The suite has no reviewer model, so scoring assertions can't be judged. Set reviewer with hoox eval update first.",
-  hintSeparator: " ",
   excludedRuns: (listed, total, userApp) => {
     const items = listed
       .map(

@@ -362,7 +362,11 @@ describe("评测确定性断言", () => {
     const met = { passed: true, reason: "满足" } as const;
     const failed = { passed: false, reason: "未满足" } as const;
     const unknown = { ...failed, outcome: "unknown", score: 0 } as const;
-    expect(summarizeEvaluationAssertions([])).toMatchObject({ outcome: "scored" });
+    expect(summarizeEvaluationAssertions([])).toEqual({
+      outcome: "scored",
+      assertionResults: [],
+      reason: "无检查项",
+    });
     expect(summarizeEvaluationAssertions([{ ...failed, required: false }])).toMatchObject({
       outcome: "scored",
       score: 0,

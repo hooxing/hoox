@@ -459,11 +459,10 @@ describe("批量把真实运行加入评测集", () => {
 
   it("按筛查判断起草评分标准和前文，草稿不带原回复作标准，每轮正文各写一条审计", async () => {
     const suiteId = await createSuite("草稿评测集");
-    const { reviewerConfigured, items } = await repo.draftImportCases(adminUser, {
+    const { items } = await repo.draftImportCases(adminUser, {
       suiteId,
       items: [source("run_turn_3"), source("run_plain"), source("run_missing")],
     });
-    expect(reviewerConfigured).toBe(false);
     const [draft, plain, missing] = items;
     assert.ok(draft?.status === "ready" && plain?.status === "ready", "草稿未生成");
     const agentName = required(
@@ -496,7 +495,7 @@ describe("批量把真实运行加入评测集", () => {
       ]),
     );
     expect(plain.limitations).not.toContain("prior_turns_may_be_elsewhere");
-    expect(JSON.stringify(draft.assertions)).not.toContain(originalReply);
+    expect(draft.assertions).toEqual([]);
     expect(plain).toMatchObject({ availablePriorTurns: 0, suggestedPriorTurns: 0, priorTurns: [] });
     expect(plain.name).toBe(`真实对话 · ${agentName} · 12/1 09:01`);
     const localized = await repo.draftImportCases(adminUser, {
@@ -650,37 +649,27 @@ describe("批量把真实运行加入评测集", () => {
     const { items } = await repo.draftImportCases(adminUser, {
       items: [source("run_other_failed"), source("run_other")],
     });
-    const rubrics = items.map((item) => {
-      const [assertion] = item.status === "ready" ? item.assertions : [];
-      return assertion?.kind === "model_score" ? assertion.rubric : undefined;
-    });
     expect(items).toMatchObject([
-      { name: expect.stringMatching(/^运行故障 · /u), judgement: { category: "other" } },
-      { name: expect.stringMatching(/^其他问题 · /u), judgement: { category: "other" } },
+      {
+        name: expect.stringMatching(/^运行故障 · /u),
+        assertions: [],
+        judgement: { category: "other", reasonText: { zh: expect.stringContaining("（事件 1）") } },
+      },
+      {
+        name: expect.stringMatching(/^其他问题 · /u),
+        assertions: [],
+        judgement: {
+          category: "other",
+          reasonText: { zh: expect.stringContaining("最终回复可能遗漏或违背了本轮要求") },
+        },
+      },
     ]);
-    expect(rubrics[0]).toMatch(/这是运行故障，不代表回答质量差.*（事件 1）/u);
-    expect(rubrics[1]).toContain("筛查给出的原因：最终回复可能遗漏或违背了本轮要求");
-    expect(rubrics[1]).not.toContain("运行故障");
   });
 
-  it("不要待补充内容的草稿可以直接加入；只列出已配置评审模型的评测集", async () => {
+  it("可把空检查项的草稿直接加入没有裁判的评测集", async () => {
     const suiteId = await createSuite("直接加入");
-    const plainSuiteId = await createSuite("没有评审模型");
-    await query(
-      `INSERT INTO agent_evaluation_review_configs(suite_id,reviewer_model,reviewer_rubric)
-       VALUES($1,'{"providerKey":"example","modelId":"example","providerRevision":1}'::jsonb,'通用标准')`,
-      [suiteId],
-    );
-    const all = await repo.independent.listSuites(adminUser, {});
-    expect(all.items.map((item) => item.suiteId)).toEqual(
-      expect.arrayContaining([suiteId, plainSuiteId]),
-    );
-    const usable = await repo.independent.listSuites(adminUser, { reviewerConfigured: true });
-    expect(usable.items.map((item) => item.suiteId)).toEqual([suiteId]);
-
     const { items } = await repo.draftImportCases(adminUser, {
-      items: [source("run_other_failed"), source("run_other"), source("run_turn_3")],
-      omitPlaceholders: true,
+      items: [source("run_other"), source("run_turn_3")],
     });
     const imported = await repo.importRunCases(adminUser, suiteId, {
       items: items.map((item) => {
@@ -689,34 +678,36 @@ describe("批量把真实运行加入评测集", () => {
         return { tenantId, runId, name, assertions, priorTurnCount: priorTurns.length };
       }),
     });
-    expect(imported.items).toMatchObject([
-      { status: "added" },
-      { status: "added" },
-      { status: "added" },
-    ]);
+    expect(imported.items).toMatchObject([{ status: "added" }, { status: "added" }]);
+    const page = await repo.independent.listCases(adminUser, suiteId, {});
+    expect(page.items).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          content: expect.objectContaining({
+            assertions: [],
+            judgement: expect.objectContaining({
+              category: "other",
+              reasonText: expect.any(Object),
+            }),
+          }),
+        }),
+      ]),
+    );
   });
 
   it("逐条提交并说明原因；重试只补失败的，已加入的跳过", async () => {
     const suiteId = await createSuite("批量加入");
-    const incomplete = {
-      kind: "model_score" as const,
-      minimumScore: 0.7,
-      rubric: "正确答案：〔待补充：正确的数字〕",
-    };
     const first = await repo.importRunCases(adminUser, suiteId, {
       items: [
         { ...source("run_turn_3"), name: "未遵守限制", assertions: [standard], priorTurnCount: 2 },
-        { ...source("run_plain"), assertions: [incomplete] },
         { ...source("run_long_3"), assertions: [{ kind: "text_regex", pattern: "(" }] },
         { ...source("run_evaluation_source"), assertions: [standard] },
       ],
     });
     expect(first).toMatchObject({
       suiteId,
-      reviewerConfigured: false,
       items: [
         { status: "added", caseId: expect.any(String) },
-        { status: "failed", reason: "placeholder_unfilled" },
         {
           status: "failed",
           reason: "assertion_invalid",
@@ -985,7 +976,6 @@ describe("批量把真实运行加入评测集", () => {
       ],
     });
     expect(imported).toMatchObject({
-      reviewerConfigured: true,
       items: [{ status: "added" }, { status: "added" }],
     });
     const launched = await repo.launchBatches(

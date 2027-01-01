@@ -290,15 +290,11 @@ export const zh = {
     "estimate 为空表示没有可推算的历史数据：每个目标版本都要在当前用例集版本上有一次跑完全部用例的批次，且 repeats 为 1、不带 caseIds。",
   caseContentHidden: (grant: string) =>
     `这一页含有来自终端用户真实对话的用例，当前凭据不能读取正文。需要授权「${grant}」，且运行属于所管理 Agent 的用户端；其他用例可用 --query limit=1 逐条翻页读取。`,
-  draftsNeedInput: "needsInput 里的草稿还有待补充的内容，补完或删掉那一行后再导入。",
   priorTurnsMayBeElsewhere:
     "limitations 含 prior_turns_may_be_elsewhere 的草稿，前文已到这段对话在本空间里最早的一轮。如果对话是从别处转入或分出的，之前的几轮带不进来。",
   runCasesFailed:
     "失败的条目按 reason 和 errors 处理后，可以用同一文件重新执行，已加入的会跳过；附件不可用时可加 textOnly: true。",
-  suiteReviewerMissing:
-    "评测集还没有评审模型，评分断言无法判定。先用 hoox eval update 设置 reviewer。",
   /** 多条提示拼成一段时的间隔。 */
-  hintSeparator: "",
   excludedRuns: (
     listed: readonly { runId: string; origin: "playground" | "evaluation" }[],
     total: number,

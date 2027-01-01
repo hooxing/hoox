@@ -3295,6 +3295,7 @@ export const en = {
   selectRun: "Select: {1}",
   addRunsConfirm: "Add",
   addRunsAdded: "{1} added",
+  addRunsAddedWithoutChecks: "{1} added with no checks yet",
   addRunsExisting: "{1} already in the suite and skipped",
   addRunsPartialHistory: "{1} without the full earlier conversation",
   addRunsFailed: "{1} not added, mainly because {2}",
@@ -3305,10 +3306,6 @@ export const en = {
   addRunsSuiteArchived: "the suite is archived",
   addRunsUnavailable: "the service is temporarily unavailable; try again later",
   addRunsOpenSuite: "Open suite",
-  addRunsNoReviewer:
-    "No suite has a judge model, and no judge model is available. Connect a model first.",
-  addRunsSuiteRubric:
-    "Complete everything the user asked for in this turn. Be accurate and relevant, and say plainly what could not be done.",
   screeningCatModel: "Model",
   screeningCatInstructions: "Agent instructions",
   screeningCatSkill: "Skill",

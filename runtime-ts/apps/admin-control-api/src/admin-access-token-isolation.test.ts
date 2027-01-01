@@ -345,7 +345,6 @@ function createIsolationHarness() {
     importRunCases: vi.fn(async () => ({
       suiteId: "suite_mine",
       contentVersion: 2,
-      reviewerConfigured: true,
       items: [],
     })),
     listCases: vi.fn(async () => evaluationRedesignFixtures.casesRedacted.data),
@@ -551,12 +550,12 @@ it("真实用户端 Run 需要单独勾选，原 Run 入口仍限制个人空间
 it("把真实运行加入评测集需要用户端对话授权，且评测集须属于本空间", async () => {
   const h = createIsolationHarness();
   const run = { tenantId: "tenant_real_user", runId: "run_1" };
-  const draft = (token: string, suiteId?: string) =>
+  const draft = (token: string, options?: { suiteId?: string; omitPlaceholders?: boolean }) =>
     h.app.inject({
       method: "POST",
       url: "/v1/admin/control/evaluations/import-sources/drafts",
       headers: { authorization: `Bearer ${token}` },
-      payload: { items: [run], ...(suiteId === undefined ? {} : { suiteId }) },
+      payload: { items: [run], ...options },
     });
   const importRuns = (token: string, suiteId: string) =>
     h.app.inject({
@@ -574,13 +573,18 @@ it("把真实运行加入评测集需要用户端对话授权，且评测集须�
       expect((await draft(token)).statusCode).toBe(403);
       expect((await importRuns(token, "suite_mine")).statusCode).toBe(403);
     }
-    expect((await draft(USER_RUNS_TOKEN, "suite_other")).statusCode).toBe(404);
+    expect((await draft(USER_RUNS_TOKEN, { suiteId: "suite_other" })).statusCode).toBe(404);
     expect((await importRuns(USER_RUNS_TOKEN, "suite_other")).statusCode).toBe(404);
+    const invalid = await draft(USER_RUNS_TOKEN, { omitPlaceholders: true });
+    expect(invalid.statusCode).toBe(400);
+    expect(invalid.json().validationErrors).toEqual([
+      expect.objectContaining({ path: "/omitPlaceholders", code: "INVALID_VALUE" }),
+    ]);
     expect(h.evaluations.draftImportCases).not.toHaveBeenCalled();
     expect(h.evaluations.importRunCases).not.toHaveBeenCalled();
 
     const access = { kind: "user-app", tokenId: "tok_user_runs" };
-    expect((await draft(USER_RUNS_TOKEN, "suite_mine")).statusCode).toBe(200);
+    expect((await draft(USER_RUNS_TOKEN, { suiteId: "suite_mine" })).statusCode).toBe(200);
     expect(h.evaluations.draftImportCases).toHaveBeenCalledExactlyOnceWith(
       "user_admin",
       { items: [run], suiteId: "suite_mine" },

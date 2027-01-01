@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { CliError } from "./errors.js";
 import { messages } from "./i18n/index.js";
 
-export const maximumDownloadBytes = 32 * 1024 * 1024;
+const maximumDownloadBytes = 32 * 1024 * 1024;
 
 export async function readValidationArtifact(response: Response) {
   const length = response.headers.get("content-length");

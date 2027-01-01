@@ -112,14 +112,13 @@ export const en: Messages = {
         : `${plural(ungraded, "case")} did not receive a valid script verdict (${keptPrevious} kept ${keptPrevious === 1 ? "its" : "their"} previous verdict).`,
   materials: {
     turn: (turn, reason) => `Turn ${turn}: ${reason}`,
-    earlierTurns:
-      "Runs for earlier turns could not be matched; their delivered files and tool calls are missing",
-    denied: { tools: "Tool calls unavailable. ", files: "Delivered files unavailable. " },
-    notFound: {
-      tools: "Tool calls for this turn cannot be read",
-      files: "Delivered files for this turn cannot be read",
-    },
-    fileTooLarge: (name) => `Delivered file ${name} exceeds 32 MiB and was not downloaded`,
+    detail: "Run details unavailable; files, tool calls, usage and duration are missing. ",
+    tools: "Tool calls unavailable. ",
+    files: "Delivered files unavailable. ",
+    download: (name) => `Delivered file ${name} was not downloaded. `,
+    earlierTurns: "Delivered files and tool calls for earlier turns are missing. ",
+    retried: "This turn was retried; delivered files may include ones from an interrupted attempt",
+    overTotal: (name) => `Delivered files exceed 128 MiB for this case; ${name} was not downloaded`,
   },
   privateOutputNotice:
     "The output may contain real end-user conversations. Content reads are audited.",

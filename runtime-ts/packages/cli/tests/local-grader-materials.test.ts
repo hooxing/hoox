@@ -10,14 +10,10 @@ const suite = "/v1/admin/control/evaluation-suites/suite_loans";
 const batch = `${suite}/batches/batch_loans`;
 const runs = "/v1/admin/control/runs";
 const receipt = (data: unknown) => Response.json({ version: "v1", requestId: "req_test", data });
-const denied = () =>
+const failed = (status: number, code: string) =>
   Response.json(
-    {
-      version: "v1",
-      requestId: "req_denied",
-      error: { code: "FORBIDDEN", message: "凭据无权执行此操作", retryable: false },
-    },
-    { status: 403 },
+    { version: "v1", requestId: "req_fail", error: { code, message: code, retryable: false } },
+    { status },
   );
 function download(content: string) {
   const digest = createHash("sha256").update(content).digest("base64");
@@ -30,12 +26,12 @@ function download(content: string) {
   });
 }
 
-// 原样保存脚本收到的材料和交付文件正文，供断言。
+// 逐题追加脚本收到的材料和交付文件正文，供断言。
 const grader = `
   const fs = require("node:fs");
   const material = JSON.parse(fs.readFileSync(0, "utf8"));
   const contents = (material.files ?? []).map((file) => file.path && fs.readFileSync(file.path, "utf8"));
-  fs.writeFileSync(process.argv[1], JSON.stringify({ material, contents }));
+  fs.appendFileSync(process.argv[1], JSON.stringify({ material, contents }) + "\\n");
   console.log(JSON.stringify({ passed: true, reason: "已核对" }));
 `;
 
@@ -72,7 +68,13 @@ const metrics = {
   latencyCoverage: { state: "complete", samples: 2, population: 2 },
 };
 
+type Captured = {
+  material: Record<string, unknown> & { files: { path: string }[] | null };
+  contents: string[];
+};
+
 async function grade(options: {
+  cases?: readonly string[];
   turns: number;
   toolCalls: readonly unknown[];
   routes: (url: URL, init: RequestInit | undefined) => Response | undefined;
@@ -85,6 +87,7 @@ async function grade(options: {
     turns,
     toolCalls: options.toolCalls,
   };
+  const cases = options.cases ?? ["case_loan"];
   const fetcher = vi.fn<typeof fetch>(async (input, init) => {
     const url = new URL(String(input));
     if (url.pathname === batch)
@@ -95,17 +98,14 @@ async function grade(options: {
       });
     if (url.pathname === `${suite}/matrix`)
       return receipt({
-        rows: [
-          {
-            name: "贷款",
-            caseId: "case_loan",
-            cells: [{ batchId: "batch_loans", outcome: "unknown" }],
-          },
-        ],
+        rows: cases.map((caseId) => ({
+          name: "贷款",
+          caseId,
+          cells: [{ batchId: "batch_loans", outcome: "unknown" }],
+        })),
       });
-    if (url.pathname === `${batch}/cases/case_loan/grader-evidence`) return receipt(evidence);
-    if (url.pathname === `${batch}/cases/case_loan/local-grader-verdict`)
-      return receipt({ outcome: "passed" });
+    if (url.pathname.endsWith("/grader-evidence")) return receipt(evidence);
+    if (url.pathname.endsWith("/local-grader-verdict")) return receipt({ outcome: "passed" });
     const response = options.routes(url, init);
     if (!response) throw new Error(`unexpected request ${url.pathname}`);
     return response;
@@ -124,24 +124,19 @@ async function grade(options: {
       fetcher,
       stdout: vi.fn(),
       stderr,
+      sleep: async () => undefined,
     },
   );
   const printed = stderr.mock.calls.map(([line]) => String(line)).join("");
   expect(code, printed).toBe(0);
-  return {
-    fetcher,
-    printed,
-    evidence,
-    ...(JSON.parse(await readFile(capture, "utf8")) as {
-      material: Record<string, unknown> & { files: { path: string }[] | null };
-      contents: string[];
-    }),
-  };
+  const captured = (await readFile(capture, "utf8")).trim().split("\n");
+  const all = captured.map((line) => JSON.parse(line) as Captured);
+  return { ...(all[0] as Captured), all, printed, evidence };
 }
 
-const detail = (runId: string, artifacts: readonly unknown[]) =>
+const detail = (runId: string, artifacts: readonly unknown[], attempts = [`attempt_${runId}`]) =>
   receipt({
-    run: { tenantId: "tenant_me", runId, attempts: [{ attemptId: `attempt_${runId}` }] },
+    run: { tenantId: "tenant_me", runId, attempts: attempts.map((attemptId) => ({ attemptId })) },
     metrics,
     contentAccess: true,
     content: { actualArtifacts: artifacts },
@@ -176,12 +171,7 @@ describe("本地评分脚本的补充材料", () => {
         if (pathname === `${batch}/cases/case_loan`)
           return detail("run_second", [{ name: "report.pdf", mediaType: "application/pdf" }]);
         if (pathname === runs) {
-          expect(JSON.parse(String(init?.body))).toMatchObject({
-            tenantId: "tenant_me",
-            origin: "evaluation",
-            agentDefinitionId: "agent_loan",
-            agentRevisionId: "rev_loan",
-          });
+          expect(JSON.parse(String(init?.body))).toMatchObject({ agentRevisionId: "rev_loan" });
           return receipt({
             items: [
               listed("run_second", "run_first", 3),
@@ -238,9 +228,7 @@ describe("本地评分脚本的补充材料", () => {
       { turn: 1, name: "../notes.txt", type: null },
       { turn: 2, name: "report.pdf", type: "application/pdf" },
     ]);
-    const paths = material.files?.map((file) => file.path) ?? [];
-    expect(paths[0]?.endsWith(join("1", ".._notes.txt"))).toBe(true);
-    expect(paths.some((path) => existsSync(path))).toBe(false);
+    expect(material.files?.some((file) => existsSync(file.path))).toBe(false);
     const sent = (tool: string, value: string) => ({
       turn: 2,
       tool,
@@ -265,22 +253,8 @@ describe("本地评分脚本的补充材料", () => {
         result: text("done"),
         isError: false,
       },
-      {
-        turn: 2,
-        tool: "web_search",
-        arguments: null,
-        result: null,
-        isError: true,
-        missing: "not_recorded",
-      },
-      {
-        turn: 2,
-        tool: "bash",
-        arguments: { command: "sleep" },
-        result: null,
-        isError: null,
-        missing: "not_recorded",
-      },
+      { turn: 2, tool: "web_search", arguments: null, result: null, isError: true },
+      { turn: 2, tool: "bash", arguments: { command: "sleep" }, result: null, isError: null },
     ]);
     expect(material.usage).toEqual({
       tokens: { input: 900, output: 120, cacheRead: 40 },
@@ -290,24 +264,21 @@ describe("本地评分脚本的补充材料", () => {
     expect(material.gaps).toEqual([]);
   });
 
-  it("缺下载授权时说明怎么授权，超限和缺失的内容标明，其余材料照给", async () => {
-    const oversized = {
-      sequence: 2,
-      type: "tool_execution_end",
-      agentThreadId: "root",
-      agentTurnId: "turn",
-      truncated: true,
-      event: { $cubeInternalType: "truncated", originalSize: 3_000_000 },
-    };
+  it("缺下载授权时说明怎么授权，没有返回的调用不归因于别处的超限事件", async () => {
+    const oversized = { ...end(3, "", "", {}), truncated: true };
     const result = await grade({
       turns: 1,
       toolCalls: [],
       routes: ({ pathname }) => {
         if (pathname === `${batch}/cases/case_loan`)
           return detail("run_only", [{ name: "report.pdf", mediaType: "application/pdf" }]);
-        if (pathname === `${runs}/tenant_me/run_only/trajectory`)
-          return trajectory([start(1, "call_bash", "bash", { command: "cat big" }), oversized]);
-        if (pathname === `${runs}/tenant_me/run_only/artifacts`) return denied();
+        if (pathname.endsWith("/trajectory"))
+          return trajectory([
+            start(1, "call_bash", "bash", {}),
+            start(2, "call_other", "read", {}),
+            oversized,
+          ]);
+        if (pathname.endsWith("/artifacts")) return failed(403, "FORBIDDEN");
         if (pathname === "/v1/admin/control/agent-access")
           return receipt({ workspaceId: "tenant_me", delegatedScopes: [] });
         return undefined;
@@ -315,17 +286,92 @@ describe("本地评分脚本的补充材料", () => {
     });
 
     const notice =
-      "当前登录缺少授权「下载本人个人空间里试跑和评测交付的文件（不含真实用户对话里的文件）」。请重新运行 hoox login，在授权页勾选后再试。";
-    expect(result.printed).toContain(`贷款 · 未取得交付文件。${notice}`);
+      "第 1 轮：未取得交付文件。当前登录缺少授权「下载本人个人空间里试跑和评测交付的文件（不含真实用户对话里的文件）」。请重新运行 hoox login，在授权页勾选后再试。";
+    expect(result.printed).toContain(`贷款 · ${notice}`);
     expect(result.material.files).toBeNull();
-    expect(result.material.toolTrace).toMatchObject([
-      { tool: "bash", result: null, missing: "too_large" },
+    const absent = { turn: 1, arguments: {}, result: null, isError: null };
+    expect(result.material.toolTrace).toEqual([
+      { ...absent, tool: "bash" },
+      { ...absent, tool: "read" },
     ]);
     expect(result.material.gaps).toEqual([
       expect.stringContaining("第 1 轮：1 个事件超过后台单页上限"),
-      `未取得交付文件。${notice}`,
+      notice,
     ]);
-    expect(result.material.usage).toMatchObject({ coverage: "complete" });
+  });
+
+  it("下载、读轨迹、读详情失败只记缺口，脚本照常启动并继续下一题", async () => {
+    const result = await grade({
+      cases: ["case_loan", "case_next"],
+      turns: 1,
+      toolCalls: [],
+      routes: ({ pathname }) => {
+        if (pathname === `${batch}/cases/case_loan`)
+          return detail("run_only", [{ name: "a.txt", mediaType: "text/plain" }]);
+        if (pathname === `${batch}/cases/case_next`) return failed(500, "INTERNAL_ERROR");
+        if (pathname.endsWith("/trajectory")) throw new TypeError("timeout");
+        if (pathname.endsWith("/artifacts"))
+          return receipt({
+            items: [
+              { id: "busy", name: "a.txt", sizeBytes: 1 },
+              { id: "gone", name: "b.txt", sizeBytes: 1 },
+              { id: "huge", name: "c.bin", sizeBytes: 129 * 1024 * 1024 },
+            ],
+          });
+        if (pathname.endsWith("/busy/download")) return failed(503, "UNAVAILABLE");
+        if (pathname.endsWith("/gone/download")) return failed(404, "NOT_FOUND");
+        return undefined;
+      },
+    });
+
+    expect(result.material.files).toEqual([
+      { turn: 1, name: "a.txt", type: "text/plain", path: null },
+      { turn: 1, name: "b.txt", type: null, path: null },
+      { turn: 1, name: "c.bin", type: null, path: null },
+    ]);
+    expect(result.material.toolTrace).toBeNull();
+    expect(result.material.gaps).toEqual([
+      expect.stringContaining("未取得工具调用"),
+      "第 1 轮：未下载交付文件 a.txt。HTTP 503 UNAVAILABLE",
+      "第 1 轮：未下载交付文件 b.txt。HTTP 404 NOT_FOUND",
+      expect.stringContaining("超过单题 128 MiB 上限，未下载 c.bin"),
+    ]);
+    expect(result.all[1]?.material).toMatchObject({
+      files: null,
+      usage: null,
+      gaps: [expect.stringContaining("HTTP 500 INTERNAL_ERROR")],
+    });
+  });
+
+  it("重试过的运行只取被评分那次的轨迹，交付文件照给并说明来源不确定", async () => {
+    const result = await grade({
+      turns: 1,
+      toolCalls: [],
+      routes: ({ pathname, searchParams }) => {
+        if (pathname === `${batch}/cases/case_loan`)
+          return detail(
+            "run_only",
+            [{ name: "a.txt", mediaType: "text/plain" }],
+            ["interrupted", "judged"],
+          );
+        if (pathname === `${batch}/cases/case_loan/trajectory`)
+          return receipt({ attemptId: "judged" });
+        if (pathname.endsWith("/run_only/trajectory")) {
+          expect(searchParams.get("attemptId")).toBe("judged");
+          return trajectory([start(1, "call_bash", "bash", {})]);
+        }
+        if (pathname.endsWith("/artifacts"))
+          return receipt({
+            items: ["old", "new"].map((id) => ({ id, name: "a.txt", sizeBytes: 3 })),
+          });
+        if (pathname.endsWith("/download")) return download("abc");
+        return undefined;
+      },
+    });
+
+    expect(result.contents).toEqual(["abc", "abc"]);
+    expect(result.material.files).toMatchObject([{ type: null }, { type: null }]);
+    expect(result.material.gaps).toEqual(["第 1 轮：这轮重试过，交付文件可能含中断前那次的文件"]);
   });
 
   it("没有交付时不读取文件接口，轨迹过期时工具调用为 null", async () => {

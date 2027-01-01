@@ -12,6 +12,8 @@ export const zhCN = {
   httpLoad: "无法读取 HTTP 工具。",
   httpBack: "返回 HTTP 工具",
   httpAddress: "方法和地址",
+  httpAddressRejected:
+    "无法解析地址或出站策略不允许访问。请编辑设置，检查地址是否正确、出站策略是否允许访问。",
   httpMethod: "请求方法",
   httpUrl: "接口地址",
   httpDescription: "工具说明",

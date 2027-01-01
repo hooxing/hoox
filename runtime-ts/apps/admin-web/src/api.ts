@@ -64,6 +64,7 @@ export class AdminApiError extends Error {
     readonly status: number,
     readonly retryable: boolean,
     readonly code?: string,
+    readonly fields?: readonly { path: string; code: string }[],
   ) {
     super(message);
     this.name = "AdminApiError";

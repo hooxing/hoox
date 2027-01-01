@@ -454,6 +454,33 @@ describe("Admin Control 模型评审调用", () => {
     expect(JSON.parse(request.messages[1].content)).toEqual(simulation);
   });
 
+  it.each([
+    [
+      "完整围栏",
+      "stop",
+      '```json\n{"action":"reply","text":"编号是 T-123"}\n```',
+      { action: "reply" },
+    ],
+    [
+      "额外字段",
+      "stop",
+      '{"action":"completed","text":"已完成","extra":true}',
+      { reasonCode: "review_format_invalid" },
+    ],
+    ["截断", "length", '{"action":"reply","text":', { reasonCode: "review_truncated" }],
+  ])("扮演用户的输出校验识别%s", async (_label, finish, content, expected) => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => response({ finish, content })),
+    );
+    await expect(
+      callEvaluationReviewer({
+        ...input,
+        simulation: { goal: "核对订单", turns: [{ user: "查订单" }] },
+      }),
+    ).resolves.toMatchObject(expected);
+  });
+
   it("按 JSON 序列化后的 UTF-8 总字节数限制证据", async () => {
     const fetch = vi.fn();
     vi.stubGlobal("fetch", fetch);

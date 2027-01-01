@@ -15,6 +15,8 @@ export const en = {
   httpLoad: "Could not load HTTP tools.",
   httpBack: "Back to HTTP tools",
   httpAddress: "Method and URL",
+  httpAddressRejected:
+    "The URL could not be resolved or is blocked by the outbound policy. Check the URL in Edit settings and verify that the policy allows it.",
   httpMethod: "Method",
   httpUrl: "Endpoint URL",
   httpDescription: "Tool description",

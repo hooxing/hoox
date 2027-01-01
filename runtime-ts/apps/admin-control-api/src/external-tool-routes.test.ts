@@ -27,6 +27,31 @@ const settings = {
   sideEffect: "read_only",
   idempotent: true,
 } as const;
+const httpSettings = {
+  displayName: "查询货运进度",
+  serverName: "shipments",
+  endpoint: "https://logistics.example.invalid",
+  timeoutMs: 10000,
+  maxResponseBytes: 65536,
+  sideEffect: "read_only" as const,
+  httpSpec: {
+    format: 1 as const,
+    method: "GET" as const,
+    description: "按单号查询货运状态",
+    pathTemplate: "/shipments/{id}",
+    parameters: [
+      {
+        name: "id",
+        location: "path" as const,
+        source: "model" as const,
+        type: "string" as const,
+        required: true,
+      },
+    ],
+    auth: { kind: "bearer" as const },
+    resultPaths: [],
+  },
+};
 const draft = {
   ...settings,
   source: "mcp" as const,
@@ -54,6 +79,7 @@ const batch = {
 let activeExternalToolRepository: ExternalToolAdminRepositoryPort | undefined;
 let sharedExternalToolApp: FastifyInstance | undefined;
 let lastHandlerTimeout = 0;
+const checkHttpAddress = vi.fn();
 
 afterAll(async () => {
   await sharedExternalToolApp?.close();
@@ -75,6 +101,7 @@ function fixture() {
       ...batch,
       source: "http",
     })),
+    publishHttpBatch: vi.fn(),
     prepareHttpTrial: vi.fn<HttpToolAdminRepository["prepareHttpTrial"]>(async () => ({
       replay: { status: "success" as const, durationMs: 1, replayed: true },
     })),
@@ -146,7 +173,7 @@ function fixture() {
       externalTools: service,
       httpTools: new HttpToolAdminService(delegated as unknown as HttpToolAdminRepository, {
         trial: vi.fn(),
-        check: vi.fn(),
+        check: checkHttpAddress,
       }),
       auth: {
         resolve: async ({ authorization, route }) => {
@@ -206,34 +233,38 @@ function fixture() {
 }
 
 describe("统一后台外部工具 API", () => {
+  it("发布 HTTP 草稿时把目标检查失败归到地址字段", async () => {
+    const { app, repository } = fixture();
+    const { endpoint, timeoutMs } = httpSettings;
+    repository.prepareHttpPublish.mockResolvedValueOnce({
+      ...httpSettings,
+      draftId: draft.draftId,
+      candidateVersionId: "version_one",
+      generation: 0,
+      credentialConfigured: false,
+    });
+    checkHttpAddress.mockRejectedValueOnce(new Error(`ENOTFOUND ${endpoint}`));
+
+    const response = await app.inject({
+      method: "POST",
+      url: `${base}/http-drafts/draft_one/publish`,
+      headers: browserHeaders,
+      payload: { expectedGeneration: 0 },
+    });
+
+    expect(checkHttpAddress).toHaveBeenCalledWith(endpoint, timeoutMs);
+    expect(response.statusCode).toBe(400);
+    expect(response.json()).toMatchObject({
+      error: { code: "INVALID_REQUEST" },
+      validationErrors: [{ path: "/settings/endpoint", code: "PUBLISH_REJECTED" }],
+    });
+    expect(response.body).not.toContain(endpoint);
+    expect(repository.publishHttpBatch).not.toHaveBeenCalled();
+  });
+
   it("已有发布授权只委托 HTTP 草稿的创建、更新和发布", async () => {
     const { app, repository } = fixture();
     const path = `${base}/http-drafts/draft_one`;
-    const httpSettings = {
-      displayName: "查询货运进度",
-      serverName: "shipments",
-      endpoint: "https://logistics.example.invalid",
-      timeoutMs: 10000,
-      maxResponseBytes: 65536,
-      sideEffect: "read_only" as const,
-      httpSpec: {
-        format: 1 as const,
-        method: "GET" as const,
-        description: "按单号查询货运状态",
-        pathTemplate: "/shipments/{id}",
-        parameters: [
-          {
-            name: "id",
-            location: "path" as const,
-            source: "model" as const,
-            type: "string" as const,
-            required: true,
-          },
-        ],
-        auth: { kind: "bearer" as const },
-        resultPaths: [],
-      },
-    };
     const draftOperations = [
       {
         method: "POST" as const,
@@ -399,11 +430,12 @@ describe("统一后台外部工具 API", () => {
       replayed: true,
       failure: { code: "EXTERNAL_TOOL_REJECTED" as const, httpStatus: 422 },
     };
-    repository.prepareHttpTrial
-      .mockResolvedValueOnce({ replay })
-      .mockRejectedValueOnce(
-        new ExternalToolAdminError("INVALID", "请检查试用参数", "EXTERNAL_TOOL_INVALID_ARGUMENTS"),
-      );
+    repository.prepareHttpTrial.mockResolvedValueOnce({ replay }).mockRejectedValueOnce(
+      new ExternalToolAdminError("INVALID", "请检查试用参数", {
+        path: "arguments",
+        code: "EXTERNAL_TOOL_INVALID_ARGUMENTS",
+      }),
+    );
     expect((await app.inject(command)).json().data).toEqual(replay);
     const rejected = await app.inject(command);
     expect(rejected.statusCode).toBe(400);

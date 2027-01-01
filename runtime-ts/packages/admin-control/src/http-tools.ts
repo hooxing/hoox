@@ -190,7 +190,8 @@ export class HttpToolAdminService {
     } catch {
       throw new ExternalToolAdminError(
         "PUBLISH_REJECTED",
-        "无法访问目标地址，请检查地址和出站设置",
+        "无法解析目标地址或出站策略不允许访问，请检查地址和出站设置",
+        { path: "/settings/endpoint", code: "PUBLISH_REJECTED" },
       );
     }
     return this.repository.publishHttpBatch(input);

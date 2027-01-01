@@ -10,6 +10,30 @@ const envelope = (data: unknown) =>
   Response.json({ version: "v1", requestId: "req_example", data });
 
 describe("hoox 管理工作流", () => {
+  it("在 HTTP 工具发布失败时显示地址字段", async () => {
+    const fetcher = vi.fn<typeof fetch>(async () =>
+      Response.json(
+        {
+          error: { code: "INVALID_REQUEST", retryable: false },
+          validationErrors: [
+            { path: "/settings/endpoint", code: "PUBLISH_REJECTED", message: "请检查目标地址" },
+          ],
+        },
+        { status: 400 },
+      ),
+    );
+    const stderr = vi.fn();
+    expect(
+      await runCli(["tool", "publish", "draft_example", "--http", "--input", "publish.json"], {
+        env,
+        fetcher,
+        stderr,
+        readFile: async () => '{"expectedGeneration":0}',
+      }),
+    ).toBe(2);
+    expect(stderr).toHaveBeenCalledWith(expect.stringContaining("/settings/endpoint"));
+  });
+
   it("读取用户端运行时明确提示输出是真实用户对话并受审计", async () => {
     const fetcher = vi.fn<typeof fetch>(async () => envelope({ items: [] }));
     const stdout = vi.fn();

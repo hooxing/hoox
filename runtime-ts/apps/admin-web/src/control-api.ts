@@ -101,6 +101,7 @@ interface ListEnvelope<T> {
 }
 
 interface ErrorEnvelope {
+  readonly validationErrors?: AdminApiError["fields"];
   readonly error?: {
     readonly code?: string;
     readonly message?: string;
@@ -350,6 +351,7 @@ export class AdminControlApi {
         response.status,
         retryable,
         code,
+        Array.isArray(failure?.validationErrors) ? failure.validationErrors : undefined,
       );
     }
     if (typeof body !== "object" || body === null || !("data" in body)) {

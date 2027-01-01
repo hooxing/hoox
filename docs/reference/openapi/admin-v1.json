@@ -4724,7 +4724,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Schema_5c3b0c3a2a4299b0"
+                  "$ref": "#/components/schemas/Schema_c8365fed433cce4d"
                 }
               }
             }
@@ -14349,7 +14349,7 @@
           }
         }
       },
-      "Schema_9c58d26d9f9dfe89": {
+      "Schema_115445af01a62673": {
         "additionalProperties": false,
         "type": "object",
         "required": ["contentAccess", "contentVersion", "items"],
@@ -14367,7 +14367,32 @@
             "maxItems": 100,
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/Schema_af3358323a66e64c"
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/Schema_af3358323a66e64c"
+                },
+                {
+                  "additionalProperties": false,
+                  "type": "object",
+                  "required": ["caseId", "imported", "name"],
+                  "properties": {
+                    "caseId": {
+                      "minLength": 3,
+                      "maxLength": 128,
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{2,127}$",
+                      "type": "string"
+                    },
+                    "imported": {
+                      "const": true,
+                      "type": "boolean"
+                    },
+                    "name": {
+                      "const": "[已脱敏导入用例]",
+                      "type": "string"
+                    }
+                  }
+                }
+              ]
             }
           },
           "nextCursor": {
@@ -14449,7 +14474,7 @@
           }
         }
       },
-      "Schema_5c3b0c3a2a4299b0": {
+      "Schema_c8365fed433cce4d": {
         "additionalProperties": false,
         "type": "object",
         "required": ["version", "requestId", "data"],
@@ -14467,7 +14492,7 @@
           "data": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/Schema_9c58d26d9f9dfe89"
+                "$ref": "#/components/schemas/Schema_115445af01a62673"
               },
               {
                 "$ref": "#/components/schemas/Schema_4979512856b2e14f"

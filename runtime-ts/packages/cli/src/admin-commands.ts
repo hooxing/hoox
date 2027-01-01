@@ -975,7 +975,11 @@ function emptyResultHint(operation: Operation, data: Record<string, unknown>, bo
     !data.items.length
   )
     return { hint: messages().userSpaceHint };
-  if (operation === "listEvaluationCases" && data.contentAccess === false)
+  if (
+    operation === "listEvaluationCases" &&
+    Array.isArray(data.items) &&
+    data.items.some((item) => !("content" in record(item)))
+  )
     return {
       hint: messages().caseContentHidden(messages().grants.delegated["user-app-runs:read"]),
     };

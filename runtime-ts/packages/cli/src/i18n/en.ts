@@ -323,7 +323,7 @@ export const en: Messages = {
   noEstimateHint:
     "estimate is null because there's no history to project from: every target revision needs one batch that ran all cases on the current suite version, with repeats of 1 and no caseIds.",
   caseContentHidden: (grant) =>
-    `This page has cases from real end-user conversations, and your credential can't read their content. You need the “${grant}” permission, and the runs must belong to the user app of an Agent you manage. To read the other cases, page through one at a time with --query limit=1.`,
+    `Cases without content are redacted. Reading real end-user conversations requires the “${grant}” permission, and the runs must belong to the user app of an Agent you manage.`,
   priorTurnsMayBeElsewhere:
     "Drafts with prior_turns_may_be_elsewhere in limitations already reach the first turn of the conversation in this workspace. If the conversation was moved or branched from another one, the turns before that can't be included.",
   runCasesFailed:

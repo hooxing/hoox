@@ -748,6 +748,25 @@ describe("缺少授权与复用结果说明", () => {
   });
 });
 
+it("eval cases 在同一页返回合成题正文和被脱敏的题目，并提示授权", async () => {
+  const items = [
+    {
+      caseId: "case_synthetic",
+      name: "合成题",
+      imported: false,
+      content: { inputText: "合成输入" },
+    },
+    { caseId: "case_imported", name: "[已脱敏导入用例]", imported: true },
+  ];
+  const result = await run(["eval", "cases", "suite_example", "--json"], async () =>
+    envelope({ contentAccess: true, contentVersion: 1, items }),
+  );
+  expect(result.code).toBe(0);
+  const output = JSON.parse(result.stdout);
+  expect(output.data.items).toEqual(items);
+  expect(output.hint).toContain(delegatedGrantLabels["user-app-runs:read"]);
+});
+
 describe("eval save-cases 输入", () => {
   it.each([
     { requireSuccess: true },

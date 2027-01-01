@@ -1499,7 +1499,7 @@ describe("批量把真实运行加入评测集", () => {
     return id;
   }
 
-  it("命令行只能处理凭据获准查看的运行；页内有不可读来源时整页隐藏正文", async () => {
+  it("命令行按题返回凭据可读的正文，只审计已读取的来源", async () => {
     await seedTurn({
       run: "run_private",
       thread: "thread_private",
@@ -1512,7 +1512,9 @@ describe("批量把真实运行加入评测集", () => {
     const ungranted = await createToken([]);
     const suiteId = await createSuite("命令行");
     const access = (tokenId: string) => ({ kind: "user-app" as const, tokenId });
-    const request = { items: [source("run_turn_3"), source("run_private")] };
+    const request = {
+      items: [{ ...source("run_turn_3"), priorTurnCount: 2 }, source("run_private")],
+    };
     expect((await repo.draftImportCases(adminUser, request, access(granted))).items).toMatchObject([
       { status: "ready" },
       { status: "failed", reason: "not_found" },
@@ -1534,21 +1536,56 @@ describe("批量把真实运行加入评测集", () => {
       { status: "failed", reason: "not_found" },
     ]);
 
-    const list = (tokenId: string) =>
-      repo.independent.listCases(adminUser, suiteId, {}, { workspaceId: adminTenant, tokenId });
-    expect(await list(granted)).toMatchObject({ contentAccess: true });
+    const synthetic = { name: "合成题", inputText: "合成输入", assertions: [], attachments: [] };
+    await repo.independent.updateCases(adminUser, suiteId, {
+      expectedContentVersion: imported.contentVersion,
+      operations: [{ op: "add", value: synthetic }],
+    });
+    const list = (tokenId: string, query = {}) =>
+      repo.independent.listCases(adminUser, suiteId, query, { workspaceId: adminTenant, tokenId });
     const redacted = await list(ungranted);
-    expect(redacted).toMatchObject({ contentAccess: false });
-    expect(JSON.stringify(redacted)).not.toContain("门店");
-    await repo.importRunCases(adminUser, suiteId, {
+    expect(redacted).toMatchObject({
+      items: [
+        { imported: true, name: "[已脱敏导入用例]" },
+        { imported: false, content: { inputText: synthetic.inputText } },
+      ],
+    });
+    expect(redacted.items[0]).not.toHaveProperty("content");
+    expect(await audits("评测正文读取", suiteId)).toEqual([]);
+
+    const privateImport = await repo.importRunCases(adminUser, suiteId, {
       items: [{ ...source("run_private"), assertions: [standard] }],
     });
+    const privateCase = privateImport.items[0];
+    assert.ok(privateCase?.status === "added");
     const mixed = await list(granted);
-    expect(mixed).toMatchObject({ contentAccess: false });
-    expect(JSON.stringify(mixed)).not.toMatch(/门店|不属于/u);
-    expect(await repo.independent.listCases(adminUser, suiteId, {})).toMatchObject({
-      contentAccess: true,
+    expect(mixed.items.slice(0, 2)).toMatchObject([
+      {
+        content: {
+          source: { runId: "run_turn_3" },
+          priorTurns: [{ runId: "run_turn_1" }, { runId: "run_turn_2" }],
+        },
+      },
+      { imported: false, content: { inputText: synthetic.inputText } },
+    ]);
+    expect(mixed.items[2]).toEqual({
+      caseId: privateCase.caseId,
+      imported: true,
+      name: "[已脱敏导入用例]",
     });
+    expect(await audits("评测正文读取", suiteId)).toEqual([
+      "run_turn_1",
+      "run_turn_2",
+      "run_turn_3",
+    ]);
+
+    expect(await list(granted, { limit: 2 })).toEqual(
+      await repo.independent.listCases(adminUser, suiteId, { limit: 2 }),
+    );
+    expect((await repo.independent.listCases(adminUser, suiteId, {})).items[2]).toHaveProperty(
+      "content.source.runId",
+      "run_private",
+    );
   });
 
   it("仅发起人可重评成功的题，最新判定更新汇总并保留两次审计", async () => {

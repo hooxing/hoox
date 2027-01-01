@@ -193,21 +193,18 @@ const CaseViewSummary = {
 };
 const VisibleCase = Type.Object({ ...CaseViewSummary, content: CaseContent }, strict);
 export const evaluationRedactedImportedCaseName = "[已脱敏导入用例]";
+const redactedImportedCase = {
+  caseId: IdSchema,
+  imported: Type.Literal(true),
+  name: Type.Literal(evaluationRedactedImportedCaseName),
+};
 function redactedCaseSchema<T extends TProperties>(fields: T) {
   return Type.Union([
     Type.Object(
       { ...fields, caseId: IdSchema, name: caseInput.name, imported: Type.Literal(false) },
       strict,
     ),
-    Type.Object(
-      {
-        ...fields,
-        caseId: IdSchema,
-        imported: Type.Literal(true),
-        name: Type.Literal(evaluationRedactedImportedCaseName),
-      },
-      strict,
-    ),
+    Type.Object({ ...fields, ...redactedImportedCase }, strict),
   ]);
 }
 const RedactedCase = redactedCaseSchema({});
@@ -216,7 +213,9 @@ const CasesPage = Type.Union([
     {
       contentAccess: Type.Literal(true),
       contentVersion: Version,
-      items: Type.Array(VisibleCase, { maxItems: 100 }),
+      items: Type.Array(Type.Union([VisibleCase, Type.Object(redactedImportedCase, strict)]), {
+        maxItems: 100,
+      }),
       ...pageResult,
     },
     strict,

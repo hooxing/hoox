@@ -88,6 +88,18 @@ describe("评测改版接口契约", () => {
     }
   });
 
+  it("有正文角色权限的页可同时包含有正文和脱敏的用例", () => {
+    const items = [...fixtures.casesVisible.data.items, ...fixtures.casesRedacted.data.items];
+    const page = { ...fixtures.casesVisible, data: { ...fixtures.casesVisible.data, items } };
+    expect(Value.Check(routes.listCases.response, page)).toBe(true);
+    expect(
+      Value.Check(routes.listCases.response, {
+        ...page,
+        data: { ...page.data, items: [{ ...items[1], name: "原始导入用例名" }] },
+      }),
+    ).toBe(false);
+  });
+
   it("脱敏响应拒绝用例正文、理由、工具载荷及套件评审配置", () => {
     expect(
       Value.Check(routes.listCases.response, {

@@ -44,9 +44,9 @@ export type EvaluationData<R extends EvaluationRedesignRoute> =
   EvaluationRedesignResponse<R> extends { data: infer D } ? D : never;
 type Request<R extends EvaluationRedesignRoute> = EvaluationRedesignRequest<R>;
 type CaseContent = Extract<
-  EvaluationData<"listCases">,
-  { contentAccess: true }
->["items"][number]["content"];
+  EvaluationData<"listCases">["items"][number],
+  { content: unknown }
+>["content"];
 type Reviewer = Extract<EvaluationSuiteDetail, { contentAccess: true }>["reviewer"];
 
 export async function requireEvaluationRole(client: PoolClient, actor: string, content = false) {
@@ -333,30 +333,30 @@ async function selectCases(
        ORDER BY c.created_at,c.id COLLATE "C" LIMIT ($5 + 1)
      ), selected AS MATERIALIZED (
        SELECT p.*,dialogue.goal,dialogue.max_turns,responses.tool_responses,${evaluationReplayColumn("p", "prior_turns")} AS replay_turns,
-         ${evaluationReplayColumn("p", "judgement")} AS source_judgement FROM (SELECT id FROM picked ORDER BY created_at,id COLLATE "C" LIMIT $5) ids
+         ${evaluationReplayColumn("p", "judgement")} AS source_judgement,
+         scope.allowed${
+           cli
+             ? ` AND (NOT p.is_imported OR ${cliCaseSourcePredicate("$9", "p.source_tenant_id", "p.source_run_id")} IS TRUE)`
+             : ""
+} AS content_allowed
+       FROM (SELECT id FROM picked ORDER BY created_at,id COLLATE "C" LIMIT $5) ids
+       CROSS JOIN scope
        JOIN admin_evaluation_case_projection p ON p.id=ids.id AND p.suite_id=$1
        LEFT JOIN admin_evaluation_case_dialogue dialogue ON (dialogue.suite_id,dialogue.id)=(p.suite_id,p.id)
        LEFT JOIN admin_evaluation_case_tool_responses responses ON (responses.suite_id,responses.id)=(p.suite_id,p.id)
-     ), access AS MATERIALIZED (
-       SELECT scope.allowed${
-         cli
-           ? ` AND NOT EXISTS (SELECT 1 FROM selected p WHERE p.is_imported
-             AND ${cliCaseSourcePredicate("$9", "p.source_tenant_id", "p.source_run_id")} IS NOT TRUE)`
-           : ""
-} AS allowed FROM scope
      ), audited AS (
        INSERT INTO admin_run_content_access_audits(audit_id,actor_user_id,tenant_id,run_id,query_summary,returned_run_count)
        SELECT 'eval_audit_' || gen_random_uuid()::text,$2,p.source_tenant_id,replayed.run_id,
            jsonb_build_object('reason',CASE WHEN $7::text IS NULL THEN '评测正文读取' ELSE '评测用例导出' END,
              'suiteId',$1::text,'caseId',p.id,'threadId',p.source_thread_id,'importAuditId',p.import_audit_id),1
-       FROM selected p CROSS JOIN access CROSS JOIN LATERAL (SELECT p.source_run_id AS run_id UNION ALL
+       FROM selected p CROSS JOIN LATERAL (SELECT p.source_run_id AS run_id UNION ALL
          SELECT turn->>'runId' FROM jsonb_array_elements(COALESCE(p.replay_turns,'[]'::jsonb)) turn) replayed
-       WHERE access.allowed AND p.is_imported AND p.import_audit_id IS NOT NULL
+       WHERE p.content_allowed AND p.is_imported AND p.import_audit_id IS NOT NULL
        RETURNING tenant_id,run_id,query_summary
-     ) SELECT scope.content_version AS version,access.allowed,(SELECT count(*)>$5 FROM picked) AS has_more,
+     ) SELECT scope.content_version AS version,scope.allowed,(SELECT count(*)>$5 FROM picked) AS has_more,
        COALESCE((SELECT jsonb_agg(jsonb_build_object('id',p.id,'imported',p.is_imported,
          'name',CASE WHEN disclosed.ok THEN p.name ELSE $8 END,
-         'content',CASE WHEN access.allowed AND disclosed.ok THEN jsonb_build_object(
+         'content',CASE WHEN p.content_allowed AND disclosed.ok THEN jsonb_build_object(
            'inputText',p.input_text,'assertions',p.assertions,'attachments',p.attachments
          ) || CASE WHEN p.is_imported THEN jsonb_build_object('source',jsonb_build_object(
            'origin',p.source_origin,'tenantId',p.source_tenant_id,'threadId',p.source_thread_id,'runId',p.source_run_id,
@@ -371,7 +371,7 @@ async function selectCases(
          SELECT 1 FROM audited a WHERE a.tenant_id=p.source_tenant_id AND a.run_id=p.source_run_id
            AND a.query_summary->>'suiteId'=p.suite_id AND a.query_summary->>'caseId'=p.id
            AND a.query_summary->>'threadId'=p.source_thread_id AND a.query_summary->>'importAuditId'=p.import_audit_id
-       ) AS ok) disclosed),'[]'::jsonb) AS cases FROM scope CROSS JOIN access`,
+       ) AS ok) disclosed),'[]'::jsonb) AS cases FROM scope`,
     [
       suiteId,
       actor,
@@ -570,8 +570,18 @@ export class PgIndependentEvaluationSuites {
           ...fields,
           contentAccess: true,
           items: page.rows.map((row) => {
-            if (!row.content) throw new EvaluationRedesignError("FORBIDDEN");
-            return { caseId: row.id, name: row.name, imported: row.imported, content: row.content };
+            if (row.content) {
+              return {
+                caseId: row.id,
+                name: row.name,
+                imported: row.imported,
+                content: row.content,
+              };
+            }
+            if (cli && row.imported) {
+              return { caseId: row.id, name: evaluationRedactedImportedCaseName, imported: true };
+            }
+            throw new EvaluationRedesignError("FORBIDDEN");
           }),
         };
       }

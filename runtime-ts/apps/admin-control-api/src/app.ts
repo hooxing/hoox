@@ -338,8 +338,8 @@ export function createAdminControlApiApp(
       validationMessage(error, request, failure),
     );
     const fields =
-      error instanceof ExternalToolAdminError && error.argumentFailure
-        ? [{ path: "arguments", code: error.argumentFailure, message: error.message }]
+      error instanceof ExternalToolAdminError && error.field
+        ? [{ ...error.field, message: error.message }]
         : error instanceof AgentConfigurationError
           ? error.errors
           : error instanceof AdminControlApiFailure ||

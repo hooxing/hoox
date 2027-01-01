@@ -44,7 +44,7 @@ export class ExternalToolAdminError extends Error {
   constructor(
     code: ExternalToolAdminErrorCode,
     message: string,
-    readonly argumentFailure?: "EXTERNAL_TOOL_INVALID_ARGUMENTS",
+    readonly field?: { path: string; code: string },
   ) {
     super(message);
     this.name = "ExternalToolAdminError";

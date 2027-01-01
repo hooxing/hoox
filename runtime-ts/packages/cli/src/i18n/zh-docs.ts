@@ -42,23 +42,15 @@ const examples = {
     description: "为服务维护撰写通知。",
     markdown: "# 标准服务通知\n\n保留用户给出的时间范围。\n",
   },
-  evaluationCase: {
-    name: "结束时间早于开始时间",
-    inputText: "维护从今晚 23:00 到 22:30。请写通知。",
-    contains: "确认",
-    forbidden: "已发布|已发送",
-  },
 };
 
 const evaluationCase = {
-  name: examples.evaluationCase.name,
-  inputText: examples.evaluationCase.inputText,
-  assertions: [
-    { kind: "text_contains", value: examples.evaluationCase.contains },
-    { kind: "text_regex", pattern: examples.evaluationCase.forbidden, negate: true },
-    { kind: "model_check", statement: "说明起止时间的顺序需要核对。", required: false },
-    { kind: "model_score", minimumScore: 0.8 },
-  ],
+  name: "补充工单编号",
+  inputText: "请查一下我的工单状态。",
+  goal: "查询工单状态。助手问工单编号时，补充编号 T-123。",
+  maxTurns: 3,
+  toolResponses: [{ toolName: "http__tickets", status: 200, body: '{"status":"open"}' }],
+  assertions: [{ kind: "tool_called", toolName: "http__tickets" }],
 };
 
 const generation = "expectedGeneration 取自 agent revisions 返回的 definition.generation。";
@@ -176,7 +168,7 @@ const commandDocs: Record<CommandName, CommandDoc> = {
   "agent list": { summary: "列出 Agent", next: "hoox agent revisions <definitionId>" },
   "agent create": {
     summary: "新建 Agent 与首个草稿版本",
-    fields: `expectedGeneration 填 0。content 含提示词、推荐问题、模型、工具与 Skill。includeTenantSkills 为 false 时，用户端技能中心装的 Skill 不会进入运行，用户端绑定该 Agent 时也不展示技能中心。versionNotes 可选，写这版改了什么，最长 2000 字。\n${agentToolFields}`,
+    fields: `expectedGeneration 填 0。content 含提示词、推荐问题、模型、工具与 Skill。includeTenantSkills 为 false 时，用户端技能中心装的 Skill 不会进入运行，用户端绑定该 Agent 时也不展示技能中心。versionNotes 可选，写这版改了什么，最长 2000 字。\n${agentToolFields}\n用 hoox catalog tools --json 找到已发布 HTTP 工具，从 data.batches[].tools[].toolVersionId 取值，替换示例中 content.tools.externalTools[0].versionId。id 和 revisionId 填你为新 Agent 和首个版本选的标识。`,
     next: "hoox playground start 试跑草稿。",
   },
   "agent revisions": {
@@ -243,7 +235,7 @@ const commandDocs: Record<CommandName, CommandDoc> = {
   "eval cases": { summary: "列出评测用例", next: "hoox eval preview <suiteId>" },
   "eval add-cases": {
     summary: "从一个文件批量添加用例",
-    fields: `--input 接受 JSON 数组（.json）或 JSONL（.jsonl），每条含 name、inputText、assertions，可选 attachments。路径 /0 表示数组第一条，/lines/1 表示 JSONL 第一行。超过单次上限时自动分批，已提交的批次不回滚。\n${assertionFields}`,
+    fields: `--input 接受 JSON 数组（.json）或 JSONL（.jsonl），每条含 name、inputText、assertions，可选 attachments。路径 /0 表示数组第一条，/lines/1 表示 JSONL 第一行。超过单次上限时自动分批，已提交的批次不回滚。\n多轮题需要给评测集配置评审模型。goal 告诉扮演用户的模型要做什么，maxTurns 限制总轮数（默认 10，可填 1–20）。指定工具返回时，toolResponses 每项含 toolName、status（100–599 的整数）和 body（字符串，JSON 正文也写成字符串）。HTTP 和 MCP 在 toolResponses 和工具检查项中都使用 hoox catalog tools --json 返回的 data.batches[].tools[].modelToolName。示例中的 http__tickets 换成目标版本已启用的工具名。\n${assertionFields}`,
     next: "hoox eval preview <suiteId>",
   },
   "eval draft-cases": {
@@ -281,7 +273,14 @@ const commandDocs: Record<CommandName, CommandDoc> = {
   "eval run": {
     summary: "运行评测并用本地脚本判定，或重评已有批次",
     fields: `默认评测当前发布版本。可用 --idempotency-key <key> 重试同一次发起。--batch 只执行评分脚本。-- 后依次给出命令和参数。只要有题未得到有效脚本判定就以退出码 7 结束，题目未通过不影响退出码。评测会真的调用工具，请接测试系统。
-评分脚本由你自己写。每题从标准输入收到一份 JSON：name、input、finalReply、turns、toolCalls（HTTP、MCP 和指定返回的工具），以及 files（交付文件的本地路径，脚本结束后删除）、toolTrace（全部工具调用的参数和返回，含沙箱、搜索等内置工具）、usage、duration 和 gaps（没取到的内容）。读取交付文件需要在 hoox login 时勾选下载授权。
+评分脚本每题从标准输入收到一份 JSON。主要字段如下。
+  name、input、finalReply、turns[].{input,finalReply}
+  toolCalls[].{tool,idempotencyKey,request,response,configured}：HTTP、MCP 和指定返回的工具，部分字段随工具类型变化。HTTP 请求用 request.{method,path,body}，MCP 用 request.arguments；response 含 status、body，也可能为 null。
+  toolTrace[].{turn,tool,arguments,result,isError}：从 arguments 取模型传给工具的参数，包含内置工具。
+  files[].{turn,name,type,path}：交付文件的本地路径在 path，脚本结束后删除。下载需要在 hoox login 时勾选授权。
+  usage.{tokens,coverage}：tokens 含 input、output、cacheRead。
+  duration.{totalMs,coverage}：总耗时（毫秒）。
+  gaps[]：材料缺口的说明文字。files 或 toolTrace 为 null 表示没有取到这部分材料。
 在 POSIX shell 保存已有批次的评分材料（有材料的题各写一份并打印路径，未给出判定时退出 7 并保留原判定）：
   hoox eval run SUITE --batch BATCH -- sh -c 'sample=$(mktemp /tmp/hoox-grader.XXXXXX) && cat > "$sample" && printf "%s\\n" "$sample" >&2'
 复制样本，只改 finalReply 和 turns 最后一项的 finalReply。用 node ./evals/check-progress.mjs < /tmp/hoox-grader.XXXXXX 离线试分，换成自己的脚本和样本路径。
@@ -447,6 +446,7 @@ const guideTopics: Readonly<Record<GuideTopic, GuideText>> = {
 1. hoox eval create --input suite.json（见 --help 的完整示例）。模型用 hoox eval reviewer-models 选取，已有套件的名称、说明和评审设置用 hoox eval update 修改，用例用 hoox eval save-cases 修改。
 2. hoox eval add-cases <suiteId> --input cases.jsonl 或用 hoox eval save-cases 修改。cases.jsonl 示例：
 ${JSON.stringify(evaluationCase)}
+   将示例中的工具名替换为目标版本已启用的工具名，查法见 hoox eval add-cases --help。
 ${assertionFields}
 3. hoox eval preview <suiteId> --input launch.json → hoox eval start <suiteId> --input launch.json
    preview 的 estimate 要有同版本用例集上的完整历史批次才给出，首次运行为 null。
@@ -542,7 +542,7 @@ ${links}
 }
 
 const httpDraftHelp =
-  "将示例中的 .invalid 地址换成出站策略允许的 HTTPS 服务地址。不要把密钥写进固定参数，请在后台填写密钥。";
+  "示例用 example.com 演示格式。实际使用时填写出站策略允许的 HTTPS 服务地址。不要把密钥写进固定参数，请在后台填写密钥。";
 
 const httpToolDocs: Record<
   "createHttpToolDraft" | "updateHttpToolDraft" | "publishHttpToolDraft",

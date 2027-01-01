@@ -665,11 +665,10 @@ export class PgExternalToolAdminRepository
     try {
       bindHttpToolRequest(draft.endpoint, draft.httpSpec, input.arguments);
     } catch {
-      throw new ExternalToolAdminError(
-        "INVALID",
-        "请检查试用参数",
-        "EXTERNAL_TOOL_INVALID_ARGUMENTS",
-      );
+      throw new ExternalToolAdminError("INVALID", "请检查试用参数", {
+        path: "arguments",
+        code: "EXTERNAL_TOOL_INVALID_ARGUMENTS",
+      });
     }
     return { draft, request };
   }

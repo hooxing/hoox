@@ -148,6 +148,31 @@ async function mount(
 }
 
 describe("HTTP 工具管理页面", () => {
+  it("在草稿的方法和地址栏显示发布校验错误", async () => {
+    const { root, click, fetcher } = await mount(
+      ok({ drafts: [{ ...readDraft, credentialConfigured: true }], batches: [] }),
+      { path: `/external-tools/http?draft=${readDraft.draftId}` },
+    );
+    fetcher.mockResolvedValueOnce(
+      Response.json(
+        {
+          error: { code: "INVALID_REQUEST" },
+          validationErrors: [{ path: "/settings/endpoint", code: "PUBLISH_REJECTED" }],
+        },
+        { status: 400 },
+      ),
+    );
+
+    await click("发布版本");
+
+    const address = [...root.querySelectorAll("dt")].find(
+      (item) => item.textContent === "方法和地址",
+    );
+    expect(address?.nextElementSibling?.querySelector('[role="alert"]')?.textContent).toContain(
+      "无法解析地址或出站策略不允许访问",
+    );
+  });
+
   it("非平台管理员直接访问时提示权限不足且不请求列表，导航高亮互斥", async () => {
     const fetcher = vi.fn<typeof fetch>();
     vi.stubGlobal("fetch", fetcher);

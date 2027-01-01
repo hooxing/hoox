@@ -41,7 +41,7 @@ export function adminInputExamples(): Partial<Record<Operation, object>> {
   const httpSettings = {
     displayName: examples.toolName,
     serverName: "tickets",
-    endpoint: "https://tools.example.invalid",
+    endpoint: "https://example.com",
     timeoutMs: 10000,
     maxResponseBytes: 65536,
     sideEffect: "read_only",
@@ -135,7 +135,16 @@ export function adminInputExamples(): Partial<Record<Operation, object>> {
       id: "agent_example",
       revisionId: "revision_example",
       expectedGeneration: 0,
-      content: agentContent,
+      content: {
+        ...agentContent,
+        tools: {
+          mode: "configured",
+          builtinTools: [],
+          externalTools: [{ kind: "http", versionId: "tool_version_example" }],
+          clientTools: [],
+          toolCallingMode: "native",
+        },
+      },
       versionNotes: examples.agent.versionNotes,
     },
     saveAgentRevision: {

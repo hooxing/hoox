@@ -234,6 +234,7 @@ function DraftPanel({
   const [confirm, setConfirm] = useState<TrialArgs>();
   const [result, setResult] = useState<AdminHttpTrialResult>();
   const [sending, setSending] = useState(false);
+  const [addressError, setAddressError] = useState(false);
   const spec = draft.httpSpec;
   const noAuth = spec.auth.kind === "none";
   const ready = noAuth || draft.credentialConfigured;
@@ -349,7 +350,24 @@ function DraftPanel({
               disabled={!canPublish}
               onClick={() =>
                 void action.run(async () => {
-                  const version = await api.publishHttpDraft(draft.draftId, generation);
+                  setAddressError(false);
+                  const version = await api
+                    .publishHttpDraft(draft.draftId, generation)
+                    .catch((error: unknown) => {
+                      if (
+                        error instanceof AdminApiError &&
+                        error.fields?.some(
+                          (field) =>
+                            field?.path === "/settings/endpoint" &&
+                            field.code === "PUBLISH_REJECTED",
+                        )
+                      ) {
+                        setAddressError(true);
+                        return;
+                      }
+                      throw error;
+                    });
+                  if (!version) return;
                   await refresh();
                   published(version.batchId);
                 })
@@ -375,6 +393,7 @@ function DraftPanel({
             <code>
               {spec.method} {path}
             </code>
+            {addressError && <Alert type="error" title={t("httpAddressRejected")} />}
           </dd>
           <dt>{t("httpAction")}</dt>
           <dd>

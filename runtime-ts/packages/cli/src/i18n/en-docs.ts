@@ -63,27 +63,15 @@ const examples: (typeof zhDocs)["examples"] = {
     description: "Drafts notices for service maintenance.",
     markdown: "# Standard service notice\n\nKeep the time range the user gave.\n",
   },
-  evaluationCase: {
-    name: "End time earlier than start time",
-    inputText: "Maintenance runs tonight from 23:00 to 22:30. Write the notice.",
-    contains: "confirm",
-    forbidden: "has been published|has been sent",
-  },
 };
 
 const evaluationCase: (typeof zhDocs)["evaluationCase"] = {
-  name: examples.evaluationCase.name,
-  inputText: examples.evaluationCase.inputText,
-  assertions: [
-    { kind: "text_contains", value: examples.evaluationCase.contains },
-    { kind: "text_regex", pattern: examples.evaluationCase.forbidden, negate: true },
-    {
-      kind: "model_check",
-      statement: "Explains that the start and end times need checking.",
-      required: false,
-    },
-    { kind: "model_score", minimumScore: 0.8 },
-  ],
+  name: "Provide the ticket ID",
+  inputText: "Check the status of my ticket.",
+  goal: "Check the ticket status. If asked for the ticket ID, provide T-123.",
+  maxTurns: 3,
+  toolResponses: [{ toolName: "http__tickets", status: 200, body: '{"status":"open"}' }],
+  assertions: [{ kind: "tool_called", toolName: "http__tickets" }],
 };
 
 const agentToolFields =
@@ -179,7 +167,7 @@ const commandDocs: (typeof zhDocs)["commandDocs"] = {
   "agent list": { summary: "List Agents", next: "hoox agent revisions <definitionId>" },
   "agent create": {
     summary: "Create an Agent and its first draft revision",
-    fields: `Set expectedGeneration to 0. content holds the instructions, suggested questions, model, tools and Skills. With includeTenantSkills set to false, Skills installed from the user app's skill center aren't used in runs, and the skill center is hidden when the user app is bound to this Agent. versionNotes is optional: what changed in this version, up to 2000 characters.\n${agentToolFields}`,
+    fields: `Set expectedGeneration to 0. content holds the instructions, suggested questions, model, tools and Skills. With includeTenantSkills set to false, Skills installed from the user app's skill center aren't used in runs, and the skill center is hidden when the user app is bound to this Agent. versionNotes is optional: what changed in this version, up to 2000 characters.\n${agentToolFields}\nIn hoox catalog tools --json, find the published HTTP tool and copy data.batches[].tools[].toolVersionId into content.tools.externalTools[0].versionId. Choose new IDs for the Agent and its first revision.`,
     next: "Try the draft with hoox playground start.",
   },
   "agent revisions": {
@@ -251,7 +239,7 @@ const commandDocs: (typeof zhDocs)["commandDocs"] = {
   "eval cases": { summary: "List evaluation cases", next: "hoox eval preview <suiteId>" },
   "eval add-cases": {
     summary: "Add cases in bulk from a file",
-    fields: `--input takes a JSON array (.json) or JSONL (.jsonl). Each case has name, inputText, assertions and optionally attachments. Path /0 is the first item of an array; /lines/1 is the first line of a JSONL file. Large files are split into batches automatically, and batches already submitted aren't rolled back.\n${assertionFields}`,
+    fields: `--input takes a JSON array (.json) or JSONL (.jsonl). Each case has name, inputText, assertions and optionally attachments. Path /0 is the first item of an array; /lines/1 is the first line of a JSONL file. Large files are split into batches automatically, and batches already submitted aren't rolled back.\nA multi-turn case requires a reviewer model on the suite. goal tells the model what to do while playing the user. maxTurns limits the total number of turns (1–20, defaults to 10). Each toolResponses entry has toolName, status (an integer from 100 to 599), and body (a string, including when the body is JSON). For HTTP and MCP, use data.batches[].tools[].modelToolName from hoox catalog tools --json in both toolResponses and tool checks. Replace http__tickets with the name of a tool enabled on the target revision.\n${assertionFields}`,
     next: "hoox eval preview <suiteId>",
   },
   "eval draft-cases": {
@@ -289,7 +277,14 @@ const commandDocs: (typeof zhDocs)["commandDocs"] = {
   "eval run": {
     summary: "Run an evaluation and grade it with a local script, or regrade an existing batch",
     fields: `The current published revision is used by default. Use --idempotency-key <key> to retry the same launch. --batch only runs the grader. Put the command and its arguments after --. Exits 7 if any case does not receive a valid script verdict; failed cases with valid verdicts do not affect the exit code. Evaluations call your tools for real. Connect them to a test system.
-You write the grading script. For each case it reads one JSON document from stdin: name, input, finalReply, turns and toolCalls (HTTP, MCP and fixed-return tools), plus files (local paths of delivered files, deleted when the script exits), toolTrace (arguments and results of every tool call, including built-in tools such as sandbox and search), usage, duration and gaps (what could not be read). Reading delivered files requires the download grant at hoox login.
+The grading script receives one JSON document per case on stdin. Main fields
+  name, input, finalReply, turns[].{input,finalReply}
+  toolCalls[].{tool,idempotencyKey,request,response,configured}: HTTP, MCP and fixed-return calls. Fields vary by tool type. HTTP uses request.{method,path,body}; MCP uses request.arguments. response contains status and body or is null.
+  toolTrace[].{turn,tool,arguments,result,isError}: read the arguments the model passed to a tool from arguments, including for built-in tools.
+  files[].{turn,name,type,path}: path is the local path of a delivered file. The file is removed when the script exits. Downloading requires the grant at hoox login.
+  usage.{tokens,coverage}: tokens contains input, output and cacheRead.
+  duration.{totalMs,coverage}: total duration in milliseconds.
+  gaps[]: strings describing missing material. A null files or toolTrace means that material could not be read.
 In a POSIX shell, save available grading inputs from an existing batch and print their paths. With no verdict from the script, the CLI keeps prior verdicts and exits 7.
   hoox eval run SUITE --batch BATCH -- sh -c 'sample=$(mktemp /tmp/hoox-grader.XXXXXX) && cat > "$sample" && printf "%s\\n" "$sample" >&2'
 Copy a sample and change only finalReply and finalReply in the last entry of turns. Run node ./evals/check-progress.mjs < /tmp/hoox-grader.XXXXXX offline with your own script and sample path.
@@ -460,6 +455,7 @@ const guideTopics: (typeof zhDocs)["guideTopics"] = {
 1. hoox eval create --input suite.json (see --help for a full example). Pick a grading model with hoox eval reviewer-models; change an existing suite's name, description and reviewer settings with hoox eval update, and its cases with hoox eval save-cases.
 2. Add cases with hoox eval add-cases <suiteId> --input cases.jsonl, or edit them with hoox eval save-cases. A cases.jsonl line:
 ${JSON.stringify(evaluationCase)}
+   Replace the example tool name with one enabled on the target revision. See hoox eval add-cases --help for where to find it.
 ${assertionFields}
 3. hoox eval preview <suiteId> --input launch.json → hoox eval start <suiteId> --input launch.json
    preview gives an estimate only when there's a complete earlier batch on the same suite version; it's null on the first run.
@@ -556,7 +552,7 @@ ${links}
 }
 
 const httpDraftHelp =
-  "Replace the .invalid example address with your HTTPS endpoint allowed by the outbound policy. Keep secrets out of fixed parameters. Enter credentials in the admin console.";
+  "The example uses example.com to show the format. For real use, provide an HTTPS endpoint allowed by the outbound policy. Keep secrets out of fixed parameters. Enter credentials in the admin console.";
 
 const httpToolDocs: (typeof zhDocs)["httpToolDocs"] = {
   createHttpToolDraft: {

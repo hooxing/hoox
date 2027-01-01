@@ -1,5 +1,9 @@
 import { readFile } from "node:fs/promises";
+import { httpDraftVersion, parseEvaluationCaseFile } from "@hoox/admin-control";
+import { validateAgentRevisionContent } from "@hoox/domain";
 import {
+  type AdminCreateAgentDefinition,
+  type AdminCreateHttpDraft,
   type EvaluationRedesignRequest,
   EvaluationReviewerModelOptionSchema,
 } from "@hoox/protocol";
@@ -105,6 +109,17 @@ it.each(languages)(
         if (args.join(" ") === "eval run") {
           expect(help.help).toContain("--agent");
           expect(help.help).toContain("--batch");
+          for (const field of [
+            "toolCalls[]",
+            "toolTrace[]",
+            "arguments",
+            "files[]",
+            "usage.",
+            "duration.",
+            "gaps[]",
+          ]) {
+            expect(help.help).toContain(field);
+          }
           continue;
         }
         // 带 --input 的命令给 JSON；其余给一行可照抄的 --query 写法，没有可传参数时不给示例。
@@ -178,6 +193,15 @@ it.each(languages)(
         expect(await input(command)).toHaveProperty("versionNotes");
         expect((await readHelp(command.split(" "), language)).help).toContain(versionNotes);
       }
+      const agent = (await input("agent create")) as AdminCreateAgentDefinition;
+      const httpHelp = (await readHelp(["tool", "create", "--http"], language)).help;
+      const http = JSON.parse(httpHelp.slice(httpHelp.indexOf("\n{"))) as AdminCreateHttpDraft;
+      const tool = httpDraftVersion(http.draftId, http.expectedGeneration, http.settings);
+      expect(tool.endpoint).toBe("https://example.com");
+      expect(validateAgentRevisionContent(agent.content).tools).toMatchObject({
+        mode: "configured",
+        externalTools: [{ kind: "http", versionId: "tool_version_example" }],
+      });
       const preview = await input("eval preview");
       const create = (await input(
         "eval create",
@@ -194,6 +218,19 @@ it.each(languages)(
         ...Value.Errors(EvaluationReviewerModelOptionSchema, update.changes.reviewer?.model),
       ]).toEqual([]);
       const addCase = await input("eval add-cases");
+      const { cases, report } = parseEvaluationCaseFile(
+        "jsonl",
+        Buffer.from(JSON.stringify(addCase)),
+      );
+      expect(report.valid).toBe(true);
+      expect(cases).toMatchObject([
+        {
+          goal: expect.any(String),
+          maxTurns: 3,
+          toolResponses: [{ toolName: tool.modelToolName, status: 200, body: '{"status":"open"}' }],
+          assertions: [{ kind: "tool_called", toolName: tool.modelToolName }],
+        },
+      ]);
       expect((await readHelp(["guide", "eval"], language)).guide).toContain(
         JSON.stringify(addCase),
       );

@@ -89,6 +89,8 @@ hoox skill publish submission_example --input publish-skill.json --json
 
 MCP 草稿只接收 `draftId`、`settings` 和 `expectedGeneration: 0`。未配置凭据的草稿返回 `credentialSetupUrl`。服务需要认证时，把链接交给开发者在后台填写凭据。公开 Server 可直接探测。读取目录取得当前 `generation`，以 `expectedGeneration` 传给探测、更新和发布。已有凭据的草稿须在后台清除旧凭据、更新地址并重新填写。新发布的 MCP 版本会把接口返回的内容交给 Agent，请不要让接口返回密钥。`hoox catalog tools --json` 的 `batches` 同时包含已发布的 MCP 和 HTTP 工具版本，供 Agent YAML 引用；`drafts` 列出 MCP 草稿，`httpDrafts` 列出 HTTP 草稿的名称、标识、`generation` 和 `credentialConfigured`。
 
+HTTP 工具的输入示例见 `hoox tool create --http --help`。发布时目标地址必须能解析且符合出站策略。地址校验失败时，`hoox tool publish --http` 会指出 `/settings/endpoint`，后台在草稿的「方法和地址」栏显示错误。
+
 HTTP 草稿复用登录页上的平台 MCP 工具授权 `external-tools:write`。用 `hoox tool create --http --input http-draft.json` 新建，`hoox tool update <draftId> --http --input http-settings.json` 更新，`hoox tool publish <draftId> --http --input generation.json` 发布。用 `hoox tool create --http --help` 查看 `settings.httpSpec` 示例。将示例中的 `.invalid` 地址换成出站策略允许的 HTTPS 服务地址。更新和发布的 `expectedGeneration` 取上次回执或 `hoox catalog tools --json` 中该草稿的当前 `generation`。不要把密钥写进固定参数，请在后台填写密钥。未配置凭据的草稿回执包含 `credentialSetupUrl`。服务需要认证时，把链接交给开发者在后台填写凭据，然后用 `hoox catalog tools --json` 读取 `httpDrafts` 中新的 `generation`。试用入口为后台「工具与 Skill → HTTP」。
 
 Skill 提交请求包括 `canonicalKey`、`displayName`、`publisher`、`description` 和 `files`。文件按管理 API 契约提供相对路径、媒体类型和 Base64 字节。发布时传入创建回执中的 `submissionId` 与当前 `expectedVersionToken`。新提交的 `versionToken` 为 `0`。首次发布新 Skill 需要设置 `recommended: true`。`hoox skill list --json` 可查询发布状态。
@@ -155,7 +157,7 @@ hoox user-screening results <tenantId> <batchId> --json
 {"toolResponses":[{"toolName":"http__submit_loan","status":500,"body":"{\"error\":\"系统繁忙\"}"}]}
 ```
 
-工具名与断言中的 `toolName` 一致。每题可指定多个工具，每个工具只写一条；每次调用都返回相同状态码和正文，不实际发送请求。HTTP 正文是合法 JSON 就按 JSON 处理，否则按文字处理。MCP 的正文直接写文本，2xx 表示成功。未指定的工具照常调用；更新时省略该字段会保留设置，传 `[]` 清空。照常用 `eval start` 发起；所有目标版本都必须启用这些工具。脚本评分材料用 `configured: true` 标记这类调用。
+题目的指定返回和断言中的 HTTP、MCP 工具都用 `hoox catalog tools --json` 返回的 `data.batches[].tools[].modelToolName`。每题可指定多个工具，每个工具只写一条；每次调用都返回相同状态码和正文，不实际发送请求。HTTP 正文是合法 JSON 就按 JSON 处理，否则按文字处理。MCP 的正文直接写文本，2xx 表示成功。未指定的工具照常调用；更新时省略该字段会保留设置，传 `[]` 清空。照常用 `eval start` 发起；所有目标版本都必须启用这些工具。脚本评分材料用 `configured: true` 标记这类调用。
 
 `eval preview` 和 `eval start` 的输入必填 `expectedContentVersion`、`targets`（每项含 `definitionId`、`revisionId`）和 `maxConcurrency`，可选 `repeats`、`caseIds`。缺少必填字段时 CLI 不发请求，一次列出全部缺项。
 

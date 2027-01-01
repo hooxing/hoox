@@ -463,7 +463,7 @@ export function HttpToolForm({
                   aria-label={t("httpUrl")}
                   name="url"
                   required
-                  placeholder="https://api.example.invalid/orders/{id}"
+                  placeholder="https://example.com/orders/{id}"
                   readOnly={locked}
                   value={url}
                   onChange={(e) => {

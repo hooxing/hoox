@@ -2634,7 +2634,7 @@ describe("批量把真实运行加入评测集", () => {
         });
       const detail = await repo.getBatchCase(adminUser, {
         suiteId,
-        batchId: required(batch.batchId, "缺少批次"),
+        batchId: required(batch.batches[0], "缺少批次").batchId,
         caseId: lease.caseId,
       });
       expect(detail).toMatchObject({

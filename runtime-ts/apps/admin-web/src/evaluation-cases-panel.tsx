@@ -149,6 +149,8 @@ function defaultAssertionForKind(
       return { kind };
     case "model_score":
       return { kind, minimumScore: 0.8 };
+    case "model_check":
+      return { kind, statement: "" };
   }
 }
 
@@ -604,17 +606,19 @@ export function EvaluationCasesPanel({
                   value={assertion.kind}
                   options={(
                     Object.keys(assertionKindLabels(t)) as EvaluationRedesignAssertion["kind"][]
-                  ).map((kind) => ({
-                    value: kind,
-                    disabled:
-                      kind === "local_grader" &&
-                      assertion.kind !== kind &&
-                      assertions.some((entry) => entry.kind === kind),
-                    label:
-                      kind === assertion.kind
-                        ? assertionKindLabel(assertion, t)
-                        : assertionKindLabels(t)[kind],
-                  }))}
+                  )
+                    .filter((kind) => kind !== "model_check" || assertion.kind === kind)
+                    .map((kind) => ({
+                      value: kind,
+                      disabled:
+                        kind === "local_grader" &&
+                        assertion.kind !== kind &&
+                        assertions.some((entry) => entry.kind === kind),
+                      label:
+                        kind === assertion.kind
+                          ? assertionKindLabel(assertion, t)
+                          : assertionKindLabels(t)[kind],
+                    }))}
                   onChange={(kind) => {
                     setArgsErrors((prev) => {
                       const next = { ...prev };

@@ -431,7 +431,14 @@ export const outcomeLabels = (
   t: AdminTranslate = zh,
 ): Readonly<
   Record<
-    "queued" | "running" | "passed" | "failed" | "unknown" | "cancelled" | "not_in_batch",
+    | "queued"
+    | "running"
+    | "passed"
+    | "failed"
+    | "unknown"
+    | "scored"
+    | "cancelled"
+    | "not_in_batch",
     string
   >
 > => ({
@@ -440,6 +447,7 @@ export const outcomeLabels = (
   passed: t("passed"),
   failed: t("evaluationOutcomeFailed"),
   unknown: t("evaluationOutcomeUnknown"),
+  scored: t("evaluationOutcomeScored"),
   cancelled: t("canceled"),
   not_in_batch: t("notIncluded"),
 });
@@ -453,6 +461,7 @@ export const assertionKindLabels = (
   tool_called_args: t("assertionToolArgs"),
   artifact_exists: t("assertionArtifact"),
   model_score: t("assertionJudgeScore"),
+  model_check: t("assertionJudgeCheck"),
   local_grader: t("assertionScriptGrader"),
 });
 
@@ -579,6 +588,8 @@ export function summarizeAssertion(
       }`;
     case "model_score":
       return t("modelScoreAtLeast", assertion.minimumScore);
+    case "model_check":
+      return assertion.statement;
     case "local_grader":
       return t("assertionScriptGrader");
   }

@@ -18,6 +18,7 @@ import {
   EvaluationReviewerModelOptionSchema,
   EvaluationReviewerModelSchema,
   EvaluationRunStatusSchema,
+  evaluationAssertionScoring,
 } from "./admin-evaluation.js";
 import { RunScreeningCategorySchema, RunScreeningLabelSchema } from "./admin-run-screening.js";
 import { AgentDefinitionDtoSchema, CliAgentPublishPendingSchema } from "./agent-definition.js";
@@ -40,6 +41,7 @@ const nullable = <T extends TSchema>(schema: T) => Type.Union([schema, Type.Null
 
 export const EvaluationToolCalledArgsAssertionSchema = Type.Object(
   {
+    ...evaluationAssertionScoring,
     kind: Type.Literal("tool_called_args"),
     toolName: Type.String({ minLength: 1, maxLength: 128 }),
     expectedArgs: Type.Record(
@@ -53,7 +55,7 @@ export const EvaluationToolCalledArgsAssertionSchema = Type.Object(
 export const EvaluationRedesignAssertionSchema = Type.Union([
   ...EvaluationAssertionSchema.anyOf,
   EvaluationToolCalledArgsAssertionSchema,
-  Type.Object({ kind: Type.Literal("local_grader") }, strict),
+  Type.Object({ ...evaluationAssertionScoring, kind: Type.Literal("local_grader") }, strict),
 ]);
 export type EvaluationRedesignAssertion = Static<typeof EvaluationRedesignAssertionSchema>;
 const Assertions = Type.Array(EvaluationRedesignAssertionSchema, { maxItems: 64 });
@@ -235,7 +237,11 @@ const CasesUpdated = Type.Object(
 );
 
 const ReviewerConfig = Type.Object(
-  { model: EvaluationReviewerModelSchema, rubric: Type.String({ minLength: 1, maxLength: 8000 }) },
+  {
+    model: EvaluationReviewerModelSchema,
+    rubric: Type.Optional(Type.String({ minLength: 1, maxLength: 8000 })),
+    includeToolResults: Type.Optional(Type.Boolean({ description: "省略时为 false。" })),
+  },
   strict,
 );
 const suiteFields = { name: caseInput.name, description: Type.String({ maxLength: 4000 }) };
@@ -252,6 +258,7 @@ const BatchHeadline = Type.Object(
     createdAt: IsoTimestampSchema,
     status: EvaluationRunStatusSchema,
     passRate: nullable(Rate),
+    averageScore: Type.Optional(nullable(Rate)),
   },
   strict,
 );
@@ -657,10 +664,22 @@ export const EvaluationBatchSummarySchema = Type.Object(
     suiteVersion: Version,
     maxConcurrency: Type.Integer({ minimum: 1, maximum: 32 }),
     sampleGroupId: Type.Optional(IdSchema),
+    sampleGroup: Type.Optional(
+      Type.Object(
+        {
+          repeatCount: Count,
+          requiredCases: Count,
+          passedAtLeastOnceCases: Count,
+          passedEveryTimeCases: Count,
+        },
+        strict,
+      ),
+    ),
     totalCases: Count,
     passedCases: Count,
     failedCases: Count,
     unknownCases: Count,
+    scoredCases: Type.Optional(Count),
     cancelledCases: Count,
     finishedAt: Type.Optional(IsoTimestampSchema),
     canCancel: Type.Boolean(),
@@ -749,11 +768,14 @@ const historyBatchFields = Type.Pick(EvaluationBatchSummarySchema, [
   "passedCases",
   "failedCases",
   "unknownCases",
+  "scoredCases",
   "passRate",
+  "averageScore",
   "canCancel",
   "createdAt",
   "finishedAt",
   "sampleGroupId",
+  "sampleGroup",
 ]).properties;
 const EvaluationHistoryBatch = Type.Object(
   {
@@ -808,7 +830,15 @@ const BatchCancel = Type.Object(
   strict,
 );
 
-const CaseOutcome = literals("queued", "running", "passed", "failed", "unknown", "cancelled");
+const CaseOutcome = literals(
+  "queued",
+  "running",
+  "passed",
+  "failed",
+  "unknown",
+  "scored",
+  "cancelled",
+);
 export const LocalGraderVerdictSchema = Type.Object(
   {
     passed: Type.Boolean(),
@@ -882,6 +912,7 @@ export const EvaluationMatrixSchema = Type.Object(
           ...EvaluationBatchSummarySchema.properties,
           comparedCases: nullable(Count),
           passRateDelta: nullable(Type.Number({ minimum: -1, maximum: 1 })),
+          averageScoreDelta: Type.Optional(nullable(Type.Number({ minimum: -1, maximum: 1 }))),
           passedToUnknownCases: Count,
           suiteVersionDiffers: Type.Boolean(),
           reviewerConfigDiffers: Type.Boolean(),
@@ -917,6 +948,7 @@ const AssertionSummary = Type.Object(
     assertionIndex: Type.Integer({ minimum: 0, maximum: 63 }),
     outcome: literals("passed", "failed", "unknown"),
     score: Type.Optional(Rate),
+    ...evaluationAssertionScoring,
     reasonCode: Type.Optional(
       literals(
         "tool_missing",
@@ -1460,7 +1492,7 @@ export const evaluationRedesignRoutes = {
     status: 200,
     response: response(
       Type.Object(
-        { outcome: literals("passed", "failed", "unknown"), score: Type.Optional(Rate) },
+        { outcome: literals("passed", "failed", "unknown", "scored"), score: Type.Optional(Rate) },
         strict,
       ),
     ),

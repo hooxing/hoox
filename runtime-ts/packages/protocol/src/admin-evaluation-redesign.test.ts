@@ -16,7 +16,26 @@ import {
 const target = { definitionId: "agent_demo", revisionId: "rev_demo" };
 
 describe("评测改版接口契约", () => {
-  it("脚本评分断言只接受 kind，材料区分 HTTP 和 MCP 调用", () => {
+  it("验证检查项权重和必填的裁判判断内容", () => {
+    expect(
+      Value.Check(EvaluationRedesignAssertionSchema, {
+        kind: "model_check",
+        statement: "解释了处理结果",
+        weight: 0,
+        required: false,
+      }),
+    ).toBe(true);
+    for (const assertion of [
+      { kind: "model_check" },
+      { kind: "model_check", statement: " " },
+      { kind: "text_contains", value: "hello", weight: 101 },
+      { kind: "tool_called_args", toolName: "lookup", expectedArgs: { id: 1 }, weight: -1 },
+    ]) {
+      expect(Value.Check(EvaluationRedesignAssertionSchema, assertion)).toBe(false);
+    }
+  });
+
+  it("脚本评分不接收脚本定义，材料区分 HTTP 和 MCP 调用", () => {
     expect(Value.Check(EvaluationRedesignAssertionSchema, { kind: "local_grader" })).toBe(true);
     expect(
       Value.Check(EvaluationRedesignAssertionSchema, { kind: "local_grader", script: "check" }),

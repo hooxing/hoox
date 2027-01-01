@@ -2,6 +2,15 @@ import { evaluationFieldError } from "@hoox/admin-control";
 import type { EvaluationReviewerModel } from "@hoox/protocol";
 import type { PoolClient } from "./postgres.js";
 
+export async function readEvaluationReviewerRubric(client: PoolClient, suiteId: string) {
+  return (
+    await client.query<{ reviewer_rubric: string }>(
+      "SELECT reviewer_rubric FROM agent_evaluation_review_configs WHERE suite_id=$1",
+      [suiteId],
+    )
+  ).rows[0]?.reviewer_rubric;
+}
+
 export async function approvedReviewerModel(
   client: PoolClient,
   reference: EvaluationReviewerModel,

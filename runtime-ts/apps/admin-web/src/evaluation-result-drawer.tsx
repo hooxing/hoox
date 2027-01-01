@@ -280,7 +280,7 @@ function FailedAssertionComparison({
     );
   }
 
-  if (assertion.kind === "local_grader") return null;
+  if (assertion.kind !== "model_score") return null;
 
   return (
     <section className="eval-assertion-comparison" aria-label={t("assertionComparisonDetails")}>

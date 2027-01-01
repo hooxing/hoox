@@ -3,9 +3,11 @@ import {
   assertEvaluationArguments,
   type EvaluationCaseFileFormat,
   EvaluationRedesignError,
+  evaluationFieldError,
   parseEvaluationCaseFile,
   renderEvaluationCaseFile,
   validateEvaluationAssertions,
+  validateEvaluationScoreRubrics,
   validateEvaluationToolResponses,
 } from "@hoox/admin-control";
 import { digestCanonical } from "@hoox/domain";
@@ -32,7 +34,10 @@ import {
   resolveEvaluationActorRole,
   stageReleasedEvaluationBlobs,
 } from "./pg-evaluation-import.js";
-import { approvedReviewerModel } from "./pg-evaluation-reviewer-config.js";
+import {
+  approvedReviewerModel,
+  readEvaluationReviewerRubric,
+} from "./pg-evaluation-reviewer-config.js";
 import { type Pool, type PoolClient, withTransaction } from "./postgres.js";
 
 export type EvaluationData<R extends EvaluationRedesignRoute> =
@@ -173,7 +178,8 @@ LEFT JOIN LATERAL (
  SELECT jsonb_build_object('batchId',b.id,'target',jsonb_build_object('definitionId',b.definition_id,'revisionId',b.revision_id,
  'revisionStatus',CASE WHEN revoked.revision_id IS NOT NULL THEN 'revoked' ELSE r.status END),
  'createdAt',b.created_at,'status',${evaluationBatchStatusSql("b")},
- 'passRate',b.passed_cases::numeric/NULLIF(b.passed_cases+b.failed_cases,0)) AS info
+ 'passRate',b.passed_cases::numeric/NULLIF(b.passed_cases+b.failed_cases,0),
+ 'averageScore',(SELECT avg(score) FROM agent_evaluation_results r WHERE r.evaluation_run_id=b.id AND r.suite_id=b.suite_id)) AS info
  FROM agent_evaluation_runs b JOIN agent_revisions r ON r.id=b.revision_id AND r.definition_id=b.definition_id
  LEFT JOIN agent_revision_revocations revoked ON revoked.revision_id=b.revision_id
  WHERE b.suite_id=suite.id ORDER BY b.created_at DESC,b.id DESC LIMIT 1
@@ -201,7 +207,8 @@ async function getSuite(
   const row = (
     await client.query<SuiteDetailRow>(
       `SELECT ${suiteColumns},access.allowed,CASE WHEN conf.suite_id IS NOT NULL AND access.allowed THEN
-       jsonb_build_object('model',conf.reviewer_model,'rubric',conf.reviewer_rubric) END AS reviewer
+       jsonb_strip_nulls(jsonb_build_object('model',conf.reviewer_model,'rubric',NULLIF(conf.reviewer_rubric,''),
+         'includeToolResults',conf.include_tool_results)) END AS reviewer
        ${suiteSource}
        CROSS JOIN LATERAL (SELECT EXISTS(SELECT 1 FROM platform_control_operators a JOIN user_accounts u USING(user_id)
         WHERE a.user_id=$2 AND a.status='active' AND a.role='admin' AND u.status='active') AS allowed) access
@@ -250,15 +257,37 @@ async function saveReviewer(
   reviewer: Reviewer,
   path?: string,
 ) {
+  if (!reviewer?.rubric?.trim()) {
+    const dependent = await client.query(
+      `SELECT 1 FROM admin_evaluation_case_projection c
+       JOIN agent_evaluation_cases persisted USING(suite_id,id)
+       CROSS JOIN LATERAL jsonb_array_elements(c.assertions) assertion
+       WHERE c.suite_id=$1 AND persisted.removed_at IS NULL
+         AND assertion->>'kind'='model_score' AND COALESCE(btrim(assertion->>'rubric'),'')='' LIMIT 1`,
+      [suiteId],
+    );
+    if (dependent.rowCount)
+      throw evaluationFieldError(
+        "/changes/reviewer/rubric",
+        "REQUIRED",
+        "仍有裁判打分检查项使用评测集的裁判说明",
+      );
+  }
   if (reviewer === null) {
     await client.query("DELETE FROM agent_evaluation_review_configs WHERE suite_id=$1", [suiteId]);
     return;
   }
   const model = await approvedReviewerModel(client, reviewer.model, path);
   await client.query(
-    `INSERT INTO agent_evaluation_review_configs(suite_id,reviewer_model,reviewer_rubric)
-      VALUES($1,$2::jsonb,$3) ON CONFLICT(suite_id) DO UPDATE SET reviewer_model=EXCLUDED.reviewer_model,reviewer_rubric=EXCLUDED.reviewer_rubric`,
-    [suiteId, JSON.stringify(model), reviewer.rubric],
+    `INSERT INTO agent_evaluation_review_configs(suite_id,reviewer_model,reviewer_rubric,include_tool_results)
+      VALUES($1,$2::jsonb,$3,$4) ON CONFLICT(suite_id) DO UPDATE SET reviewer_model=EXCLUDED.reviewer_model,
+        reviewer_rubric=EXCLUDED.reviewer_rubric,include_tool_results=EXCLUDED.include_tool_results`,
+    [
+      suiteId,
+      JSON.stringify(model),
+      reviewer.rubric?.trim() ? reviewer.rubric : "",
+      reviewer.includeToolResults ?? false,
+    ],
   );
 }
 
@@ -577,6 +606,7 @@ export class PgIndependentEvaluationSuites {
       await lockEvaluationSuite(client, suiteId, input.expectedContentVersion);
       await requireEvaluationRole(client, actor, true);
       const seen = new Set<string>();
+      const reviewerRubric = await readEvaluationReviewerRubric(client, suiteId);
       const changedCaseIds: string[] = [];
       let released = 0;
       for (const [index, op] of input.operations.entries()) {
@@ -585,6 +615,11 @@ export class PgIndependentEvaluationSuites {
           validateEvaluationAssertions(
             op.value.assertions,
             `/operations/${index}/value/assertions`,
+          );
+          validateEvaluationScoreRubrics(
+            op.value.assertions,
+            `/operations/${index}/value/assertions`,
+            reviewerRubric,
           );
           validateEvaluationToolResponses(
             op.value.toolResponses,
@@ -615,6 +650,11 @@ export class PgIndependentEvaluationSuites {
           if (assertions) {
             assertEvaluationArguments({ assertions });
             validateEvaluationAssertions(assertions, `/operations/${index}/changes/assertions`);
+            validateEvaluationScoreRubrics(
+              assertions,
+              `/operations/${index}/changes/assertions`,
+              reviewerRubric,
+            );
           }
           let normalized: EvaluationCase["attachments"] | undefined;
           if (attachments) {
@@ -706,7 +746,11 @@ export class PgIndependentEvaluationSuites {
       if (query.mode === "validate") {
         await lockEvaluationSuite(client, suiteId, undefined, false);
         await requireEvaluationRole(client, actor, true);
-        return { mode: "validate", report: parseEvaluationCaseFile(query.format, bytes).report };
+        const rubric = await readEvaluationReviewerRubric(client, suiteId);
+        return {
+          mode: "validate",
+          report: parseEvaluationCaseFile(query.format, bytes, rubric).report,
+        };
       }
       if (!key) throw new EvaluationRedesignError("INVALID_REQUEST");
       const digest = digestCanonical([
@@ -722,7 +766,8 @@ export class PgIndependentEvaluationSuites {
       return evaluationCommand(client, actor, "import_case_file", key, digest, async () => {
         await lockEvaluationSuite(client, suiteId, query.expectedContentVersion);
         await requireEvaluationRole(client, actor, true);
-        const parsed = parseEvaluationCaseFile(query.format, bytes);
+        const rubric = await readEvaluationReviewerRubric(client, suiteId);
+        const parsed = parseEvaluationCaseFile(query.format, bytes, rubric);
         if (!parsed.report.valid)
           throw new EvaluationRedesignError("INVALID_REQUEST", {
             kind: "invalid_case_file",

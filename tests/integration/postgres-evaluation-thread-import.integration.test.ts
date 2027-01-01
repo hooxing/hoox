@@ -220,7 +220,13 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
     for (const migration of (await loadMigrations()).filter(
       (entry) =>
         entry.version <= 78 ||
-        ["evaluation_tool_responses", "evaluation_turns"].includes(entry.name),
+        [
+          "evaluation_repeat_groups",
+          "evaluation_local_grader_evidence",
+          "evaluation_tool_responses",
+          "evaluation_turns",
+          "evaluation_framework",
+        ].includes(entry.name),
     )) {
       const prefix = String(migration.version).padStart(4, "0");
       for (const direction of ["up", "down"] as const) {
@@ -2872,7 +2878,7 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
             [id, cellPath.caseId],
           );
           expect(stored.rows[0]?.assertion_results).toMatchObject([
-            { reason: "评审模型未返回可验证的分数和理由" },
+            { reason: "评审模型未按格式返回结果和理由" },
           ]);
           expect(await repo.getMatrix(operatorUserId, suiteId, { batchIds: id })).toMatchObject({
             columns: [{ batchId: id, ...expectedBatch }],
@@ -4384,13 +4390,14 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
     await driver.process(lease);
     const path = { suiteId: target.suiteId, batchId: batch.batchId, caseId: lease.caseId };
     const detail = await f.evaluations.getBatchCase(admin1UserId, path);
-    expect(detail).toMatchObject({ content: { replyBasis: "unjudged" } });
+    expect(detail).toMatchObject({ outcome: "unknown", content: { replyBasis: "unjudged" } });
+    expect(detail).not.toHaveProperty("score");
     expect(detail).not.toHaveProperty("content.finalReply");
     const trajectory = await f.evaluations.getCaseTrajectory(admin1UserId, path, {});
     expect(trajectory).not.toHaveProperty("attemptId");
   });
 
-  it("用例保存定位无效正则，预览和发起均提示缺少评审配置", async () => {
+  it("用例保存定位无效正则和缺失评分标准，预览和发起提示缺少评审配置", async () => {
     const f = await evaluationFixture("assertion-validation");
     const target = await f.suite("评分检查", 0);
     const operations = [
@@ -4400,7 +4407,7 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
           name: "模型评分",
           inputText: "合成输入",
           attachments: [],
-          assertions: [{ kind: "model_score" as const, minimumScore: 0.8 }],
+          assertions: [{ kind: "model_score" as const, minimumScore: 0.8, rubric: "核对结论" }],
         },
       },
     ];
@@ -4422,6 +4429,23 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
       validationErrors: [
         { path: "/operations/0/value/assertions/0/pattern", code: "REGEX_INVALID" },
       ],
+    });
+    await expect(
+      f.evaluations.independent.updateCases(admin1UserId, target.suiteId, {
+        expectedContentVersion: target.contentVersion,
+        operations: [
+          {
+            op: "add",
+            value: {
+              ...operations[0]!.value,
+              assertions: [{ kind: "model_score", minimumScore: 0.8 }],
+            },
+          },
+        ],
+      }),
+    ).rejects.toMatchObject({
+      code: "INVALID_REQUEST",
+      validationErrors: [{ path: "/operations/0/value/assertions/0/rubric", code: "REQUIRED" }],
     });
     const edit = await f.evaluations.independent.updateCases(admin1UserId, target.suiteId, {
       expectedContentVersion: target.contentVersion,
@@ -4877,21 +4901,6 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
     const expiredEvents = await f.evaluations.getBatchCase(admin1UserId, path);
     expect(expiredEvents).toMatchObject({ contentAccess: true, evidenceStatus: "expired" });
     expect(expiredEvents).not.toHaveProperty("content.actualToolCalls");
-    const graderEvidence = required(
-      (await loadMigrations()).find((row) => row.name === "evaluation_local_grader_evidence"),
-      "缺少脚本评分材料迁移",
-    );
-    // 清理逻辑使用当前留存视图；历史回退测试仍使用本套件固定的迁移集。
-    await withTransaction(migrator, async (client) => {
-      await client.query(
-        "SELECT set_config('app.admin_control_role',$1,true),set_config('app.runtime_role',$2,true)",
-        [roles.adminControlRole, roles.runtimeRole],
-      );
-      await client.query(graderEvidence.upSql);
-    });
-    onTestFinished(async () => {
-      await migrator.query(graderEvidence.downSql);
-    });
     const retentionIssues: string[] = [];
     const broken = new PgEvaluationDriver(
       control,

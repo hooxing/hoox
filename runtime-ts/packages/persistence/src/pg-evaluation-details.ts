@@ -80,6 +80,9 @@ type Result = {
   assertion_results: {
     passed?: boolean;
     score?: number;
+    weight?: number;
+    required?: boolean;
+    reason?: string;
     outcome?: Assertion["outcome"];
     reasonCode?: Assertion["reasonCode"];
   }[];
@@ -336,7 +339,9 @@ async function attemptEvents(client: PoolClient, attempt: Attempt) {
 
 function missingReason(kind: string) {
   if (kind === "local_grader") return "local_grader_pending";
-  return kind === "model_score" ? "review_unavailable" : "evidence_unavailable";
+  return kind === "model_score" || kind === "model_check"
+    ? "review_unavailable"
+    : "evidence_unavailable";
 }
 
 /**
@@ -532,6 +537,13 @@ export class PgEvaluationDetails {
               [attempt.attempt_id],
             );
             explanations.push(...verdicts);
+          }
+          if (snapshot && result) {
+            const explained = new Set(explanations.map((item) => item.assertionIndex));
+            result.assertion_results.forEach((entry, assertionIndex) => {
+              if (entry.weight !== undefined && entry.reason && !explained.has(assertionIndex))
+                explanations.push({ assertionIndex, reason: entry.reason.slice(0, 2000) });
+            });
             explanations.sort((a, b) => a.assertionIndex - b.assertionIndex);
           }
           const records = snapshot && dialogue ? await dialogueTurns(client, cell, p) : [];
@@ -591,6 +603,7 @@ export class PgEvaluationDetails {
       const allowed = liveAccess && !!snapshot;
       const assertions = cell.assertion_kinds.map((kind, assertionIndex): Assertion => {
         const entry = result?.assertion_results[assertionIndex];
+        const definition = allowed ? snapshot?.assertions[assertionIndex] : undefined;
         const outcome =
           entry?.outcome ??
           (typeof entry?.passed === "boolean" &&
@@ -601,7 +614,7 @@ export class PgEvaluationDetails {
             : "unknown");
         const reasonCode =
           entry?.reasonCode ??
-          (outcome === "unknown"
+          (outcome === "unknown" && entry?.outcome !== "unknown"
             ? entry
               ? missingReason(kind)
               : unsettledReason(cell.status, kind)
@@ -610,6 +623,12 @@ export class PgEvaluationDetails {
           assertionIndex,
           outcome,
           ...(entry?.score === undefined ? {} : { score: entry.score }),
+          ...(entry?.weight !== undefined || definition
+            ? { weight: entry?.weight ?? definition?.weight ?? 1 }
+            : {}),
+          ...(entry?.required !== undefined || definition
+            ? { required: entry?.required ?? definition?.required ?? true }
+            : {}),
           ...(reasonCode ? { reasonCode } : {}),
         };
       });

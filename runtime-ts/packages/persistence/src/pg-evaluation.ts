@@ -7,6 +7,7 @@ import {
   evaluationFieldError,
   summarizeEvaluationAssertions,
   validateEvaluationAssertions,
+  validateEvaluationScoreRubrics,
 } from "@hoox/admin-control";
 import { digestCanonical } from "@hoox/domain";
 import type {
@@ -46,6 +47,7 @@ import { draftRunCases, importRunCases } from "./pg-evaluation-import-batch.js";
 import {
   readEvaluationMatrixComparisons,
   readEvaluationMatrixRows,
+  readEvaluationSampleGroups,
   readEvaluationSampleRates,
 } from "./pg-evaluation-matrix.js";
 import { approvedReviewerModel, reviewerConfiguration } from "./pg-evaluation-reviewer-config.js";
@@ -92,6 +94,8 @@ type BatchRow = {
   passed_cases: number;
   failed_cases: number;
   unknown_cases: number;
+  scored_cases: number;
+  average_score: number | null;
   cancelled_cases: number;
   created_at: Date;
   finished_at: Date | null;
@@ -116,16 +120,21 @@ type UsageRow = {
   latency: string | null;
   costs: EvaluationBatchSummary["metrics"]["runUsage"]["costs"];
 };
+const scoreColumns = `scores.scored_cases,scores.average_score`;
+const scoreJoin = `LEFT JOIN LATERAL (SELECT count(*) FILTER (WHERE outcome='scored')::int AS scored_cases,
+  avg(score)::float8 AS average_score FROM agent_evaluation_results r WHERE r.evaluation_run_id=b.id AND r.suite_id=b.suite_id) scores ON true`;
 const batchProjection = `SELECT b.id,b.definition_id,b.revision_id,b.suite_id,b.suite_version,${evaluationBatchStatusSql("b")} AS status,b.max_concurrency,
   b.total_cases,b.passed_cases,b.failed_cases,b.unknown_cases,b.cancel_requested_at,b.created_at,b.finished_at,
+  ${scoreColumns},
   to_jsonb(b)->>'sample_group_id' AS sample_group_id,
   CASE WHEN revoked.revision_id IS NOT NULL THEN 'revoked' ELSE r.status END AS revision_status,
   (SELECT count(*)::int FROM agent_evaluation_case_jobs j WHERE j.evaluation_run_id=b.id AND j.status='cancelled') AS cancelled_cases
   FROM agent_evaluation_runs b JOIN agent_revisions r ON r.id=b.revision_id AND r.definition_id=b.definition_id
-  LEFT JOIN agent_revision_revocations revoked ON revoked.revision_id=b.revision_id`;
+  LEFT JOIN agent_revision_revocations revoked ON revoked.revision_id=b.revision_id ${scoreJoin}`;
 const historyBatchColumns = `b.id,b.definition_id,b.revision_id,b.suite_id,b.suite_version,
   ${evaluationBatchStatusSql("b")} AS status,b.total_cases,b.passed_cases,b.failed_cases,b.unknown_cases,
   b.cancel_requested_at,b.created_at,b.finished_at,b.sample_group_id,
+  ${scoreColumns},
   CASE WHEN revoked.revision_id IS NOT NULL THEN 'revoked' ELSE r.status END AS revision_status,
   r.revision::text,suite.name AS suite_name,
   (SELECT jsonb_agg(jsonb_build_object('batchId',run.id,'passedCases',run.passed_cases,
@@ -139,7 +148,7 @@ const latestPerSuiteBatchColumns = `${historyBatchColumns},
   ) AS case_set_digest`;
 const historyBatchJoins = `JOIN agent_evaluation_suites suite ON suite.id=b.suite_id
   JOIN agent_revisions r ON r.id=b.revision_id AND r.definition_id=b.definition_id
-  LEFT JOIN agent_revision_revocations revoked ON revoked.revision_id=b.revision_id`;
+  LEFT JOIN agent_revision_revocations revoked ON revoked.revision_id=b.revision_id ${scoreJoin}`;
 
 function historyBatch(row: HistoryBatchRow): HistoryBatch {
   return {
@@ -158,6 +167,8 @@ function historyBatch(row: HistoryBatchRow): HistoryBatch {
     passedCases: row.passed_cases,
     failedCases: row.failed_cases,
     unknownCases: row.unknown_cases,
+    scoredCases: row.scored_cases,
+    averageScore: row.average_score,
     passRate: evaluationPassRate(row.passed_cases, row.failed_cases),
     canCancel:
       row.cancel_requested_at === null && (row.status === "queued" || row.status === "running"),
@@ -279,17 +290,20 @@ async function summarizeBatches(
     [ids, caseId ?? null],
   );
   const waits = await readUserRunLimitWaits(client, rows);
+  const sampleGroups = await readEvaluationSampleGroups(client, rows);
   const runById = new Map(run.rows.map((row) => [row.n, row]));
   const reviewById = new Map(review.rows.map((row) => [row.n, row]));
   return rows.map((row) => {
     const runUsage = runById.get(row.id);
     const population = Number(runUsage?.population ?? (caseId === undefined ? row.total_cases : 1));
     const reviewUsage = reviewById.get(row.id);
+    const sampleGroup = sampleGroups.get(row.id);
     return {
       batchId: row.id,
       suiteId: row.suite_id,
       suiteVersion: Number(row.suite_version),
       ...(row.sample_group_id ? { sampleGroupId: row.sample_group_id } : {}),
+      ...(sampleGroup ? { sampleGroup } : {}),
       target: {
         definitionId: row.definition_id,
         revisionId: row.revision_id,
@@ -301,6 +315,8 @@ async function summarizeBatches(
       passedCases: row.passed_cases,
       failedCases: row.failed_cases,
       unknownCases: row.unknown_cases,
+      scoredCases: row.scored_cases,
+      averageScore: row.average_score,
       cancelledCases: row.cancelled_cases,
       passRate: evaluationPassRate(row.passed_cases, row.failed_cases),
       createdAt: row.created_at.toISOString(),
@@ -487,7 +503,7 @@ export class PgEvaluationRepository {
            'id',suite.id,'definitionId',suite.definition_id,'name',suite.name,
            'description',suite.description,
            'reviewerModel',CASE WHEN content_access.allowed THEN config.reviewer_model END,
-           'reviewerRubric',CASE WHEN content_access.allowed THEN config.reviewer_rubric END,
+           'reviewerRubric',CASE WHEN content_access.allowed THEN NULLIF(config.reviewer_rubric,'') END,
            'cases',COALESCE((SELECT jsonb_agg(jsonb_strip_nulls(jsonb_build_object(
              'id',test_case.id,
              'name',CASE WHEN disclosure.audited OR NOT test_case.is_imported THEN test_case.name ELSE '[已脱敏导入用例]' END,
@@ -535,10 +551,15 @@ export class PgEvaluationRepository {
           .rowCount
       )
         throw new PersistenceError("CONSTRAINT_VIOLATION", "目标 Agent 不存在");
-      if ((suite.reviewerModel === undefined) !== (suite.reviewerRubric === undefined))
-        throw new PersistenceError("CONSTRAINT_VIOLATION", "评审模型与评分标准必须同时配置");
+      if (suite.reviewerModel === undefined && suite.reviewerRubric !== undefined)
+        throw new PersistenceError("CONSTRAINT_VIOLATION", "填写裁判说明时须配置裁判模型");
       for (const [index, testCase] of suite.cases.entries()) {
         validateEvaluationAssertions(testCase.assertions, `/cases/${index}/assertions`);
+        validateEvaluationScoreRubrics(
+          testCase.assertions,
+          `/cases/${index}/assertions`,
+          suite.reviewerRubric,
+        );
       }
       const reviewerModel =
         suite.reviewerModel === undefined
@@ -563,8 +584,13 @@ export class PgEvaluationRepository {
       if (reviewerModel) {
         await client.query(
           `INSERT INTO agent_evaluation_review_configs(suite_id,reviewer_model,reviewer_rubric)
-          VALUES($1,$2::jsonb,$3) ON CONFLICT(suite_id) DO UPDATE SET reviewer_model=EXCLUDED.reviewer_model,reviewer_rubric=EXCLUDED.reviewer_rubric`,
-          [suite.id, JSON.stringify(reviewerModel), suite.reviewerRubric],
+          VALUES($1,$2::jsonb,$3) ON CONFLICT(suite_id) DO UPDATE SET reviewer_model=EXCLUDED.reviewer_model,
+            reviewer_rubric=EXCLUDED.reviewer_rubric,include_tool_results=false`,
+          [
+            suite.id,
+            JSON.stringify(reviewerModel),
+            suite.reviewerRubric?.trim() ? suite.reviewerRubric : "",
+          ],
         );
       } else {
         await client.query("DELETE FROM agent_evaluation_review_configs WHERE suite_id=$1", [
@@ -830,8 +856,9 @@ export class PgEvaluationRepository {
     } = await client.query<{
       reviewer_model: EvaluationReviewerModel | null;
       reviewer_rubric: string | null;
+      include_tool_results: boolean | null;
     }>(
-      `SELECT config.reviewer_model,config.reviewer_rubric FROM admin_evaluation_review_executor executor
+      `SELECT config.reviewer_model,config.reviewer_rubric,config.include_tool_results FROM admin_evaluation_review_executor executor
           LEFT JOIN agent_evaluation_review_configs config ON config.suite_id=$2
          WHERE executor.user_id=$1`,
       [actorUserId, input.suiteId],
@@ -942,7 +969,7 @@ export class PgEvaluationRepository {
     if (!inserted.rowCount) throw new TypeError("评测运行未写入");
     const insertedJobs = await client.query(
       `INSERT INTO agent_evaluation_case_jobs(
-           evaluation_run_id,suite_id,case_id,status,tenant_id,case_snapshot,case_name,assertions_snapshot,is_imported,import_source,reviewer_model,reviewer_rubric
+           evaluation_run_id,suite_id,case_id,status,tenant_id,case_snapshot,case_name,assertions_snapshot,is_imported,import_source,reviewer_model,reviewer_rubric,reviewer_include_tool_results
          ) SELECT $1,$2,id,'queued',$3,
                   jsonb_build_object('id',id,'name',e.name,'inputText',e.input_text,'attachments',e.attachments,'assertions',e.assertions)
                     || CASE WHEN ${evaluationReplayColumn("e", "prior_turns")} IS NULL THEN '{}'::jsonb
@@ -950,7 +977,7 @@ export class PgEvaluationRepository {
                     || CASE WHEN dialogue.goal IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('goal',dialogue.goal,'maxTurns',dialogue.max_turns) END
                     || CASE WHEN responses.tool_responses IS NULL THEN '{}'::jsonb
                       ELSE jsonb_build_object('toolResponses',responses.tool_responses) END,
-                  e.name,e.assertions,is_imported,source,$4::jsonb,$5::text
+                  e.name,e.assertions,is_imported,source,$4::jsonb,$5::text,$7::boolean
              FROM admin_evaluation_execution_case e JOIN agent_evaluation_cases c USING(suite_id,id)
              LEFT JOIN admin_evaluation_case_dialogue dialogue USING(suite_id,id)
              LEFT JOIN admin_evaluation_case_tool_responses responses USING(suite_id,id)
@@ -962,6 +989,7 @@ export class PgEvaluationRepository {
         reviewerModel === null ? null : JSON.stringify(reviewerModel),
         config.reviewer_rubric,
         input.caseIds ?? null,
+        config.include_tool_results ?? false,
       ],
     );
     const active = await resolveActiveEvaluationContentAccess(client, actorUserId);
@@ -1084,6 +1112,7 @@ export class PgEvaluationRepository {
           for (const target of input.targets) {
             const repeats = input.repeats ?? 1;
             const sampleGroupId = repeats > 1 ? `eval_samples_${randomUUID()}` : undefined;
+            const batchIds: string[] = [];
             for (let sample = 0; sample < repeats; sample++) {
               const id = `eval_batch_${randomUUID()}`;
               const inputForSample = {
@@ -1096,6 +1125,9 @@ export class PgEvaluationRepository {
               };
               if (!(await this.startRunInTransaction(client, actor, inputForSample, true)))
                 throw new EvaluationRedesignError("NOT_FOUND");
+              batchIds.push(id);
+            }
+            for (const id of batchIds) {
               batches.push(await this.getBatchInTransaction(client, suiteId, id));
             }
           }
@@ -1234,7 +1266,8 @@ export class PgEvaluationRepository {
       SELECT (SELECT COALESCE(sum(octet_length(jsonb_build_object('id',id,'name',name,'inputText',input_text,'attachments',attachments,'assertions',assertions)::text)+octet_length(assertions::text)+octet_length(name)+COALESCE(octet_length(tool_responses::text),0)+COALESCE(octet_length(to_jsonb(goal)::text),0)+$4::int+1024),0) FROM allowed)::text AS bytes,
         (SELECT count(*) FROM allowed)::text AS readable,
         (SELECT COALESCE(sum(max_turns-1),0) FROM allowed WHERE goal IS NOT NULL) AS simulated,
-        EXISTS(SELECT 1 FROM allowed WHERE goal IS NOT NULL OR assertions @> '[{"kind":"model_score"}]'::jsonb) AS needs_reviewer,
+        EXISTS(SELECT 1 FROM allowed WHERE goal IS NOT NULL OR assertions @> '[{"kind":"model_score"}]'::jsonb
+          OR assertions @> '[{"kind":"model_check"}]'::jsonb) AS needs_reviewer,
         COALESCE((SELECT jsonb_agg(jsonb_build_object('toolName',t.name,'bytes',t.bytes) ORDER BY t.name) FROM (
           SELECT response->>'toolName' AS name,max(octet_length(response->>'body')) AS bytes
           FROM allowed CROSS JOIN LATERAL jsonb_array_elements(tool_responses) response
@@ -1562,15 +1595,15 @@ export class PgEvaluationRepository {
           const suiteVersionDiffers = batch.suiteVersion !== baseline.suiteVersion;
           const reviewerConfigDiffers = reviewerDiff.get(id) ?? false;
           const comparison = comparisons.get(id);
-          const comparedCases =
-            id === baselineBatchId || suiteVersionDiffers || reviewerConfigDiffers
-              ? null
-              : (comparison?.compared_cases ?? 0);
+          const comparable =
+            id !== baselineBatchId && !suiteVersionDiffers && !reviewerConfigDiffers;
+          const comparedCases = comparable ? (comparison?.compared_cases ?? 0) : null;
           return {
             ...batch,
             comparedCases,
             passRateDelta:
               comparison && comparedCases ? comparison.passed_difference / comparedCases : null,
+            averageScoreDelta: comparable ? (comparison?.average_score_delta ?? null) : null,
             passedToUnknownCases: comparison?.passed_to_unknown_cases ?? 0,
             suiteVersionDiffers,
             reviewerConfigDiffers,
@@ -1650,9 +1683,14 @@ export class PgEvaluationRepository {
       );
       // Worker 仅在成功 Run 取到绑定证据时写入非空 Attempt。
       const index = result?.assertion_index;
-      if (index == null || !result?.assertion_results[index])
-        throw new EvaluationRedesignError("CONFLICT");
-      result.assertion_results[index] = { ...verdict, reason: "脚本评分已记录" };
+      const previous = index == null ? undefined : result?.assertion_results[index];
+      if (index == null || !result || !previous) throw new EvaluationRedesignError("CONFLICT");
+      result.assertion_results[index] = {
+        ...verdict,
+        reason: "脚本评分已记录",
+        weight: previous.weight ?? 1,
+        required: previous.required ?? true,
+      };
       const { outcome, score, reason, assertionResults } = summarizeEvaluationAssertions(
         result.assertion_results,
       );
@@ -1665,7 +1703,7 @@ export class PgEvaluationRepository {
       const job = await client.query(
         `UPDATE agent_evaluation_case_jobs SET status=$3,updated_at=clock_timestamp()
          WHERE evaluation_run_id=$1 AND case_id=$2`,
-        [batchId, caseId, outcome === "passed" ? "completed" : outcome],
+        [batchId, caseId, outcome === "passed" || outcome === "scored" ? "completed" : outcome],
       );
       if (job.rowCount !== 1) throw new EvaluationRedesignError("CONFLICT");
       await client.query(
@@ -1786,10 +1824,11 @@ export async function refreshEvaluationBatch(client: PoolClient, runId: string):
        status=CASE WHEN s.active=0 THEN CASE WHEN b.cancel_requested_at IS NOT NULL THEN 'cancelled' ELSE 'completed' END ELSE b.status END,
        finished_at=CASE WHEN s.active=0 THEN COALESCE(b.finished_at,clock_timestamp()) ELSE b.finished_at END,
        cancelled_at=CASE WHEN s.active=0 AND b.cancel_requested_at IS NOT NULL THEN COALESCE(b.cancelled_at,clock_timestamp()) ELSE b.cancelled_at END
-       FROM (SELECT count(*) FILTER (WHERE status IN ('queued','starting','running')) AS active,
-       count(*) FILTER (WHERE status='completed') AS passed,count(*) FILTER (WHERE status='failed') AS failed,
-       count(*) FILTER (WHERE status='unknown') AS unknown
-       FROM agent_evaluation_case_jobs WHERE evaluation_run_id=$1) s WHERE b.id=$1`,
+       FROM (SELECT count(*) FILTER (WHERE j.status IN ('queued','starting','running')) AS active,
+       count(*) FILTER (WHERE j.status='completed' AND r.outcome IS DISTINCT FROM 'scored') AS passed,
+       count(*) FILTER (WHERE j.status='failed') AS failed,count(*) FILTER (WHERE j.status='unknown') AS unknown
+       FROM agent_evaluation_case_jobs j LEFT JOIN agent_evaluation_results r USING(evaluation_run_id,suite_id,case_id,tenant_id,run_id)
+       WHERE j.evaluation_run_id=$1) s WHERE b.id=$1`,
     [runId],
   );
 }

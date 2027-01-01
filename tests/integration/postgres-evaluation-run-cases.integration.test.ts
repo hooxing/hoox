@@ -24,7 +24,7 @@ import {
   userId,
   workspaceId,
 } from "@hoox/domain";
-import { httpToolModelSchema, type HttpToolSpec } from "@hoox/domain/http-tool-spec";
+import { type HttpToolSpec, httpToolModelSchema } from "@hoox/domain/http-tool-spec";
 import { appendAttachmentsToLatestUserPrompt } from "@hoox/resource";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createPgDurableObservationSession } from "../../runtime-ts/apps/agent-worker/src/pg-observation-assembly.js";
@@ -1013,7 +1013,7 @@ describe("批量把真实运行加入评测集", () => {
     expect(snapshots.map((row) => row.replayed).sort()).toEqual([false, true]);
 
     const command = new PgEvaluationCommand(runtime);
-    const reviews: { rubric: string; priorTurns?: readonly EvaluationPriorTurn[] }[] = [];
+    const reviews: { rubric?: string; priorTurns?: readonly EvaluationPriorTurn[] }[] = [];
     const driver = new PgEvaluationDriver(
       control,
       (request) => command.execute(request),
@@ -2076,6 +2076,7 @@ describe("批量把真实运行加入评测集", () => {
     });
     if (stop === "run_failed") {
       expect(reviews).toHaveLength(0);
+      expect(detail.score).toBe(0);
       return;
     }
     expect(reviews).toMatchObject([
@@ -2474,4 +2475,263 @@ describe("批量把真实运行加入评测集", () => {
       await Promise.all([runtimePool.end(), coordinator.end()]);
     }
   });
+
+  it.each(["weighted", "mixed"])("重复组的得分对比只统计新口径的共同题：%s", async (mode) => {
+    const suite = await repo.independent.createSuite(adminUser, {
+      name: "重复评分",
+      description: "",
+    });
+    const saved = await repo.independent.updateCases(adminUser, suite.suiteId, {
+      expectedContentVersion: suite.contentVersion,
+      operations: [
+        { name: "每次通过", assertions: [{ kind: "text_contains" as const, value: "完成" }] },
+        { name: "部分通过", assertions: [{ kind: "text_contains" as const, value: "完成" }] },
+        {
+          name: "只计分",
+          assertions: [{ kind: "text_contains" as const, value: "额外事实", required: false }],
+        },
+      ].map((value) => ({
+        op: "add" as const,
+        value: { ...value, inputText: "执行", attachments: [] },
+      })),
+    });
+    const batch = await repo.launchBatches(
+      adminUser,
+      suite.suiteId,
+      {
+        expectedContentVersion: saved.contentVersion,
+        maxConcurrency: 1,
+        repeats: 2,
+        targets: [{ definitionId, revisionId }],
+      },
+      `weighted-repeats-${mode}-${suffix}`,
+    );
+    const baseline = required(batch.batches[0], "缺少基线批次");
+    const candidate = required(batch.batches[1], "缺少待比较批次");
+    const command = new PgEvaluationCommand(runtime);
+    const explorer = new PgAdminRunExplorerRepository(control);
+    const driver = new PgEvaluationDriver(
+      control,
+      (request) => command.execute(request),
+      (...args) => explorer.evaluationEvidence(...args),
+      { globalLimit: 1, leaseMs: 30_000, pollMs: 1 },
+    );
+    for (let index = 0; index < 6; index++) {
+      const lease = required(await driver.claim(), "缺少重复评测租约");
+      expect(await command.execute(lease)).toBe("active");
+      if (lease.batchId === candidate.batchId && lease.caseId === saved.changedCaseIds[1]) {
+        await query("UPDATE runs SET status='failed' WHERE id=$1", [lease.plannedRunId]);
+      } else {
+        await finishTurn(lease.plannedRunId, "已完成");
+      }
+      await driver.process(lease);
+    }
+    if (mode === "mixed")
+      await query(
+        `UPDATE agent_evaluation_results SET assertion_results=jsonb_build_array((assertion_results->0)-'weight')
+         WHERE evaluation_run_id=$1 AND case_id=$2`,
+        [baseline.batchId, saved.changedCaseIds[1]],
+      );
+    const selection = {
+      batchIds: [baseline.batchId, candidate.batchId].join(","),
+      baselineBatchId: baseline.batchId,
+    };
+    const matrix = await repo.getMatrix(adminUser, suite.suiteId, selection);
+    expect(matrix.columns).toMatchObject([
+      { passedCases: 2, scoredCases: 1, passRate: 1, averageScore: 2 / 3, averageScoreDelta: null },
+      {
+        passedCases: 1,
+        failedCases: 1,
+        scoredCases: 1,
+        passRate: 0.5,
+        averageScore: 1 / 3,
+        passRateDelta: -0.5,
+        averageScoreDelta: mode === "weighted" ? -1 / 3 : 0,
+        sampleGroup: {
+          repeatCount: 2,
+          requiredCases: 2,
+          passedAtLeastOnceCases: 2,
+          passedEveryTimeCases: 1,
+        },
+      },
+    ]);
+    expect(
+      matrix.rows.find((row) => row.caseId === saved.changedCaseIds[1])?.cells[1],
+    ).toMatchObject({ outcome: "failed", score: 0 });
+    expect(matrix.rows.find((row) => row.caseId === saved.changedCaseIds[2])?.cells).toMatchObject([
+      { outcome: "scored", score: 0 },
+      { outcome: "scored", score: 0 },
+    ]);
+    if (mode === "mixed") {
+      await query(
+        `UPDATE agent_evaluation_results SET assertion_results=jsonb_build_array((assertion_results->0)-'weight')
+         WHERE evaluation_run_id=$1 AND jsonb_array_length(assertion_results)>0`,
+        [candidate.batchId],
+      );
+      expect((await repo.getMatrix(adminUser, suite.suiteId, selection)).columns[1]).toMatchObject({
+        comparedCases: 2,
+        passRateDelta: -0.5,
+        averageScoreDelta: null,
+      });
+    }
+  });
+
+  it("启动回执中的每个批次都返回完整的重复组次数", async () => {
+    const suite = await repo.independent.createSuite(adminUser, {
+      name: "重复跑回执",
+      description: "",
+    });
+    const saved = await repo.independent.updateCases(adminUser, suite.suiteId, {
+      expectedContentVersion: suite.contentVersion,
+      operations: [
+        {
+          op: "add",
+          value: {
+            name: "题目",
+            inputText: "执行",
+            attachments: [],
+            assertions: [{ kind: "text_contains", value: "完成" }],
+          },
+        },
+      ],
+    });
+    const { batches } = await repo.launchBatches(
+      adminUser,
+      suite.suiteId,
+      {
+        expectedContentVersion: saved.contentVersion,
+        maxConcurrency: 1,
+        repeats: 3,
+        targets: [{ definitionId, revisionId }],
+      },
+      `launch-repeats-${suffix}`,
+    );
+    try {
+      expect(batches.map((batch) => batch.sampleGroup?.repeatCount)).toEqual([3, 3, 3]);
+    } finally {
+      for (const batch of batches)
+        await repo.cancelIndependentBatch(adminUser, suite.suiteId, batch.batchId);
+    }
+  });
+
+  it.each(["off", "on", "missing", "not_dispatched"] as const)(
+    "裁判工具材料开关 %s 只影响本题已审计的指定返回",
+    async (mode) => {
+      const { configuredRevision, configured } = await toolFixture();
+      const suiteId = await createSuite(`裁判取证 ${mode}`);
+      await configureReviewer(suiteId);
+      const original = await repo.independent.getSuite(adminUser, suiteId);
+      assert.ok(original.contentAccess && original.reviewer);
+      const suite = await repo.independent.updateSuite(adminUser, suiteId, {
+        expectedContentVersion: original.contentVersion,
+        changes: {
+          reviewer: { model: original.reviewer.model, includeToolResults: mode !== "off" },
+        },
+      });
+      const saved = await repo.independent.updateCases(adminUser, suiteId, {
+        expectedContentVersion: suite.contentVersion,
+        operations: [
+          {
+            op: "add",
+            value: {
+              name: "裁判核对",
+              inputText: "查订单",
+              attachments: [],
+              assertions: [{ kind: "model_check", statement: "说明订单结果", weight: 3 }],
+              toolResponses: [configured],
+            },
+          },
+        ],
+      });
+      const batch = await repo.launchBatches(
+        adminUser,
+        suiteId,
+        {
+          expectedContentVersion: saved.contentVersion,
+          maxConcurrency: 1,
+          targets: [{ definitionId, revisionId: configuredRevision }],
+        },
+        `judge-material-${mode}-${suffix}`,
+      );
+      const command = new PgEvaluationCommand(runtime);
+      const explorer = new PgAdminRunExplorerRepository(control);
+      const reviews: unknown[] = [];
+      const driver = new PgEvaluationDriver(
+        control,
+        (request) => command.execute(request),
+        (...args) => explorer.evaluationEvidence(...args),
+        { globalLimit: 1, leaseMs: 30_000, pollMs: 1 },
+        async (request) => {
+          reviews.push(request);
+          return async () => ({ verdict: "unknown", reason: "缺少判断依据" });
+        },
+      );
+      const lease = required(await driver.claim(), "缺少裁判取证租约");
+      expect(await command.execute(lease)).toBe("active");
+      await finishTurn(
+        lease.plannedRunId,
+        "工具返回错误",
+        mode === "missing" ? undefined : configured.toolName,
+      );
+      if (mode === "not_dispatched")
+        await query(
+          `WITH fence AS (
+            INSERT INTO execution_workspace_fences(tenant_id,attempt_id,run_id,thread_id,workspace_id,root_run_id,
+              lease_epoch,initial_expires_at)
+            SELECT tenant_id,attempt_id,run_id,thread_id,workspace_id,root_run_id,1,now()+interval '1 minute'
+            FROM execution_attempts WHERE attempt_id=$1 AND tenant_id=$2 RETURNING *
+          ), claim AS (
+            INSERT INTO run_claims(tenant_id,attempt_id,run_id,thread_id,workspace_id,root_run_id,
+              worker_id,claim_token,claim_epoch,workspace_lease_epoch,expires_at,released_at)
+            SELECT tenant_id,attempt_id,run_id,thread_id,workspace_id,root_run_id,
+              'test-worker',attempt_id,1,lease_epoch,initial_expires_at,now() FROM fence RETURNING *
+          ), permit AS (
+            INSERT INTO external_effect_permits(tenant_id,attempt_id,permit_id,effect,call_id,tool_name,
+              args_digest,attempt_version,run_claim_token,run_claim_epoch,workspace_root_run_id,workspace_lease_epoch,
+              tool_version_id,issued_at,expires_at,consumed_at)
+            SELECT tenant_id,attempt_id,'permit-not-dispatched','tool_execution','not-dispatched',$3,
+              repeat('a',64),0,claim_token,claim_epoch,root_run_id,workspace_lease_epoch,$4,now(),expires_at,now()
+            FROM claim RETURNING tenant_id,attempt_id,call_id
+          )
+          INSERT INTO evaluation_local_grader_evidence(tenant_id,attempt_id,call_id,evidence_json,expires_at)
+          SELECT tenant_id,attempt_id,call_id,'null',now()+interval '1 day' FROM permit`,
+          [`attempt_${lease.plannedRunId}`, adminTenant, configured.toolName, toolVersion],
+        );
+      await driver.process(lease);
+      expect(reviews).toHaveLength(1);
+      if (mode === "off") expect(reviews[0]).not.toHaveProperty("toolResults");
+      else
+        expect(reviews[0]).toMatchObject({
+          toolResults:
+            mode === "missing"
+              ? "未提供"
+              : [
+                  {
+                    tool: configured.toolName,
+                    request: { arguments: { order: 42 } },
+                    response: { status: configured.status, body: configured.body },
+                  },
+                ],
+        });
+      const detail = await repo.getBatchCase(adminUser, {
+        suiteId,
+        batchId: required(batch.batches[0], "缺少批次").batchId,
+        caseId: lease.caseId,
+      });
+      expect(detail).toMatchObject({
+        outcome: "unknown",
+        assertions: [{ outcome: "unknown", weight: 3, required: true }],
+        content: { explanations: [{ assertionIndex: 0, reason: "缺少判断依据" }] },
+      });
+      expect(detail).not.toHaveProperty("score");
+      const audit = await query(
+        `SELECT attempt_id FROM admin_run_content_access_audits WHERE run_id=$1
+      AND query_summary->>'evidenceCategory'='reviewer_tools'`,
+        [lease.plannedRunId],
+      );
+      expect(audit).toEqual(
+        mode === "off" ? [] : [{ attempt_id: `attempt_${lease.plannedRunId}` }],
+      );
+    },
+  );
 });

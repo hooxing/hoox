@@ -2,8 +2,10 @@ import { randomUUID } from "node:crypto";
 import {
   type EvaluationArgumentEvidence,
   type EvaluationAssertionResult,
+  type EvaluationCheckVerdict,
   type EvaluationEvidence,
   type EvaluationReviewerPort,
+  type EvaluationReviewRequest,
   evaluateCase,
 } from "@hoox/admin-control";
 import type {
@@ -44,7 +46,9 @@ type ReviewSnapshot = {
   revision_content: AgentRevisionContentDto;
   reviewer_model: EvaluationReviewerModel | null;
   reviewer_rubric: string | null;
+  include_tool_results: boolean;
 };
+type ToolResults = readonly unknown[] | "未提供";
 type ReviewUsage = {
   readonly inputTokens: number;
   readonly outputTokens: number;
@@ -79,7 +83,9 @@ export class EvaluationUsageAppendError extends Error {
   }
 }
 
-type Settlement = Pick<EvaluationCaseResult, "outcome" | "reason" | "score"> & {
+type Settlement = Pick<EvaluationCaseResult, "score"> & {
+  outcome: EvaluationCaseResult["outcome"] | "cancelled";
+  reason?: string;
   assertionResults: readonly EvaluationAssertionResult[];
 };
 const simulationFailures = {
@@ -140,7 +146,10 @@ export class PgEvaluationDriver {
     private readonly prepareReview?: (input: {
       readonly userId: string;
       readonly model: EvaluationReviewerModel;
-      readonly rubric: string;
+      readonly rubric?: string;
+      readonly statement?: string;
+      readonly instructions?: string;
+      readonly toolResults?: ToolResults;
       readonly simulation?: Simulation;
       readonly caseInput: string;
       readonly priorTurns?: readonly EvaluationPriorTurn[];
@@ -155,6 +164,7 @@ export class PgEvaluationDriver {
         readonly pricing?: ReviewUsage["pricing"];
         readonly action?: "reply" | "completed" | "blocked";
         readonly score?: number;
+        readonly verdict?: EvaluationCheckVerdict;
         readonly reason?: string;
         readonly reasonCode?: string;
       }>
@@ -238,7 +248,9 @@ export class PgEvaluationDriver {
       await bind(client, lease.batchId, lease.userId, lease.tenantId);
       await client.query("SELECT set_config('app.evaluation_token',$1,true)", [lease.token]);
       const result = await client.query<ReviewSnapshot>(
-        `SELECT projection.assertions,projection.input_text,${evaluationReplayColumn("projection", "prior_turns")} AS prior_turns,projection.reviewer_model,projection.reviewer_rubric,r.content AS revision_content
+        `SELECT projection.assertions,projection.input_text,${evaluationReplayColumn("projection", "prior_turns")} AS prior_turns,projection.reviewer_model,NULLIF(projection.reviewer_rubric,'') AS reviewer_rubric,r.content AS revision_content,
+             EXISTS (SELECT 1 FROM admin_evaluation_reviewer_tool_opt_in opt_in
+               WHERE (opt_in.evaluation_run_id,opt_in.case_id)=(projection.evaluation_run_id,projection.case_id)) AS include_tool_results
            FROM admin_evaluation_review_job projection
            JOIN agent_evaluation_case_jobs job USING(evaluation_run_id,case_id)
            JOIN agent_evaluation_runs b ON b.id=job.evaluation_run_id
@@ -254,6 +266,49 @@ export class PgEvaluationDriver {
         [lease.batchId, lease.caseId],
       );
       return { ...result.rows[0], turns: turns.rows };
+    });
+  }
+  private async readReviewerToolResults(
+    lease: Lease,
+    runs: readonly { runId: string; attemptId: string | undefined }[],
+    deadline: number,
+  ): Promise<ToolResults> {
+    return withEvaluationDeadline(this.pool, deadline, async (client) => {
+      await bind(client, lease.batchId, lease.userId, lease.tenantId);
+      await client.query("SELECT set_config('app.evaluation_token',$1,true)", [lease.token]);
+      const calls = [];
+      let bytes = 0;
+      for (const { runId, attemptId } of runs) {
+        if (!attemptId) return "未提供";
+        const auditId = randomUUID();
+        await client.query(
+          `INSERT INTO admin_run_content_access_audits(audit_id,actor_user_id,tenant_id,run_id,attempt_id,query_summary)
+           VALUES($1,$2,$3,$4,$5,jsonb_build_object('reason','评测结算','evidenceCategory','reviewer_tools',
+             'evaluationRunId',$6::text,'caseId',$7::text))`,
+          [auditId, lease.userId, lease.tenantId, runId, attemptId, lease.batchId, lease.caseId],
+        );
+        await client.query("SELECT set_config('app.run_content_audit_id',$1,true)", [auditId]);
+        const { rows } = await client.query<{ evidence_json: string | null }>(
+          `SELECT CASE WHEN sum(octet_length(evidence_json)) OVER (ORDER BY occurred_at,call_id)<=$2
+              THEN evidence_json END AS evidence_json
+           FROM (SELECT * FROM admin_evaluation_reviewer_tool_results WHERE evidence_json IS DISTINCT FROM 'null'
+             ORDER BY occurred_at,call_id LIMIT $1) bounded
+           ORDER BY occurred_at,call_id`,
+          [129 - calls.length, 128 * 1024 - bytes],
+        );
+        if (rows.length + calls.length > 128) return "未提供";
+        for (const { evidence_json: json } of rows) {
+          if (json === null) return "未提供";
+          bytes += Buffer.byteLength(json);
+          const { tool, request, response } = JSON.parse(json) as {
+            tool: string;
+            request: unknown;
+            response: unknown;
+          };
+          calls.push({ tool, request: request ?? "未提供", response: response ?? "未提供" });
+        }
+      }
+      return calls.length ? calls : "未提供";
     });
   }
   private async readArguments(lease: Lease, attemptId: string | undefined, expires: number) {
@@ -357,10 +412,12 @@ export class PgEvaluationDriver {
         };
         const prepare = this.prepareReview;
         let reviewWindow: { expires: number; signal: AbortSignal } | undefined;
+        let toolResults: Promise<ToolResults> | undefined;
         const invoke = async (
-          { rubric, model, assertionIndex }: Parameters<EvaluationReviewerPort["score"]>[0],
+          request: EvaluationReviewRequest & ({ rubric: string } | { statement: string }),
           simulation?: Simulation,
         ) => {
+          const { model, assertionIndex } = request;
           if (!prepare) throw new Error("review_unavailable");
           if (!reviewWindow) {
             const expires = performance.now() + REVIEW_TIMEOUT_MS;
@@ -372,12 +429,23 @@ export class PgEvaluationDriver {
             };
           }
           const { expires, signal } = reviewWindow;
+          const deadline = Math.min(expires, performance.now() + EVIDENCE_TIMEOUT_MS);
+          if (snapshot.include_tool_results && !simulation && toolResults === undefined) {
+            toolResults = this.readReviewerToolResults(
+              lease,
+              samples.map((sample, index) => ({
+                runId: turns[index]?.run_id ?? runId,
+                attemptId: sample.attemptId,
+              })),
+              deadline,
+            ).catch(() => "未提供");
+          }
+          const captured = simulation ? undefined : await toolResults;
           // 只把原因码交给评估引擎；底层错误文本可能含 URL、凭据或正文，不能外泄。
           const send = await abortable(
             prepare({
+              ...request,
               userId: lease.userId,
-              model,
-              rubric,
               caseInput,
               ...(simulation ? { simulation } : history.length ? { priorTurns: history } : {}),
               evidence: simulation
@@ -385,7 +453,7 @@ export class PgEvaluationDriver {
                 : evidence,
               signal,
               deadline: Math.min(expires, performance.now() + EVIDENCE_TIMEOUT_MS),
-              assertionIndex,
+              ...(captured === undefined ? {} : { toolResults: captured }),
             }),
             signal,
           ).catch((error: unknown) => {
@@ -453,6 +521,12 @@ export class PgEvaluationDriver {
         };
         const reviewer: EvaluationReviewerPort | undefined = prepare
           ? {
+              check: async (request) => {
+                const reviewed = await invoke(request);
+                if (reviewed.verdict === undefined || !reviewed.reason)
+                  throw new Error(reviewed.reasonCode ?? "review_format_invalid");
+                return { verdict: reviewed.verdict, reason: reviewed.reason };
+              },
               score: async (request) => {
                 const reviewed = await invoke(request);
                 if (reviewed.score === undefined || !reviewed.reason)
@@ -524,6 +598,7 @@ export class PgEvaluationDriver {
         outcome:
           status === "failed" ? "failed" : status === "unavailable" ? "unknown" : "cancelled",
         assertionResults: [],
+        ...(status === "failed" ? { score: 0 } : {}),
       };
     }
     let settlementFailure: WriteFailure | undefined;
@@ -535,7 +610,8 @@ export class PgEvaluationDriver {
           for (const index of reserved) {
             const assertion = assertions[index],
               score = result.assertionResults[index];
-            if (assertion?.kind !== "model_score" || !score) continue;
+            if ((assertion?.kind !== "model_score" && assertion?.kind !== "model_check") || !score)
+              continue;
             await appendReviewFact(
               client,
               lease,
@@ -543,7 +619,12 @@ export class PgEvaluationDriver {
               `INSERT INTO agent_evaluation_model_review_results
           (evaluation_run_id,suite_id,case_id,assertion_index,generation,tenant_id,run_id,minimum_score,score,passed,reason)
           SELECT evaluation_run_id,suite_id,case_id,assertion_index,generation,tenant_id,run_id,$5,$6,$7,$8 FROM attempt`,
-              [assertion.minimumScore, score.score ?? null, score.passed, score.reason],
+              [
+                assertion.kind === "model_score" ? assertion.minimumScore : null,
+                score.score ?? null,
+                score.passed,
+                score.reason,
+              ],
             );
           }
         }
@@ -588,7 +669,9 @@ export class PgEvaluationDriver {
             lease.caseId,
             token,
             generation,
-            result?.outcome === "passed" ? "completed" : (result?.outcome ?? "running"),
+            result?.outcome === "passed" || result?.outcome === "scored"
+              ? "completed"
+              : (result?.outcome ?? "running"),
             hasRun ? runId : null,
             this.options.pollMs,
           ],
@@ -599,12 +682,15 @@ export class PgEvaluationDriver {
         }
         if (result && updated.rows[0]?.run_id) {
           // 旧镜像直接返回这两列；这里只写非正文摘要，真实理由由同代的受限事实补全。
-          // 未得分的评审条目 reason 只是固定的原因标签，可以保留；已得分条目不写评审理由正文。
-          const legacy = result.assertionResults.map((entry, index) =>
-            assertions[index]?.kind === "model_score"
-              ? { ...entry, reason: entry.score === undefined ? entry.reason : "模型评分已记录" }
-              : entry,
-          );
+          const legacy = result.assertionResults.map((entry, index) => {
+            const kind = assertions[index]?.kind;
+            if (entry.reasonCode || (kind !== "model_score" && kind !== "model_check"))
+              return entry;
+            return {
+              ...entry,
+              reason: kind === "model_score" ? "模型评分已记录" : "裁判判断已记录",
+            };
+          });
           await client.query(
             `INSERT INTO agent_evaluation_results(evaluation_run_id,suite_id,case_id,tenant_id,run_id,outcome,assertion_results,score,reason,evidence_attempt_id) SELECT evaluation_run_id,suite_id,case_id,tenant_id,run_id,$3,$4::jsonb,$5,$6,$7 FROM agent_evaluation_case_jobs WHERE evaluation_run_id=$1 AND case_id=$2`,
             [

@@ -1,7 +1,7 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
 import type { EvaluationEvidence, ModelProviderConfiguration } from "@hoox/admin-control";
 import { PgAdminRunExplorerRepository } from "@hoox/persistence/admin";
 import type { Pool } from "@hoox/persistence/postgres";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { prepareEvaluationReviewer } from "./evaluation-reviewer.js";
 
 async function callEvaluationReviewer(input: Parameters<typeof prepareEvaluationReviewer>[0]) {
@@ -103,6 +103,64 @@ function readEvidence(events: readonly Record<string, unknown>[]) {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("Admin Control 模型评审调用", () => {
+  it("工具正文仅在明确提供时进入用户消息，超限标为未提供且系统提示不变", async () => {
+    const fetch = vi.fn(async (_url: Parameters<typeof globalThis.fetch>[0], _init?: RequestInit) =>
+      response({ content: '{"verdict":"unknown","reason":"信息不足"}' }),
+    );
+    vi.stubGlobal("fetch", fetch);
+    const tool = {
+      toolName: "lookup",
+      status: "succeeded" as const,
+      arguments: { order: 1 },
+      response: "仅本题材料",
+    };
+    const evidence = { ...input.evidence, toolCalls: [tool] };
+    const material = {
+      tool: "lookup",
+      request: { arguments: { order: 1 } },
+      response: { body: "仅本题材料" },
+    };
+    for (const toolResults of [
+      undefined,
+      [material],
+      [{ ...material, response: "x".repeat(2 * 1024 * 1024) }],
+    ]) {
+      await expect(
+        callEvaluationReviewer({
+          ...input,
+          statement: "订单状态准确",
+          instructions: "核对订单",
+          evidence,
+          ...(toolResults === undefined ? {} : { toolResults }),
+        }),
+      ).resolves.toMatchObject({ verdict: "unknown", reason: "信息不足" });
+    }
+    const [off, enabled, tooLarge] = fetch.mock.calls.map((call) =>
+      JSON.parse(String(call[1]?.body)),
+    );
+    expect(off.messages[0]).toEqual(enabled.messages[0]);
+    expect(enabled.messages[0]).toEqual(tooLarge.messages[0]);
+    expect(off.response_format).toEqual(enabled.response_format);
+    expect(off.messages[1].content).not.toContain("仅本题材料");
+    expect(JSON.parse(off.messages[1].content)).not.toHaveProperty("toolResults");
+    expect(JSON.parse(enabled.messages[1].content)).toMatchObject({
+      toolResults: [material],
+      statement: "订单状态准确",
+    });
+    expect(JSON.parse(tooLarge.messages[1].content)).toMatchObject({ toolResults: "未提供" });
+  });
+
+  it("拒绝未知裁判判定和夹带分数的判定", async () => {
+    for (const content of [
+      '{"verdict":"yes","reason":"满足"}',
+      '{"verdict":"passed","reason":"满足","score":1}',
+    ]) {
+      vi.stubGlobal("fetch", async () => response({ content }));
+      await expect(
+        callEvaluationReviewer({ ...input, statement: "核对订单" }),
+      ).resolves.toMatchObject({ reasonCode: "review_format_invalid" });
+    }
+  });
   it("扮演请求只含目标和对话，变化的目标与轮次不影响系统提示和输出格式", async () => {
     const fetch = vi.fn(
       async (_input: Parameters<typeof globalThis.fetch>[0], _init?: RequestInit) =>

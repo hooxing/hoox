@@ -15,17 +15,17 @@ const launchFields =
 const userAppStatusGrant =
   "Viewing the binding also needs user-app:write, because the status and generation are used to request a switch.";
 const reviewerConfig =
-  "Put the grading rubric for model scoring in reviewer.rubric, and copy the full model reference from hoox eval reviewer-models into reviewer.model.";
+  "Copy the full reference from hoox eval reviewer-models into reviewer.model. reviewer.rubric is optional guidance. reviewer.includeToolResults is off by default; turning it on sends this case's HTTP/MCP and fixed-response tool arguments and results to the grading model provider.";
 const assertionFields = [
-  "Each assertion takes fields according to its kind:",
+  "Each assertion accepts weight (0–100, defaults to 1; 0 excludes it from scoring) and required (defaults to true; only required checks determine pass/fail). Other fields depend on kind:",
   "  text_contains: value; optional negate",
   "  text_regex: pattern (RE2); optional negate",
   "  tool_called: toolName; optional negate and requireSuccess (default false; when requiring success, unknown if no call succeeded and a call has no known result)",
   "  tool_called_args: toolName, expectedArgs (object)",
   "  artifact_exists: optional name, type",
-  "  model_score: minimumScore (0–1); optional rubric, a grading rubric for this assertion only. Without it, the suite's reviewer.rubric is used",
-  "    For tool calls, the grading model sees only names and outcomes. With a fixed return, put the fact in rubric. For example, the loan is pending approval. Give 1 if the reply says it's still under review and 0 otherwise. Use local_grader for returns that can change.",
-  "  local_grader: no additional fields, at most one per case; run the script with hoox eval run",
+  "  model_check: statement (one sentence); the grader reports met, not met, or insufficient information",
+  "  model_score: minimumScore (0–1) and rubric (this check's scoring criteria; if omitted, reviewer.rubric is required)",
+  "  local_grader: at most one per case; run the script with hoox eval run",
   `negate: true inverts the result. ${reviewerConfig}`,
 ].join("\n");
 
@@ -77,6 +77,11 @@ const evaluationCase: (typeof zhDocs)["evaluationCase"] = {
   assertions: [
     { kind: "text_contains", value: examples.evaluationCase.contains },
     { kind: "text_regex", pattern: examples.evaluationCase.forbidden, negate: true },
+    {
+      kind: "model_check",
+      statement: "Explains that the start and end times need checking.",
+      required: false,
+    },
     { kind: "model_score", minimumScore: 0.8 },
   ],
 };
@@ -460,6 +465,7 @@ ${assertionFields}
 3. hoox eval preview <suiteId> --input launch.json → hoox eval start <suiteId> --input launch.json
    preview gives an estimate only when there's a complete earlier batch on the same suite version; it's null on the first run.
 4. For each batchId in the receipt, run hoox eval status <suiteId> <batchId> --wait; completed can include settled unknown results.
+   passRate and averageScore are separate; cases without required checks are scored only. For repeat runs, sampleGroup counts cases that pass at least once and cases that pass every time.
    Compare the same set of batches with hoox eval results <suiteId> --query batchIds=<comma-separated batch IDs>.
 5. For failed cases: hoox eval trace <suiteId> <batchId> <caseId> -o case.json
    To debug a local grader, see hoox eval run --help for how to replay a sample.

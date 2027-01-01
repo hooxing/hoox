@@ -11,7 +11,7 @@ const screeningScope =
   "tenantId (from hoox catalog workspaces), createdFrom and createdTo are required. Only finished real conversations (normal, api) in that workspace count; playground and evaluation runs don't. A personal workspace credential must give a limit of at most 50 or runIds, and selection can't be all.";
 const screeningFields = `${screeningScope} ${byRunIds}`;
 const launchFields =
-  "Required: expectedContentVersion (contentVersion from eval suites), targets (1–6 items, each with a definitionId and revisionId from agent list and agent revisions) and maxConcurrency (1–32). Optional: repeats (runs per case, 1–5) and caseIds (from eval cases, to run only some cases).";
+  "Required: expectedContentVersion (contentVersion from eval suites), targets (1–6 items, each with a definitionId and revisionId from agent list and agent revisions) and maxConcurrency (1–32). Optional: repeats (runs per case, 1–5) and caseIds (from eval cases, to run only some cases). The credential needs read access to the source runs of the selected cases.";
 const userAppStatusGrant =
   "Viewing the binding also needs user-app:write, because the status and generation are used to request a switch.";
 const reviewerConfig =
@@ -215,7 +215,11 @@ const commandDocs: (typeof zhDocs)["commandDocs"] = {
       "data.finalReply is the completed reply text, or null if there is no final reply or content access is restricted.",
     next: "hoox runs trace <tenantId> <runId> -o trace.json",
   },
-  "eval suites": { summary: "List evaluation suites", next: "hoox eval cases <suiteId>" },
+  "eval suites": {
+    summary: "List evaluation suites",
+    fields: "Includes suites you can view in the console and CLI suites created in this workspace.",
+    next: "hoox eval cases <suiteId>",
+  },
   "eval suite": {
     summary: "Read an evaluation suite, including its reviewer settings",
     fields:

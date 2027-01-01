@@ -147,6 +147,8 @@ hoox user-screening results <tenantId> <batchId> --json
 
 命令因本次登录少勾授权项返回 `403` 时，错误信息给出授权页上的选项名称并提示重新 `hoox login`。判定只依据凭据自身的授权和操作所需权限；无法确定时沿用通用的权限提示。
 
+`hoox eval suites` 列出当前后台权限可见的后台评测集和凭据所属工作区的 CLI 评测集。后台创建的评测集沿用账号当前的读写权限，缺少操作权限时返回 `FORBIDDEN`。CLI 创建的评测集按工作区隔离，其他工作区的凭据按 ID 访问时返回 `NOT_FOUND`。
+
 `eval save-cases` 的 `operations` 按 `op` 区分：`add` 传 `value`，`update` 传 `caseId` 和 `changes`（只写要改的字段），`retire` 传 `caseId`。
 
 `eval update` 只改评测集的名称、说明和评审设置；改用例用 `eval save-cases`。
@@ -159,7 +161,7 @@ hoox user-screening results <tenantId> <batchId> --json
 
 题目的指定返回和断言中的 HTTP、MCP 工具都用 `hoox catalog tools --json` 返回的 `data.batches[].tools[].modelToolName`。每题可指定多个工具，每个工具只写一条；每次调用都返回相同状态码和正文，不实际发送请求。HTTP 正文是合法 JSON 就按 JSON 处理，否则按文字处理。MCP 的正文直接写文本，2xx 表示成功。未指定的工具照常调用；更新时省略该字段会保留设置，传 `[]` 清空。照常用 `eval start` 发起；所有目标版本都必须启用这些工具。脚本评分材料用 `configured: true` 标记这类调用。
 
-`eval preview` 和 `eval start` 的输入必填 `expectedContentVersion`、`targets`（每项含 `definitionId`、`revisionId`）和 `maxConcurrency`，可选 `repeats`、`caseIds`。缺少必填字段时 CLI 不发请求，一次列出全部缺项。
+`eval preview` 和 `eval start` 的输入必填 `expectedContentVersion`、`targets`（每项含 `definitionId`、`revisionId`）和 `maxConcurrency`，可选 `repeats`、`caseIds`。缺少必填字段时 CLI 不发请求，一次列出全部缺项。所选用例含凭据无权读取的来源运行时返回 `FORBIDDEN`，可用 `caseIds` 选择有权运行的用例。
 
 `eval preview` 的 `estimate` 按历史批次推算：每个目标版本都要在当前用例集版本上有一次跑完全部用例的批次，且 `repeats` 为 1、不带 `caseIds`，否则为 `null`。
 

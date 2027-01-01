@@ -967,7 +967,11 @@ describe("批量把真实运行加入评测集", () => {
   }
 
   it("重放时前文写成对话历史，只评最后一轮；评测角色不能写其他对话，命令行凭据不能绕过来源", async () => {
-    const suiteId = await createSuite("带前文重放");
+    const { suiteId } = await repo.independent.createSuite(
+      adminUser,
+      { name: "带前文重放", description: "" },
+      adminTenant,
+    );
     await configureReviewer(suiteId);
     const imported = await repo.importRunCases(adminUser, suiteId, {
       items: [
@@ -978,15 +982,24 @@ describe("批量把真实运行加入评测集", () => {
     expect(imported).toMatchObject({
       items: [{ status: "added" }, { status: "added" }],
     });
+    const token = await createToken(["user-app-runs:read"]);
+    const withoutGrant = await createToken([]);
+    const cli = (tokenId: string) => ({ workspaceId: adminTenant, tokenId });
+    const launch = {
+      expectedContentVersion: imported.contentVersion,
+      maxConcurrency: 2,
+      targets: [{ definitionId, revisionId }],
+    };
+    await expect(
+      repo.launchBatches(adminUser, suiteId, launch, `denied-replay-${suffix}`, cli(withoutGrant)),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(await audits("评测重放", suiteId)).toEqual([]);
     const launched = await repo.launchBatches(
       adminUser,
       suiteId,
-      {
-        expectedContentVersion: imported.contentVersion,
-        maxConcurrency: 2,
-        targets: [{ definitionId, revisionId }],
-      },
+      launch,
       `launch-replay-${suffix}`,
+      cli(token),
     );
     const batchId = required(launched.batches[0], "缺少批次").batchId;
     expect(await audits("评测重放", suiteId)).toEqual([
@@ -1114,9 +1127,6 @@ describe("批量把真实运行加入评测集", () => {
       "run_turn_3",
     ]);
 
-    const token = await createToken(["user-app-runs:read"]);
-    const withoutGrant = await createToken([]);
-    const cli = (tokenId: string) => ({ workspaceId: adminTenant, tokenId });
     expect(await repo.getBatchCase(adminUser, params, cli(token))).toHaveProperty(
       "content.priorTurns",
     );

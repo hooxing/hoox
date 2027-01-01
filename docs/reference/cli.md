@@ -149,7 +149,7 @@ hoox user-screening results <tenantId> <batchId> --json
 
 `hoox eval suites` 列出当前后台权限可见的后台评测集和凭据所属工作区的 CLI 评测集。后台创建的评测集沿用账号当前的读写权限，缺少操作权限时返回 `FORBIDDEN`。CLI 创建的评测集按工作区隔离，其他工作区的凭据按 ID 访问时返回 `NOT_FOUND`。
 
-`eval save-cases` 的 `operations` 按 `op` 区分：`add` 传 `value`，`update` 传 `caseId` 和 `changes`（只写要改的字段），`retire` 传 `caseId`。
+`eval save-cases` 的 `operations` 按 `op` 区分。`add` 传 `value`，`update` 传 `caseId` 和 `changes`，`retire` 传 `caseId`。读取后回写时，在 `changes` 里只填实际要改的字段，省略的字段保留原值。
 
 `eval update` 只改评测集的名称、说明和评审设置；改用例用 `eval save-cases`。
 
@@ -225,7 +225,7 @@ hoox user-screening results <tenantId> <batchId> --json
 
 `priorTurnCount` 最多为 10。运行评测时，前文按当时的原文写成对话历史，只运行并评价最后一轮。草稿的 `reference.limitations` 列出无法重现的条件，例如前文里的工具调用、当时的工作区文件和外部数据。如果这段对话是从别处转入或分出的，之前的几轮不在这里，带不进来。前文已带到对话在本空间里最早的一轮时，`limitations` 含 `prior_turns_may_be_elsewhere`。
 
-筛查判断有问题的运行不能用原回复作为通过标准。用例页含当前凭据无权读取的来源时，`eval cases` 整页不返回正文，并在 `hint` 说明。后台的 CSV 和 JSONL 导出不含前文与筛查判断。
+筛查判断有问题的运行不能用原回复作为通过标准。`eval cases` 按题返回正文。合成用例和来源可读的导入用例带 `content`。来源不可读的导入用例保留 `caseId`，名称显示为 `[已脱敏导入用例]`，并省略 `content`。读题权限以每项是否带 `content` 为准，页级 `contentAccess` 表示后台正文角色权限。回执的 `hint` 提示如何获取真实用户对话的读取授权。后台的 CSV 和 JSONL 导出不含前文与筛查判断。
 
 ### 评测证据与评审
 

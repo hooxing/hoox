@@ -367,10 +367,10 @@ type Schema_1894d5e52b9fa27f = {
     includeToolResults?: boolean;
   } | null;
 };
-type Schema_5c3b0c3a2a4299b0 = {
+type Schema_c8365fed433cce4d = {
   version: "v1";
   requestId: string;
-  data: Schema_9c58d26d9f9dfe89 | Schema_4979512856b2e14f;
+  data: Schema_115445af01a62673 | Schema_4979512856b2e14f;
 };
 type Schema_8d5334e077a8c76b = {
   suiteId: string;
@@ -861,10 +861,12 @@ type Schema_12adb3e6eeeca451 = {
   providerDigest?: string;
   modelId: string;
 };
-type Schema_9c58d26d9f9dfe89 = {
+type Schema_115445af01a62673 = {
   contentAccess: true;
   contentVersion: number;
-  items: Array<Schema_af3358323a66e64c>;
+  items: Array<
+    Schema_af3358323a66e64c | { caseId: string; imported: true; name: "[已脱敏导入用例]" }
+  >;
   nextCursor?: string;
 };
 type Schema_4979512856b2e14f = {
@@ -2260,7 +2262,7 @@ export interface Operations {
     headers: Record<string, never>;
     body: never;
     query: { cursor?: string; limit?: number; contentVersion?: number };
-    response: Schema_5c3b0c3a2a4299b0;
+    response: Schema_c8365fed433cce4d;
   };
   updateEvaluationCases: {
     path: { suiteId: string };

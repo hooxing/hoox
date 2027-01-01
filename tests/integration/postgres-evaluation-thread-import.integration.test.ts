@@ -3263,7 +3263,7 @@ describe("PostgreSQL D5 真实对话导入与受保护附件副本集成测试",
       }),
     ).rejects.toMatchObject({ code: "FORBIDDEN" });
     const visible = await repo.independent.listCases(admin1UserId, historySuite, { limit: 1 });
-    expect(visible.contentAccess && visible.items[0]?.content.source?.runId).toBe(normalRunId);
+    expect(visible.items[0]).toHaveProperty("content.source.runId", normalRunId);
     expect(visible.nextCursor).toBeDefined();
     expect(
       (

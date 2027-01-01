@@ -240,7 +240,12 @@ const commandDocs: (typeof zhDocs)["commandDocs"] = {
     fields: `This command doesn't touch cases; add, edit or retire them with hoox eval save-cases. expectedContentVersion comes from eval suites. Pass only the fields to change in changes; set reviewer to null to clear it. ${reviewerConfig} Changes apply only to batches started afterwards.`,
     next: "hoox eval preview <suiteId>",
   },
-  "eval cases": { summary: "List evaluation cases", next: "hoox eval preview <suiteId>" },
+  "eval cases": {
+    summary: "List evaluation cases",
+    fields:
+      "Synthetic cases and imported cases with readable sources include content. Imported cases with unreadable sources retain caseId, have a redacted name and omit content.",
+    next: "hoox eval preview <suiteId>",
+  },
   "eval add-cases": {
     summary: "Add cases in bulk from a file",
     fields: `--input takes a JSON array (.json) or JSONL (.jsonl). Each case has name, inputText, assertions and optionally attachments. Path /0 is the first item of an array; /lines/1 is the first line of a JSONL file. Large files are split into batches automatically, and batches already submitted aren't rolled back.\nA multi-turn case requires a reviewer model on the suite. goal tells the model what to do while playing the user. maxTurns limits the total number of turns (1–20, defaults to 10). Each toolResponses entry has toolName, status (an integer from 100 to 599), and body (a string, including when the body is JSON). For HTTP and MCP, use data.batches[].tools[].modelToolName from hoox catalog tools --json in both toolResponses and tool checks. Replace http__tickets with the name of a tool enabled on the target revision.\n${assertionFields}`,

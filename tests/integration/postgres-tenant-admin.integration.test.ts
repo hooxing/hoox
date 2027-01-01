@@ -1044,19 +1044,42 @@ it("后台评测集的真实用例仅向获准凭据开放正文和重放", asyn
     contentVersion: number;
     changedCaseIds: string[];
   }>(edited);
-  const redacted = await request(b, "GET", `${path}/cases`);
-  expect(data(redacted)).toMatchObject({
-    contentAccess: false,
-    items: [{ imported: true }, { imported: false }],
-  });
-  expect(redacted.body.includes(sourceText)).toBe(false);
-  expect(data(await request(granted, "GET", `${path}/cases`))).toMatchObject({
+  const mixed = await request(b, "GET", `${path}/cases`);
+  expect(data(mixed)).toMatchObject({
     contentAccess: true,
-    items: [{ content: { inputText: sourceText } }, { imported: false }],
+    items: [
+      { caseId: importedCaseId, imported: true, name: "[已脱敏导入用例]" },
+      { imported: false, content: { inputText: "合成输入" } },
+    ],
+  });
+  expect(data(mixed)).not.toHaveProperty(["items", "0", "content"]);
+  expect(mixed.body).not.toContain(sourceText);
+  const readable = data(await request(granted, "GET", `${path}/cases`));
+  expect(readable).toMatchObject({
+    contentAccess: true,
+    items: [
+      { content: { inputText: sourceText } },
+      { imported: false, content: { inputText: "合成输入" } },
+    ],
+  });
+  const renamed = data<{ contentVersion: number }>(
+    await request(b, "PATCH", `${path}/cases`, {
+      expectedContentVersion: contentVersion,
+      operations: [{ op: "update", caseId: importedCaseId, changes: { name: "新题名" } }],
+    }),
+  );
+  expect(data(await request(granted, "GET", `${path}/cases`))).toMatchObject({
+    items: [
+      {
+        name: "新题名",
+        content: { inputText: sourceText, assertions: [{ kind: "local_grader" }] },
+      },
+      { imported: false, content: { inputText: "合成输入" } },
+    ],
   });
 
   const launch = {
-    expectedContentVersion: contentVersion,
+    expectedContentVersion: renamed.contentVersion,
     targets: [granted.target],
     maxConcurrency: 1,
   };

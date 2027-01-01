@@ -227,13 +227,21 @@ describe("从真实运行生成评测用例", () => {
     });
   });
 
-  it("用例页因来源无权而隐藏正文时，指出需要的授权", async () => {
-    const { result } = await run(
-      ["eval", "cases", "suite_1"],
-      vi.fn<typeof fetch>(async () =>
-        envelope({ contentVersion: 1, contentAccess: false, items: [] }),
-      ),
+  it("同一页返回合成题正文和脱敏的导入题，并提示授权", async () => {
+    const items = [
+      {
+        caseId: "case_synthetic",
+        name: "合成题",
+        imported: false,
+        content: { inputText: "合成输入", assertions: [], attachments: [] },
+      },
+      { caseId: "case_imported", name: "[已脱敏导入用例]", imported: true },
+    ];
+    const { code, result } = await run(["eval", "cases", "suite_1"], async () =>
+      envelope({ contentVersion: 1, contentAccess: true, items }),
     );
+    expect(code).toBe(0);
+    expect(result.data.items).toEqual(items);
     expect(result.hint).toContain(messages().grants.delegated["user-app-runs:read"]);
   });
 });

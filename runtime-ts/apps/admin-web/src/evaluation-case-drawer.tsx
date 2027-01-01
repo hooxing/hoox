@@ -18,9 +18,9 @@ import {
 import { useAdminCopy } from "./i18n/copy.js";
 
 export type VisibleCaseItem = Extract<
-  EvaluationRedesignResponse<"listCases">["data"],
-  { readonly contentAccess: true }
->["items"][number];
+  EvaluationRedesignResponse<"listCases">["data"]["items"][number],
+  { readonly content: unknown }
+>;
 type CaseAttachment = VisibleCaseItem["content"]["attachments"][number];
 
 interface ToolResponseRow {

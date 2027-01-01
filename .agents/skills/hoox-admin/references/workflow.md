@@ -30,7 +30,7 @@ Agent 上线后可继续追加草稿、试跑和评测。发布或回滚返回 `
 
 使用模型评分前，运行 `hoox eval reviewer-models --json`，把选中的完整引用复制到套件的 `reviewer.model`，再填写 `reviewer.rubric`。已有套件用 `eval update` 修改 `changes.reviewer`。`completed` 表示评审与判定已结算，可能含 `unknown`。启动前用 `hoox eval preview` 核对评审配置。`--wait` 返回退出码 `6` 和 `waitTimedOut: true` 时，用原 ID 继续查询。
 
-断言字段和完整示例见 `hoox guide eval` 与 `eval add-cases --help`。`hoox eval save-cases` 的操作是 `add`（`value`）、`update`（`caseId`、`changes`）和 `retire`（`caseId`）。
+断言字段和完整示例见 `hoox guide eval` 与 `eval add-cases --help`。`hoox eval save-cases` 的操作是 `add`（`value`）、`update`（`caseId`、`changes`）和 `retire`（`caseId`）。`eval cases` 按题返回正文，缺少 `content` 的导入用例已脱敏。回写时在 `changes` 里只填实际要改的字段。
 
 按运行 ID 筛查时给 `runIds`，时间范围仍必填且要覆盖它们，去掉 `selection` 和 `limit`。结果回执的 `hint` 列出复用了此前判定的运行。命令因缺少授权被拒时按错误里的选项名称请开发者重新 `hoox login` 勾选。
 

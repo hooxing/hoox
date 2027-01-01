@@ -183,7 +183,7 @@ export function EvaluationCasesPanel({
     const found = casesData.items.find((item) => item.caseId === wanted);
     if (found) {
       requestedCase.current = undefined;
-      setEditing({ item: found });
+      if ("content" in found) setEditing({ item: found });
     } else if (casesData.nextCursor) {
       setPinnedVersion(casesData.contentVersion);
       setCursorHistory((history) => [...history, casesData.nextCursor]);

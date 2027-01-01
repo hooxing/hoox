@@ -236,7 +236,12 @@ const commandDocs: Record<CommandName, CommandDoc> = {
     fields: `本命令不改用例；增、改、停用用例用 hoox eval save-cases。expectedContentVersion 取自 eval suites。changes 只传要修改的字段，reviewer 设为 null 可清除评审设置。${reviewerConfig}修改仅用于随后发起的批次。`,
     next: "hoox eval preview <suiteId>",
   },
-  "eval cases": { summary: "列出评测用例", next: "hoox eval preview <suiteId>" },
+  "eval cases": {
+    summary: "列出评测用例",
+    fields:
+      "合成用例和来源可读的导入用例带 content。来源不可读的导入用例保留 caseId，名称脱敏并省略 content。",
+    next: "hoox eval preview <suiteId>",
+  },
   "eval add-cases": {
     summary: "从一个文件批量添加用例",
     fields: `--input 接受 JSON 数组（.json）或 JSONL（.jsonl），每条含 name、inputText、assertions，可选 attachments。路径 /0 表示数组第一条，/lines/1 表示 JSONL 第一行。超过单次上限时自动分批，已提交的批次不回滚。\n多轮题需要给评测集配置评审模型。goal 告诉扮演用户的模型要做什么，maxTurns 限制总轮数（默认 10，可填 1–20）。指定工具返回时，toolResponses 每项含 toolName、status（100–599 的整数）和 body（字符串，JSON 正文也写成字符串）。HTTP 和 MCP 在 toolResponses 和工具检查项中都使用 hoox catalog tools --json 返回的 data.batches[].tools[].modelToolName。示例中的 http__tickets 换成目标版本已启用的工具名。\n${assertionFields}`,

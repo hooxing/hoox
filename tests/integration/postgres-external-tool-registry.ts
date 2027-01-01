@@ -178,7 +178,7 @@ export function externalToolRegistryTests(
       };
       await expect(http.trial({ ...command, arguments: { id: ".." } })).rejects.toMatchObject({
         code: "INVALID",
-        argumentFailure: "EXTERNAL_TOOL_INVALID_ARGUMENTS",
+        field: { path: "arguments", code: "EXTERNAL_TOOL_INVALID_ARGUMENTS" },
       });
       expect(check).not.toHaveBeenCalled();
       expect(await http.trial(command)).toMatchObject({

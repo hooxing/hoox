@@ -27,7 +27,11 @@ import type {
   EvaluationSuite,
 } from "@hoox/protocol";
 import { evaluationMaxRepeats } from "@hoox/protocol";
-import type { CliCaseAccess } from "./cli-user-app-run-scope.js";
+import {
+  type CliCaseAccess,
+  cliCaseSourcePredicate,
+  setCliRunAccess,
+} from "./cli-user-app-run-scope.js";
 import { PersistenceError } from "./errors.js";
 import type { EvaluationAttachmentProxyPort } from "./pg-evaluation-attachment-proxy.js";
 import { PgEvaluationDetails } from "./pg-evaluation-details.js";
@@ -1037,10 +1041,11 @@ export class PgEvaluationRepository {
     actor: string,
     suiteId: string,
     input: LaunchInput,
+    cli?: CliCaseAccess,
   ): Promise<EvaluationData<"previewBatch">> {
     return withTransaction(this.pool, async (client) => {
       const { suiteVersion, totalCases, totalRuns, maxSimulatedReplies, missingTools } =
-        await this.inspectLaunch(client, actor, suiteId, input);
+        await this.inspectLaunch(client, actor, suiteId, input, cli);
       return {
         suiteId,
         suiteVersion,
@@ -1098,6 +1103,7 @@ export class PgEvaluationRepository {
     suiteId: string,
     input: LaunchInput,
     key: string,
+    cli?: CliCaseAccess,
   ): Promise<Pick<EvaluationData<"launchBatches">, "batches" | "missingTools">> {
     return withTransaction(this.pool, async (client) =>
       evaluationCommand(
@@ -1107,7 +1113,7 @@ export class PgEvaluationRepository {
         key,
         digestCanonical([suiteId, input]),
         async () => {
-          const { missingTools } = await this.inspectLaunch(client, actor, suiteId, input);
+          const { missingTools } = await this.inspectLaunch(client, actor, suiteId, input, cli);
           const batches: EvaluationBatchSummary[] = [];
           for (const target of input.targets) {
             const repeats = input.repeats ?? 1;
@@ -1143,6 +1149,20 @@ export class PgEvaluationRepository {
             throw new EvaluationRedesignError("FORBIDDEN");
           return { batches, missingTools };
         },
+        cli
+          ? async ({ batches }) => {
+              // 重试使用已有批次的冻结来源，当前用例可能已经修改。
+              await setCliRunAccess(client, { kind: "user-app", tokenId: cli.tokenId });
+              const denied = await client.query(
+                `SELECT 1 FROM admin_evaluation_job_projection j
+                 WHERE j.suite_id=$1 AND j.evaluation_run_id=ANY($2::text[]) AND j.is_imported
+                   AND ${cliCaseSourcePredicate("$3", "j.source->>'tenantId'", "j.source->>'runId'")} IS NOT TRUE
+                 LIMIT 1`,
+                [suiteId, batches.map(({ batchId }) => batchId), cli.workspaceId],
+              );
+              if (denied.rowCount) throw new EvaluationRedesignError("FORBIDDEN");
+            }
+          : undefined,
       ),
     );
   }
@@ -1152,6 +1172,7 @@ export class PgEvaluationRepository {
     actor: string,
     suiteId: string,
     input: LaunchInput,
+    cli: CliCaseAccess | undefined,
   ) {
     await requireEvaluationRole(client, actor, true);
     const {
@@ -1239,7 +1260,8 @@ export class PgEvaluationRepository {
     if (input.caseIds && (input.caseIds.length === 0 || input.caseIds.length !== totalCases))
       throw evaluationFieldError("/caseIds", "INVALID_VALUE", "请指定该套件内仍有效且不重复的用例");
 
-    // 同语句给精确来源记审计，只返回大小和可用于缺工具提示的断言类型/工具名。
+    if (cli) await setCliRunAccess(client, { kind: "user-app", tokenId: cli.tokenId });
+    // 仅校验所选用例的来源；在读取或审计前排除无权重放的正文。
     const facts = await client.query<{
       bytes: string;
       readable: string;
@@ -1254,7 +1276,8 @@ export class PgEvaluationRepository {
         LEFT JOIN admin_evaluation_case_dialogue dialogue USING(suite_id,id)
              LEFT JOIN admin_evaluation_case_tool_responses responses USING(suite_id,id)
         WHERE suite_id=$1 AND c.removed_at IS NULL
-          AND ($5::text[] IS NULL OR c.id=ANY($5))),
+          AND ($5::text[] IS NULL OR c.id=ANY($5))
+          ${cli ? `AND (NOT p.is_imported OR ${cliCaseSourcePredicate("$6", "p.source_tenant_id", "p.source_run_id")})` : ""}),
       audited AS (INSERT INTO admin_run_content_access_audits(audit_id,actor_user_id,tenant_id,run_id,query_summary,returned_run_count)
         SELECT 'eval_audit_' || gen_random_uuid()::text,$2,source_tenant_id,source_run_id,
           jsonb_build_object('reason','评测发起预检','suiteId',suite_id,'caseId',id,'threadId',source_thread_id,'importAuditId',import_audit_id),1
@@ -1277,7 +1300,14 @@ export class PgEvaluationRepository {
           WHERE $3::boolean AND a->>'kind' IN ('tool_called','tool_called_args') AND COALESCE(a->>'negate','false')='false'
             AND char_length(a->>'toolName') BETWEEN 1 AND 128 GROUP BY a->>'toolName') t),'[]'::jsonb) AS names
     `,
-      [suiteId, actor, configured.length > 0, config?.bytes ?? 0, input.caseIds ?? null],
+      [
+        suiteId,
+        actor,
+        configured.length > 0,
+        config?.bytes ?? 0,
+        input.caseIds ?? null,
+        ...(cli ? [cli.workspaceId] : []),
+      ],
     );
     const row = facts.rows[0];
     await requireEvaluationRole(client, actor, true);

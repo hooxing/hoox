@@ -487,7 +487,7 @@ it("单独授权后允许发布 Skill，每次请求复核角色并记录令牌�
   }
 });
 
-it("评测设置更新只委托给管理员本人空间内的套件", async () => {
+it("评测设置更新检查写入凭据、管理员角色和套件工作区", async () => {
   const h = createIsolationHarness();
   const payload = { expectedContentVersion: 2, changes: { reviewer: null } };
   const change = (token: string, suiteId: string, method: "PATCH" | "DELETE" = "PATCH") =>
@@ -547,7 +547,7 @@ it("真实用户端 Run 需要单独勾选，原 Run 入口仍限制个人空间
   }
 });
 
-it("把真实运行加入评测集需要用户端对话授权，且评测集须属于本空间", async () => {
+it("把真实运行加入评测集需要用户端对话授权，并检查套件工作区", async () => {
   const h = createIsolationHarness();
   const run = { tenantId: "tenant_real_user", runId: "run_1" };
   const draft = (token: string, options?: { suiteId?: string; omitPlaceholders?: boolean }) =>

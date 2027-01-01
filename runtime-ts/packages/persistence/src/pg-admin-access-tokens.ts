@@ -315,7 +315,7 @@ export class PgAdminAccessTokenRepository {
       }
       if (suiteId === undefined) return true;
       const suite = await client.query(
-        "SELECT id FROM agent_evaluation_suites WHERE id=$1 AND cli_workspace_id=$2",
+        "SELECT id FROM agent_evaluation_suites WHERE id=$1 AND (cli_workspace_id IS NULL OR cli_workspace_id=$2)",
         [suiteId, workspaceId],
       );
       return suite.rowCount === 1;

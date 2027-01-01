@@ -96,6 +96,7 @@ export async function evaluationCommand<T>(
   key: string,
   digest: string,
   work: () => Promise<T>,
+  checkReplay?: (response: T) => Promise<void>,
 ): Promise<T> {
   await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [
     JSON.stringify([actor, operation, key]),
@@ -109,6 +110,7 @@ export async function evaluationCommand<T>(
   ).rows[0];
   if (prior) {
     if (prior.request_digest !== digest) throw new EvaluationRedesignError("CONFLICT");
+    await checkReplay?.(prior.response);
     return prior.response;
   }
   const response = await work();
@@ -341,7 +343,7 @@ async function selectCases(
        SELECT scope.allowed${
          cli
            ? ` AND NOT EXISTS (SELECT 1 FROM selected p WHERE p.is_imported
-             AND NOT ${cliCaseSourcePredicate("$9", "p.source_tenant_id", "p.source_run_id")})`
+             AND ${cliCaseSourcePredicate("$9", "p.source_tenant_id", "p.source_run_id")} IS NOT TRUE)`
            : ""
 } AS allowed FROM scope
      ), audited AS (
@@ -463,7 +465,7 @@ export class PgIndependentEvaluationSuites {
           AND ($2 OR suite.archived_at IS NULL)
           AND ($3::text IS NULL OR strpos(lower(suite.name),lower($3))>0 OR strpos(lower(suite.description),lower($3))>0)
           AND ($4::text IS NULL OR EXISTS(SELECT 1 FROM agent_evaluation_runs b WHERE b.suite_id=suite.id AND b.definition_id=$4))
-          ${cliWorkspaceId === undefined ? "" : "AND suite.cli_workspace_id=$6"}
+          ${cliWorkspaceId === undefined ? "" : "AND (suite.cli_workspace_id IS NULL OR suite.cli_workspace_id=$6)"}
         ORDER BY suite.created_at DESC,suite.id DESC LIMIT $5`,
           [
             page.after,

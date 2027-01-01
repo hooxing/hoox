@@ -283,11 +283,12 @@ async function createAgent(workspace: Workspace, tag: string) {
   return { definitionId, revisionId };
 }
 
-async function createUserAppRun(workspaceAccess: Workspace) {
+async function createUserAppRun(workspaceAccess: Workspace, tag = "user_app") {
   const { side } = workspaceAccess;
   const { owner } = side;
   const { tenantId, userId } = owner.scope;
-  const { definitionId } = await createAgent(workspaceAccess, "user_app");
+  const target = await createAgent(workspaceAccess, tag);
+  const { definitionId } = target;
   const userApp = new PgUserAppRepository(database.control);
   const settings = await userApp.read(userId);
   await userApp.save(userId, {
@@ -300,7 +301,7 @@ async function createUserAppRun(workspaceAccess: Workspace) {
   const thread = rehydrateThread(
     {
       ...createThread({
-        id: threadId(`thread_user_app_${tenantId}`),
+        id: threadId(`thread_${tag}_${tenantId}`),
         tenant: owner.personal.tenant,
         membership: owner.personal.ownerMembership,
         user: owner.user,
@@ -313,9 +314,9 @@ async function createUserAppRun(workspaceAccess: Workspace) {
     owner.user,
     owner.personal.ownerMembership,
   );
-  const run = createRun({ id: runId(`run_user_app_${tenantId}`), thread, now });
+  const run = createRun({ id: runId(`run_${tag}_${tenantId}`), thread, now });
   const workspace = createWorkspace({
-    id: workspaceId(`workspace_user_app_${tenantId}`),
+    id: workspaceId(`workspace_${tag}_${tenantId}`),
     thread,
     now,
   });
@@ -337,7 +338,7 @@ async function createUserAppRun(workspaceAccess: Workspace) {
   expect(snapshot.rows).toEqual([{ definition_id: definitionId }]);
 
   const cli = await addDelegation(workspaceAccess, "user-app-runs:read");
-  return { side: { ...side, thread, run, workspace }, attemptId, ...cli };
+  return { side: { ...side, thread, run, workspace }, attemptId, target, ...cli };
 }
 
 async function addDelegation(
@@ -783,7 +784,7 @@ it("用户端运行和筛查授权仅覆盖本工作区拥有的 Agent", async (
   }
 });
 
-it("评测集、用例和批次仅对所属工作流凭据可见", async () => {
+it("CLI 创建的评测集、用例和批次按凭据工作区隔离", async () => {
   const { a, b } = workspaces;
   const suites = "/v1/admin/control/evaluation-suites";
   const agentA = await createAgent(a, "evaluation");
@@ -833,6 +834,9 @@ it("评测集、用例和批次仅对所属工作流凭据可见", async () => {
     const list = data<{ items: { suiteId: string }[] }>(await request(workspace, "GET", suites));
     expect(list.items.map(({ suiteId }) => suiteId)).toEqual([suite.suiteId]);
     expect(data(await request(workspace, "GET", suite.path))).toMatchObject({
+      suiteId: suite.suiteId,
+    });
+    expect(data(await request(tenants.platformAdmin, "GET", suite.path))).toMatchObject({
       suiteId: suite.suiteId,
     });
     expect(data(await request(workspace, "GET", `${suite.path}/batches`))).toMatchObject({
@@ -905,6 +909,197 @@ it("评测集、用例和批次仅对所属工作流凭据可见", async () => {
     404,
   );
   expect(await evaluationRows()).toEqual(before);
+});
+
+it("另一个管理员可用 CLI 列出、读写并运行后台评测集，以及读取和比较批次", async () => {
+  const { a, b } = workspaces;
+  const suites = "/v1/admin/control/evaluation-suites";
+  const { suiteId, contentVersion } = data<{ suiteId: string; contentVersion: number }>(
+    await request(a.side.owner, "POST", suites, { name: "后台共用评测集", description: "" }),
+    201,
+  );
+  const path = `${suites}/${suiteId}`;
+  const listed = data<{ items: { suiteId: string }[] }>(await request(b, "GET", suites));
+  expect(listed.items).toEqual(expect.arrayContaining([expect.objectContaining({ suiteId })]));
+  expect(data(await request(b, "GET", path))).toEqual(
+    data(await request(b.side.owner, "GET", path)),
+  );
+
+  const change = { expectedContentVersion: contentVersion, changes: { description: "更新说明" } };
+  const readOnly = await accessTokens.create(b.side.owner.user.id, {
+    name: "只读评测测试",
+    scopes: ["agent-config:read"],
+  });
+  denied(await request({ authorization: `Bearer ${readOnly.token}` }, "PATCH", path, change), 403);
+  const { contentVersion: updated } = data<{ contentVersion: number }>(
+    await request(b, "PATCH", path, change),
+  );
+  expect(data(await request(a.side.owner, "GET", path))).toMatchObject(change.changes);
+
+  await database.admin.query(
+    "UPDATE platform_control_operators SET role='viewer' WHERE user_id=$1",
+    [b.side.owner.user.id],
+  );
+  try {
+    denied(await request(b.side.owner, "GET", path), 403);
+    denied(await request(b, "GET", path), 404);
+    denied(await request(b, "PATCH", path, change), 404);
+  } finally {
+    await database.admin.query(
+      "UPDATE platform_control_operators SET role='admin' WHERE user_id=$1",
+      [b.side.owner.user.id],
+    );
+  }
+
+  const cases = data<{ contentVersion: number; changedCaseIds: string[] }>(
+    await request(b, "PATCH", `${path}/cases`, {
+      expectedContentVersion: updated,
+      operations: [
+        {
+          op: "add",
+          value: { name: "合成题", inputText: "合成输入", assertions: [], attachments: [] },
+        },
+      ],
+    }),
+  );
+  expect(data(await request(b, "GET", `${path}/cases`))).toMatchObject({
+    items: [{ caseId: cases.changedCaseIds[0], content: { inputText: "合成输入" } }],
+  });
+  const launch = {
+    expectedContentVersion: cases.contentVersion,
+    targets: [await createAgent(b, "shared_suite")],
+    maxConcurrency: 1,
+    repeats: 2,
+  };
+  expect(data(await request(b, "POST", `${path}/batch-preview`, launch))).toMatchObject({
+    totalRuns: 2,
+  });
+  const { batches } = data<{ batches: { batchId: string }[] }>(
+    await request(b, "POST", `${path}/batches`, launch),
+    201,
+  );
+  expect(batches).toHaveLength(2);
+  expect(data(await request(b, "GET", `${path}/batches`))).toMatchObject({
+    items: expect.arrayContaining(
+      batches.map(({ batchId }) => expect.objectContaining({ batchId })),
+    ),
+  });
+  for (const { batchId } of batches)
+    expect(data(await request(b, "GET", `${path}/batches/${batchId}`))).toMatchObject({ batchId });
+  expect(
+    data(
+      await request(
+        b,
+        "GET",
+        `${path}/matrix?batchIds=${batches.map(({ batchId }) => batchId).join(",")}`,
+      ),
+    ),
+  ).toMatchObject({
+    columns: batches.map(({ batchId }) => ({ batchId })),
+    rows: [{ caseId: cases.changedCaseIds[0] }],
+  });
+});
+
+it("后台评测集的真实用例仅向获准凭据开放正文和重放", async () => {
+  const { a, b } = workspaces;
+  const granted = await createUserAppRun(b, "shared_suite_source");
+  const sourceText = "真实对话原文占位";
+  const { tenantId } = b.side.owner.scope;
+  const sourceRunId = granted.side.run.id;
+  await database.admin.query(
+    "UPDATE run_execution_inputs SET input_text=$3 WHERE tenant_id=$1 AND run_id=$2",
+    [tenantId, sourceRunId, sourceText],
+  );
+  const root = "/v1/admin/control/evaluation-suites";
+  const { suiteId } = data<{ suiteId: string }>(
+    await request(a.side.owner, "POST", root, { name: "真实用例权限测试", description: "" }),
+    201,
+  );
+  const path = `${root}/${suiteId}`;
+  const imported = data<{ contentVersion: number; items: { caseId: string }[] }>(
+    await request(a.side.owner, "POST", `${path}/import-cases`, {
+      items: [
+        { tenantId, runId: sourceRunId, textOnly: true, assertions: [{ kind: "local_grader" }] },
+      ],
+    }),
+  );
+  const importedCaseId = imported.items[0]?.caseId;
+  expect(importedCaseId).toBeDefined();
+  const updated = await request(b, "PATCH", path, {
+    expectedContentVersion: imported.contentVersion,
+    changes: { description: "更新说明" },
+  });
+  expect(updated.body.includes(sourceText)).toBe(false);
+  const edited = await request(b, "PATCH", `${path}/cases`, {
+    expectedContentVersion: data<{ contentVersion: number }>(updated).contentVersion,
+    operations: [
+      {
+        op: "add",
+        value: { name: "合成题", inputText: "合成输入", assertions: [], attachments: [] },
+      },
+    ],
+  });
+  expect(edited.body.includes(sourceText)).toBe(false);
+  const { contentVersion, changedCaseIds } = data<{
+    contentVersion: number;
+    changedCaseIds: string[];
+  }>(edited);
+  const redacted = await request(b, "GET", `${path}/cases`);
+  expect(data(redacted)).toMatchObject({
+    contentAccess: false,
+    items: [{ imported: true }, { imported: false }],
+  });
+  expect(redacted.body.includes(sourceText)).toBe(false);
+  expect(data(await request(granted, "GET", `${path}/cases`))).toMatchObject({
+    contentAccess: true,
+    items: [{ content: { inputText: sourceText } }, { imported: false }],
+  });
+
+  const launch = {
+    expectedContentVersion: contentVersion,
+    targets: [granted.target],
+    maxConcurrency: 1,
+  };
+  const before = await evaluationRows();
+  denied(await request(b, "POST", `${path}/batch-preview`, launch), 403);
+  denied(await request(b, "POST", `${path}/batches`, launch), 403);
+  expect(await evaluationRows()).toEqual(before);
+  const safe = { ...launch, caseIds: changedCaseIds };
+  expect(data(await request(b, "POST", `${path}/batch-preview`, safe))).toMatchObject({
+    totalCases: 1,
+  });
+  expect(data(await request(b, "POST", `${path}/batches`, safe), 201)).toMatchObject({
+    batches: [{ totalCases: 1 }],
+  });
+
+  const launchHeaders = { "idempotency-key": randomUUID() };
+  const { batches } = data<{ batches: { batchId: string }[] }>(
+    await request(granted, "POST", `${path}/batches`, launch, launchHeaders),
+    201,
+  );
+  denied(await request(b, "POST", `${path}/batches`, launch, launchHeaders), 403);
+  expect(
+    data(await request(granted, "POST", `${path}/batches`, launch, launchHeaders), 201),
+  ).toMatchObject({ batches });
+  const batchId = batches[0]?.batchId;
+  expect(batchId).toBeDefined();
+  const batch = `${path}/batches/${batchId}`;
+  const cell = `${batch}/cases/${importedCaseId}`;
+  const detail = await request(b, "GET", cell);
+  expect(data(detail)).toMatchObject({ imported: true, contentAccess: false });
+  expect(detail.body.includes(sourceText)).toBe(false);
+  const matrix = await request(b, "GET", `${path}/matrix?batchIds=${batchId}`);
+  expect(data(matrix)).toMatchObject({
+    rows: expect.arrayContaining([
+      expect.objectContaining({ caseId: importedCaseId, imported: true }),
+    ]),
+  });
+  expect(matrix.body.includes(sourceText)).toBe(false);
+  denied(await request(b, "GET", `${cell}/grader-evidence`), 403);
+  const ordinaryRuns = await request(b, "POST", runBase, { tenantId });
+  expect(ordinaryRuns.statusCode).toBe(200);
+  expect(ordinaryRuns.body.includes(sourceText)).toBe(false);
+  denied(await request(b, "GET", `${runBase}/${tenantId}/${sourceRunId}/content`), 404);
 });
 
 it("评测文件导入和归档要求内容权限，拒绝时保留评测集及用例", async () => {

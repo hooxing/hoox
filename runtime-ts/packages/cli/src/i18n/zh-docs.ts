@@ -64,7 +64,7 @@ const screeningScope =
   "tenantId（取自 hoox catalog workspaces）、createdFrom、createdTo 必填；只统计所选空间内已结束的真实对话（normal、api），试跑和评测不计入。个人空间凭据须给不超过 50 的 limit 或 runIds，selection 不可为 all。";
 const screeningFields = `${screeningScope}${byRunIds}`;
 const launchFields =
-  "必填：expectedContentVersion（取自 eval suites 的 contentVersion）、targets（1–6 项，每项含 definitionId 和 revisionId，取自 agent list 与 agent revisions）、maxConcurrency（1–32）。可选：repeats（每题次数，1–5）、caseIds（取自 eval cases，只跑部分用例）。";
+  "必填：expectedContentVersion（取自 eval suites 的 contentVersion）、targets（1–6 项，每项含 definitionId 和 revisionId，取自 agent list 与 agent revisions）、maxConcurrency（1–32）。可选：repeats（每题次数，1–5）、caseIds（取自 eval cases，只跑部分用例）。凭据须有权读取所选用例的来源运行。";
 const userAppStatusGrant =
   "查看绑定也需要 user-app:write，因为状态和 generation 用于申请入口切换。";
 const reviewerConfig =
@@ -212,7 +212,11 @@ const commandDocs: Record<CommandName, CommandDoc> = {
     fields: "data.finalReply 是已完成的最终回复文本；暂无回复或无正文权限时为 null。",
     next: "hoox runs trace <tenantId> <runId> -o trace.json",
   },
-  "eval suites": { summary: "列出评测集", next: "hoox eval cases <suiteId>" },
+  "eval suites": {
+    summary: "列出评测集",
+    fields: "包括后台有权查看的评测集和本工作区用 CLI 创建的评测集。",
+    next: "hoox eval cases <suiteId>",
+  },
   "eval suite": {
     summary: "读取一个评测集，含评审设置",
     fields: "data.reviewer 是当前评审设置，null 表示未配置；无正文权限时不返回该字段。",

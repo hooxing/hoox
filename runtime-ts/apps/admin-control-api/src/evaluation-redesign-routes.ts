@@ -409,15 +409,16 @@ export function registerEvaluationRedesignRoutes(
       void reply.type("application/octet-stream").header("content-disposition", "attachment");
       return Buffer.from(file.body);
     });
-    route("previewBatch", (actor, { params, body }) =>
-      repo.previewBatch(actor, params.suiteId, body),
+    route("previewBatch", (actor, { params, body }, _reply, request) =>
+      repo.previewBatch(actor, params.suiteId, body, cliCaseAccess(request)),
     );
-    route("launchBatches", async (actor, { params, headers, body }) => {
+    route("launchBatches", async (actor, { params, headers, body }, _reply, request) => {
       const result = await repo.launchBatches(
         actor,
         params.suiteId,
         body,
         headers["idempotency-key"],
+        cliCaseAccess(request),
       );
       const batchIds = result.batches.map(({ batchId }) => batchId);
       const batchId = batchIds.length === 1 ? batchIds[0] : undefined;

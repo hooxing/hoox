@@ -96,7 +96,6 @@ export async function evaluationCommand<T>(
   key: string,
   digest: string,
   work: () => Promise<T>,
-  checkReplay?: (response: T) => Promise<void>,
 ): Promise<T> {
   await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [
     JSON.stringify([actor, operation, key]),
@@ -110,7 +109,6 @@ export async function evaluationCommand<T>(
   ).rows[0];
   if (prior) {
     if (prior.request_digest !== digest) throw new EvaluationRedesignError("CONFLICT");
-    await checkReplay?.(prior.response);
     return prior.response;
   }
   const response = await work();

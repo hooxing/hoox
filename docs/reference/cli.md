@@ -147,7 +147,7 @@ hoox user-screening results <tenantId> <batchId> --json
 
 命令因本次登录少勾授权项返回 `403` 时，错误信息给出授权页上的选项名称并提示重新 `hoox login`。判定只依据凭据自身的授权和操作所需权限；无法确定时沿用通用的权限提示。
 
-`hoox eval suites` 列出当前后台权限可见的后台评测集和凭据所属工作区的 CLI 评测集。后台创建的评测集沿用账号当前的读写权限，CLI 创建的评测集按工作区隔离。
+`hoox eval suites` 列出当前后台权限可见的后台评测集和凭据所属工作区的 CLI 评测集。后台创建的评测集沿用账号当前的读写权限，缺少操作权限时返回 `FORBIDDEN`。CLI 创建的评测集按工作区隔离，其他工作区的凭据按 ID 访问时返回 `NOT_FOUND`。
 
 `eval save-cases` 的 `operations` 按 `op` 区分：`add` 传 `value`，`update` 传 `caseId` 和 `changes`（只写要改的字段），`retire` 传 `caseId`。
 

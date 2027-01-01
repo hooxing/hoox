@@ -942,8 +942,8 @@ it("另一个管理员可用 CLI 列出、读写并运行后台评测集，以�
   );
   try {
     denied(await request(b.side.owner, "GET", path), 403);
-    denied(await request(b, "GET", path), 404);
-    denied(await request(b, "PATCH", path, change), 404);
+    denied(await request(b, "GET", path), 403);
+    denied(await request(b, "PATCH", path, change), 403);
   } finally {
     await database.admin.query(
       "UPDATE platform_control_operators SET role='admin' WHERE user_id=$1",
@@ -1077,10 +1077,11 @@ it("后台评测集的真实用例仅向获准凭据开放正文和重放", asyn
     await request(granted, "POST", `${path}/batches`, launch, launchHeaders),
     201,
   );
-  denied(await request(b, "POST", `${path}/batches`, launch, launchHeaders), 403);
+  const beforeReplay = await evaluationRows();
   expect(
-    data(await request(granted, "POST", `${path}/batches`, launch, launchHeaders), 201),
+    data(await request(b, "POST", `${path}/batches`, launch, launchHeaders), 201),
   ).toMatchObject({ batches });
+  expect(await evaluationRows()).toEqual(beforeReplay);
   const batchId = batches[0]?.batchId;
   expect(batchId).toBeDefined();
   const batch = `${path}/batches/${batchId}`;

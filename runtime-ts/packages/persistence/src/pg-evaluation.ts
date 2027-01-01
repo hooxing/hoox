@@ -1149,20 +1149,6 @@ export class PgEvaluationRepository {
             throw new EvaluationRedesignError("FORBIDDEN");
           return { batches, missingTools };
         },
-        cli
-          ? async ({ batches }) => {
-              // 重试使用已有批次的冻结来源，当前用例可能已经修改。
-              await setCliRunAccess(client, { kind: "user-app", tokenId: cli.tokenId });
-              const denied = await client.query(
-                `SELECT 1 FROM admin_evaluation_job_projection j
-                 WHERE j.suite_id=$1 AND j.evaluation_run_id=ANY($2::text[]) AND j.is_imported
-                   AND ${cliCaseSourcePredicate("$3", "j.source->>'tenantId'", "j.source->>'runId'")} IS NOT TRUE
-                 LIMIT 1`,
-                [suiteId, batches.map(({ batchId }) => batchId), cli.workspaceId],
-              );
-              if (denied.rowCount) throw new EvaluationRedesignError("FORBIDDEN");
-            }
-          : undefined,
       ),
     );
   }

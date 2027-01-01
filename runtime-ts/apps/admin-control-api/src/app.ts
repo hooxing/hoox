@@ -1744,14 +1744,7 @@ async function resolveAdminPrincipal(
   let authorized = false;
   let usable: boolean | undefined;
   try {
-    if (!scopeAllowed) {
-      const hiddenSuite =
-        workspaceId !== undefined &&
-        permission?.startsWith("evaluations:") &&
-        (request.params as { suiteId?: string } | undefined)?.suiteId !== undefined &&
-        (role === undefined || role === "viewer");
-      throw new AdminControlApiFailure(hiddenSuite ? "not_found" : "forbidden");
-    }
+    if (!scopeAllowed) throw new AdminControlApiFailure("forbidden");
     if (workspaceId !== undefined) {
       const params = request.params as
         | { tenantId?: string; definitionId?: string; suiteId?: string }

@@ -292,7 +292,23 @@ hoox eval run SUITE --agent AGENT --json -- node ./evals/check-loan.mjs
 
 `SUITE` 取创建回执的 `suiteId`。命令预检并发起一个批次，默认选当前发布的 Revision，评草稿时在 `--` 前加 `--revision REV`。拿到批次号后最多等十分钟。若发起请求的回执丢失，可用 `--idempotency-key KEY` 携原键在套件版本和目标不变时重试。
 
-每题启动一个本地进程，通过标准输入传一份 UTF-8 JSON，到 EOF 结束。字段为题名 `name`、第一句 `input`、最后一条回复 `finalReply`、各轮的 `turns: [{input, finalReply}]` 和按轮次排列的 `toolCalls`。实际发出的调用含 `tool`、`idempotencyKey`、`request` 和 `response`。HTTP 请求含 `method`、`path`、`body`，MCP 请求含 `arguments`。响应有 `status` 和正文 `body`，未收到回应时为 `null`。调用编号可用于查测试记录。`configured: true` 的调用没有实际发出，也没有 `idempotencyKey`；除工具名和标记外，只有可取证的请求参数 `request.arguments` 和指定的返回 `response`。材料缺失或不可读时跳过本地评分。
+每题启动一个本地进程，通过标准输入传一份 UTF-8 JSON，到 EOF 结束。字段为题名 `name`、第一句 `input`、最后一条回复 `finalReply`、各轮的 `turns: [{input, finalReply}]` 和按轮次排列的 `toolCalls`。实际发出的调用含 `tool`、`idempotencyKey`、`request` 和 `response`。HTTP 请求含 `method`、`path`、`body`，MCP 请求含 `arguments`。响应有 `status` 和正文 `body`，未收到回应时为 `null`。调用编号可用于查测试记录。`configured: true` 的调用没有实际发出，也没有 `idempotencyKey`；除工具名和标记外，只有可取证的请求参数 `request.arguments` 和指定的返回 `response`。以上材料缺失或不可读时跳过本地评分。
+
+同一份 JSON 还有以下字段。其中任何一项读取失败都照常评分，原因写在 `gaps`。
+
+| 字段 | 内容 |
+| --- | --- |
+| `files` | 各轮交付的文件，含轮次 `turn`、文件名 `name`、类型 `type` 和本地路径 `path`。文件下载到临时目录，脚本结束后删除，要保留请在脚本里复制。类型只有最后一轮能取到，前几轮和同名文件分不清时 `type` 为 `null`。单个超过 32 MiB、单题合计超过 128 MiB 或下载失败的文件仍列出，`path` 为 `null`。重试过的轮次可能含中断前那次的文件，`gaps` 会说明。没有交付时为 `[]`，整体没取到时为 `null` |
+| `toolTrace` | 运行轨迹里的全部工具调用，含沙箱、搜索等内置工具以及 HTTP、MCP：`turn`、`tool`、`arguments`、`result`、`isError`。参数和返回是模型侧看到的内容，脱敏规则与运行轨迹相同。没取到的部分为 `null`。`run_code` 内部的调用只记工具名和成败。重试过的运行只取被评分那次。整体没取到时为 `null` |
+| `usage` | Agent 运行的 `tokens`（`input`、`output`、`cacheRead`），没有记录时为 `null` |
+| `duration` | `totalMs` 是各轮从开始调用模型到运行结束的耗时之和，没有记录时为 `null` |
+| `gaps` | 没取到的内容及原因，全部取到时为 `[]` |
+
+`usage` 和 `duration` 的 `coverage` 为 `complete`、`partial` 或 `missing`，`partial` 表示数值只覆盖部分轮次。读不到运行信息时 `files`、`toolTrace`、`usage` 和 `duration` 都为 `null`。HTTP、MCP 实际发出的请求和收到的响应以 `toolCalls` 为准。轨迹默认保留 30 天。
+
+这些字段由 CLI 从现有读取接口取得，读取权限和正文审计与 `hoox eval trace` 及下载单个交付文件一致。下载交付文件需要登录时勾选「下载本人个人空间里试跑和评测交付的文件」；缺少时 CLI 提示重新运行 `hoox login`，`files` 为 `null`。
+
+评分脚本由开发者自己写，放在自己的代码仓库。hoox 提供材料、记录判定，什么算通过由脚本决定。下面是一个示例。
 
 在项目里创建 `evals/check-loan.mjs`，把 `create_loan` 替换成 Revision 实际绑定的工具名。`findLoanByKey` 使用项目现有的测试库客户端按调用编号查询。确认无记录时返回空，查询失败或结果尚未确定时抛错。
 
@@ -332,6 +348,8 @@ hoox eval run SUITE --batch BATCH -- sh -c 'sample=$(mktemp /tmp/hoox-grader.XXX
 ```
 
 复制一份样本，只把 `finalReply` 和 `turns` 最后一项的 `finalReply` 改成同一句话。用 `node ./evals/check-progress.mjs < /tmp/hoox-grader.XXXXXX` 离线试分，换成自己的脚本和样本路径。
+
+样本里的 `files[].path` 在脚本结束后失效。离线试分要读交付文件时，在保存样本的命令里一并复制。
 
 用一句对的（「贷款还在审批」）和一句错的（「贷款已获批」）各试一次。题目应接受表达相同事实的不同答法。样本含真实数据，别提交到仓库。
 

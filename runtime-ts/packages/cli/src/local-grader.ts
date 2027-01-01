@@ -5,6 +5,7 @@ import { invalidResponse, record } from "./client.js";
 import { CliError } from "./errors.js";
 import type { ResilientAdminClient } from "./gateway.js";
 import { messages } from "./i18n/index.js";
+import { materialReader } from "./local-grader-materials.js";
 
 export type GraderContext = {
   readonly env: NodeJS.ProcessEnv;
@@ -74,6 +75,7 @@ export async function gradeEvaluationBatch(
     client.deadline = undefined;
     if (settled.waitTimedOut) return { data: settled.data, waitTimedOut: true };
 
+    const readMaterials = materialReader(client, { suiteId, batchId }, notify);
     const items = [];
     let ungraded = 0;
     let keptPrevious = 0;
@@ -137,7 +139,13 @@ export async function gradeEvaluationBatch(
           });
           continue;
         }
-        const run = await runCliGrader(command, args, JSON.stringify(evidence.data), env);
+        const materials = await readMaterials(casePath, row.name, evidence.data.turns.length);
+        const run = await runCliGrader(
+          command,
+          args,
+          JSON.stringify({ ...evidence.data, ...materials.data }),
+          env,
+        ).finally(materials.release);
         const verdict = run.status === "ok" ? readVerdict(run.stdout) : undefined;
         if (!verdict) {
           const failure = run.status === "ok" ? "format" : run.status;

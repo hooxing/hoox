@@ -110,6 +110,16 @@ export const en: Messages = {
       : keptPrevious === ungraded
         ? `${plural(ungraded, "case")} did not receive a valid script verdict; previous ${ungraded === 1 ? "verdict was" : "verdicts were"} kept.`
         : `${plural(ungraded, "case")} did not receive a valid script verdict (${keptPrevious} kept ${keptPrevious === 1 ? "its" : "their"} previous verdict).`,
+  materials: {
+    turn: (turn, reason) => `Turn ${turn}: ${reason}`,
+    detail: "Run details unavailable; files, tool calls, usage and duration are missing. ",
+    tools: "Tool calls unavailable. ",
+    files: "Delivered files unavailable. ",
+    download: (name) => `Delivered file ${name} was not downloaded. `,
+    earlierTurns: "Delivered files and tool calls for earlier turns are missing. ",
+    retried: "This turn was retried; delivered files may include ones from an interrupted attempt",
+    overTotal: (name) => `Delivered files exceed 128 MiB for this case; ${name} was not downloaded`,
+  },
   privateOutputNotice:
     "The output may contain real end-user conversations. Content reads are audited.",
   interrupted: (resume) =>

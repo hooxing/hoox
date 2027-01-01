@@ -91,6 +91,16 @@ export const zh = {
       : keptPrevious === ungraded
         ? `${ungraded} 道题未得到有效脚本判定，已保留旧判定。`
         : `${ungraded} 道题未得到有效脚本判定（其中 ${keptPrevious} 道保留了旧判定）。`,
+  materials: {
+    turn: (turn: number, reason: string) => `第 ${turn} 轮：${reason}`,
+    detail: "未取得运行信息，交付文件、工具调用、用量和耗时缺失。",
+    tools: "未取得工具调用。",
+    files: "未取得交付文件。",
+    download: (name: string) => `未下载交付文件 ${name}。`,
+    earlierTurns: "未取得前几轮的交付文件和工具调用。",
+    retried: "这轮重试过，交付文件可能含中断前那次的文件",
+    overTotal: (name: string) => `交付文件总量超过单题 128 MiB 上限，未下载 ${name}`,
+  },
   privateOutputNotice: "输出可能包含终端用户的真实对话内容。正文读取已按后台权限审计。",
   interrupted: (resume: string) => `已中断等待，任务不受影响，仍在后台执行。继续查看：${resume}`,
   platformIssueHint:

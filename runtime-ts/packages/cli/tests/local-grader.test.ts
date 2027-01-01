@@ -55,7 +55,25 @@ describe("eval run 本地脚本评分", () => {
         expect(new Headers(init?.headers).get("idempotency-key")).toBe("loan-launch-test");
         return receipt({ batchId: "batch_loans" });
       }
-      if (pathname === batch) return receipt({ status: ++polls === 1 ? "running" : "completed" });
+      if (pathname === batch)
+        return receipt({
+          status: ++polls === 1 ? "running" : "completed",
+          target: { definitionId: "agent_loan", revisionId: "rev_loan" },
+          createdAt: "2026-01-01T00:00:00.000Z",
+        });
+      // 补充材料另有测试，这里只给最少的回执。
+      if (pathname.endsWith("/v1/admin/control/runs")) return receipt({ items: [] });
+      if (pathname.endsWith("/trajectory")) return receipt({ events: [], hasMore: false });
+      if (pathname.endsWith("/artifacts")) return receipt({ items: [] });
+      if (cases.some(({ id }) => pathname === `${batch}/cases/${id}`))
+        return receipt({
+          run: { tenantId: "tenant_me", runId: "run_loan", attempts: [{ attemptId: "att_loan" }] },
+          metrics: {
+            runUsage: { tokens: null, tokenCoverage: { state: "missing" } },
+            averageLatencyMs: null,
+            latencyCoverage: { state: "missing", samples: 0 },
+          },
+        });
       if (pathname === `${suite}/matrix`) {
         expect(searchParams.get("batchIds")).toBe("batch_loans");
         return receipt({
@@ -186,7 +204,9 @@ describe("eval run 本地脚本评分", () => {
     ]);
     expect(saved.get("case_retry")?.passed).toBe(true);
     expect(
-      fetcher.mock.calls.filter(([, init]) => init?.method === "POST").map(([url]) => String(url)),
+      fetcher.mock.calls
+        .filter(([url, init]) => init?.method === "POST" && !String(url).endsWith("/control/runs"))
+        .map(([url]) => String(url)),
     ).toEqual(cases.map(({ id }) => `${env.HOOX_URL}${batch}/cases/${id}/local-grader-verdict`));
 
     stdout.mockClear();

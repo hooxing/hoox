@@ -25,7 +25,7 @@ type Read = (
   query?: Record<string, string | number>,
 ) => Promise<Record<string, unknown>>;
 
-function reader(client: HooxAdminClient): Read {
+export function reader(client: HooxAdminClient): Read {
   return async (operation, path, query = {}) => {
     const envelope = await client.request(operation, {
       path,
@@ -36,7 +36,7 @@ function reader(client: HooxAdminClient): Read {
   };
 }
 
-function list(value: unknown): Record<string, unknown>[] {
+export function list(value: unknown): Record<string, unknown>[] {
   if (!Array.isArray(value)) invalidResponse();
   return value.map(record);
 }
@@ -72,7 +72,7 @@ function partialReasons(
   return reasons;
 }
 
-async function pages(
+export async function pages(
   read: Read,
   operation: Operation,
   path: Record<string, string>,
@@ -112,7 +112,7 @@ async function pages(
 }
 
 // 丢失的轨迹事件仍占用序号；每个 Session 从 1 连续编号，空号就是缺口。
-function missingEventCount(events: Record<string, unknown>[]) {
+export function missingEventCount(events: Record<string, unknown>[]) {
   const sessions = new Map<string, Set<number>>();
   for (const event of events) {
     const key = JSON.stringify([event.agentThreadId, event.agentTurnId]);

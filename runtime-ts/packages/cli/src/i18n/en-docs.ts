@@ -285,6 +285,7 @@ const commandDocs: (typeof zhDocs)["commandDocs"] = {
   "eval run": {
     summary: "Run an evaluation and grade it with a local script, or regrade an existing batch",
     fields: `The current published revision is used by default. Use --idempotency-key <key> to retry the same launch. --batch only runs the grader. Put the command and its arguments after --. Exits 7 if any case does not receive a valid script verdict; failed cases with valid verdicts do not affect the exit code. Evaluations call your tools for real. Connect them to a test system.
+You write the grading script. For each case it reads one JSON document from stdin: name, input, finalReply, turns and toolCalls (HTTP, MCP and fixed-return tools), plus files (local paths of delivered files, deleted when the script exits), toolTrace (arguments and results of every tool call, including built-in tools such as sandbox and search), usage, duration and gaps (what could not be read). Reading delivered files requires the download grant at hoox login.
 In a POSIX shell, save available grading inputs from an existing batch and print their paths. With no verdict from the script, the CLI keeps prior verdicts and exits 7.
   hoox eval run SUITE --batch BATCH -- sh -c 'sample=$(mktemp /tmp/hoox-grader.XXXXXX) && cat > "$sample" && printf "%s\\n" "$sample" >&2'
 Copy a sample and change only finalReply and finalReply in the last entry of turns. Run node ./evals/check-progress.mjs < /tmp/hoox-grader.XXXXXX offline with your own script and sample path.

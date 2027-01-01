@@ -281,6 +281,7 @@ const commandDocs: Record<CommandName, CommandDoc> = {
   "eval run": {
     summary: "运行评测并用本地脚本判定，或重评已有批次",
     fields: `默认评测当前发布版本。可用 --idempotency-key <key> 重试同一次发起。--batch 只执行评分脚本。-- 后依次给出命令和参数。只要有题未得到有效脚本判定就以退出码 7 结束，题目未通过不影响退出码。评测会真的调用工具，请接测试系统。
+评分脚本由你自己写。每题从标准输入收到一份 JSON：name、input、finalReply、turns、toolCalls（HTTP、MCP 和指定返回的工具），以及 files（交付文件的本地路径，脚本结束后删除）、toolTrace（全部工具调用的参数和返回，含沙箱、搜索等内置工具）、usage、duration 和 gaps（没取到的内容）。读取交付文件需要在 hoox login 时勾选下载授权。
 在 POSIX shell 保存已有批次的评分材料（有材料的题各写一份并打印路径，未给出判定时退出 7 并保留原判定）：
   hoox eval run SUITE --batch BATCH -- sh -c 'sample=$(mktemp /tmp/hoox-grader.XXXXXX) && cat > "$sample" && printf "%s\\n" "$sample" >&2'
 复制样本，只改 finalReply 和 turns 最后一项的 finalReply。用 node ./evals/check-progress.mjs < /tmp/hoox-grader.XXXXXX 离线试分，换成自己的脚本和样本路径。

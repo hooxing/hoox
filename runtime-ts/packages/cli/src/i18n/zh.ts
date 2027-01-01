@@ -91,6 +91,13 @@ export const zh = {
       : keptPrevious === ungraded
         ? `${ungraded} 道题未得到有效脚本判定，已保留旧判定。`
         : `${ungraded} 道题未得到有效脚本判定（其中 ${keptPrevious} 道保留了旧判定）。`,
+  materials: {
+    turn: (turn: number, reason: string) => `第 ${turn} 轮：${reason}`,
+    earlierTurns: "无法对应前几轮的运行，前几轮的交付文件和工具调用未取得",
+    denied: { tools: "未取得工具调用。", files: "未取得交付文件。" },
+    notFound: { tools: "读不到这轮的工具调用", files: "读不到这轮的交付文件" },
+    fileTooLarge: (name: string) => `交付文件 ${name} 超过 32 MiB，未下载`,
+  },
   privateOutputNotice: "输出可能包含终端用户的真实对话内容。正文读取已按后台权限审计。",
   interrupted: (resume: string) => `已中断等待，任务不受影响，仍在后台执行。继续查看：${resume}`,
   platformIssueHint:
